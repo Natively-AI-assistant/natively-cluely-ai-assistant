@@ -46,6 +46,7 @@ test('Direct Assist uses the shared SettingsManager IPC flag and defaults render
   assert.match(interfaceSource, /getDirectAssistEnabled/);
   assert.match(interfaceSource, /onDirectAssistEnabledChanged/);
   assert.match(settingsSource, /setDirectAssistEnabled\?\.\(next\)/);
+  assert.match(settingsSource, /t\('Not recommended for live interviews\.'\)/, 'the switch says what the Beta tag means');
   assert.doesNotMatch(interfaceSource, /natively_direct_assist_enabled/);
   assert.doesNotMatch(settingsSource, /natively_direct_assist_enabled/);
 });
@@ -99,8 +100,11 @@ test('What-to-Say forwards recent interviewer STT and never auto-captures a page
   const directBranch = body.indexOf('if (directAssistEnabled) {');
   const autoCapture = body.indexOf('phoneMirrorRequestAutoContext');
   assert.ok(directBranch >= 0 && autoCapture > directBranch, 'Direct WTA must precede legacy auto capture');
-  assert.match(body, /const directTranscriptSnapshot = pendingRollingPartialRef\.current/);
-  assert.match(body, /const interviewerRequest = directTranscriptSnapshot/);
+  // What counts as "recent" is directAssistSpeechTurn2026_12_28.test.mjs's: the
+  // press sends what has not been answered, not the last pieces of the bar.
+  assert.match(body, /const speechTurn = speechTurnRef\.current\.take\(\)/);
+  assert.match(body, /const interviewerRequest = speechTurn\.request/);
+  assert.doesNotMatch(body, /slice\(-4\)/);
   assert.match(body, /buildDirectWhatToSayPayload\(\{\s*interviewerRequest,\s*dynamicPromptInstruction,\s*hasScreenshots,/);
   assert.match(body, /source: directWhatToSayPayload\.source/);
   assert.match(body, /currentRequest: directWhatToSayPayload\.currentRequest/);
@@ -179,7 +183,7 @@ test('late legacy provider, RAG, phone and intelligence events cannot mix into a
     'window.electronAPI.onRAGStreamComplete(() => {',
     'window.electronAPI.onRAGStreamError((data: { error: string }) => {',
     'window.electronAPI.onIntelligenceSuggestedAnswerToken((data) => {',
-    'window.electronAPI.onIntelligenceSuggestedAnswer((data) => {',
+    'const showLiveAnswer = (data: SuggestedAnswerEvent) => {',
     'window.electronAPI.onIntelligenceSuggestedAnswerDiscard?.((data) => {', // F-CTX-09: carries generationId
     'window.electronAPI.onIntelligenceTokenBatch((data) => {',
     'window.electronAPI.onIntelligenceManualResult((data) => {',
@@ -203,20 +207,15 @@ test('Direct start tombstones tagged and id-less legacy Intelligence finals beyo
   assert.match(directTransport, /legacyIntelligenceTombstonedRef\.current = true/);
   assert.match(directTransport, /liveAnswerGenIdRef\.current = Number\.MAX_SAFE_INTEGER/);
 
-  const finalMarker = 'window.electronAPI.onIntelligenceSuggestedAnswer((data) => {';
+  const finalMarker = 'const showLiveAnswer = (data: SuggestedAnswerEvent) => {';
   const finalStart = interfaceSource.indexOf(finalMarker);
   assert.ok(finalStart >= 0);
-  const finalHandler = interfaceSource.slice(finalStart, finalStart + 2400);
-  const tombstoneGuard = finalHandler.indexOf('if (legacyIntelligenceTombstonedRef.current) return;');
+  const finalHandler = interfaceSource.slice(finalStart, finalStart + 2800);
+  // An older or unnumbered final stays out after the reveal too; a newer one is a
+  // new answer (directAssistLiveAnswerGate2026_12_28.test.mjs runs the gate).
+  const gateGuard = finalHandler.indexOf('if (!liveAnswerGateRef.current.allowsFinal(data.generationId, false)) return;');
   const appendPath = finalHandler.indexOf("finalizeStreamingByIntent('what_to_answer', answerText)");
-  assert.ok(tombstoneGuard >= 0 && appendPath > tombstoneGuard);
-
-  // The active Direct request may already be cleared once reveal finishes; the
-  // independent tombstone must still reject an old id-less final.
-  const activeDirect = null;
-  const legacyTombstoned = true;
-  const wouldAppend = activeDirect === null && !legacyTombstoned;
-  assert.equal(wouldAppend, false);
+  assert.ok(gateGuard >= 0 && appendPath > gateGuard);
 });
 
 test('Direct history is appended only in the successful done branch', () => {

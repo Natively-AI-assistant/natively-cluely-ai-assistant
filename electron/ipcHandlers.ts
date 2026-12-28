@@ -282,6 +282,8 @@ interface DirectAssistRendererRequest {
   requestedLanguage?: string;
   requestedFormat?: string;
   maxContextChars?: number;
+  /** The What to Answer button: it answers the interviewer speech heard so far. */
+  answersHeardSpeech?: boolean;
 }
 
 interface DirectAssistIpcError {
@@ -9344,6 +9346,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       requestedLanguage: candidate.requestedLanguage as string | undefined,
       requestedFormat: candidate.requestedFormat as string | undefined,
       maxContextChars,
+      answersHeardSpeech: candidate.answersHeardSpeech === true,
     });
     return { requestId, request };
   };
@@ -9443,6 +9446,9 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle('direct-assist-stream', async (event, rawRequest: unknown) => {
     const askedAt = tracerNow();
+    // The newest live answer at the press: the overlay keeps this one and older
+    // ones out of the press's row, and shows any that starts later.
+    const liveAnswerGeneration = appState.getIntelligenceManager()?.getLatestAnswerGeneration?.();
     // A request turned away here still shows its error in place of an answer: one diagnostic event (answerTrace.ts).
     const refuse = (requestId: string, error: DirectAssistIpcError): ReturnType<typeof rejectDirectAssist> => {
       try {
@@ -9530,6 +9536,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     };
     activeDirectAssistBySurface.set(surfaceKey, active);
     activeDirectAssistByRequest.set(requestKey, active);
+
+    // As the normal press does: Auto Answer must not answer this speech again,
+    // and gets it back if this gives no answer.
+    let autoAnswerPress = 0;
+    try { autoAnswerPress = request.answersHeardSpeech ? appState.onManualWhatToAnswer() : 0; } catch { /* never block the answer */ }
 
     const onSenderDestroyed = (): void => { active.stoppedBy ??= 'session_ended'; controller.abort(); };
     event.sender.once?.('destroyed', onSenderDestroyed);
@@ -9682,6 +9693,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         if (terminalSent) return;
         terminalSent = true;
         sendDirectAssistEventAndMirror(event.sender, payload);
+        const pressKind = payload.type === 'cancel' ? 'empty'
+          : payload.type === 'error' && payload.partial !== true ? 'failed' : 'answered';
+        try { appState.onManualWhatToAnswerEnded(autoAnswerPress, pressKind); } catch { /* never touches the answer */ }
         if (payload.type === 'done') {
           answeredByRung(payload);
           answerTracer.ending(answerId, { outcome: 'answered' });
@@ -9820,7 +9834,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
     })();
 
-    return { accepted: true, requestId: request.requestId };
+    return { accepted: true, requestId: request.requestId, liveAnswerGeneration };
   });
 
   safeHandle(

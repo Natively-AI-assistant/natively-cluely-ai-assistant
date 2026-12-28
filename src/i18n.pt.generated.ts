@@ -1446,6 +1446,7 @@ export const PT_GENERATED: Record<string, string> = {
     "Mirrors user's language automatically": "Acompanha o idioma do usuário automaticamente",
     "Direct Assist": "Assistência direta",
     "Sends your typed, spoken, screenshot, and page input straight to the model, unprocessed.": "Envia sua entrada digitada, falada, de captura de tela e de página direto ao modelo, sem processamento.",
+    "Not recommended for live interviews.": "Não recomendado para entrevistas ao vivo.",
     "Could not update Direct Assist.": "Não foi possível atualizar a Assistência direta.",
     "Uses the fastest available provider instead of your selected model.": "Usa o provedor disponível mais rápido em vez do modelo selecionado.",
     "Provider groups": "Grupos de provedores",

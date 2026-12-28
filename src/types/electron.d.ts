@@ -84,6 +84,8 @@ export interface DirectAssistRequest {
   requestedLanguage?: string
   requestedFormat?: string
   maxContextChars?: number
+  /** The What to Answer button: it answers the interviewer speech heard so far. */
+  answersHeardSpeech?: boolean
 }
 
 export interface DirectAssistError {
@@ -572,6 +574,8 @@ export interface ElectronAPI {
     accepted: boolean
     requestId: string
     error?: DirectAssistError
+    /** Newest live answer when the request arrived; a higher number started after it. */
+    liveAnswerGeneration?: number
   }>
   cancelDirectAssist: (
     requestId: string,

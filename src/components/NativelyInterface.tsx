@@ -340,6 +340,10 @@ import {
 import { boundChatKey, isBoundChatKey, routeBoundChatEvent, cardsOfStoppedStreams, startedIsNewestQuestion } from '../lib/parallelChatAnswers.mjs';
 import { resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard, liveAnswerDiscardKeepsThinking } from '../lib/chatStreamGuard.mjs';
 import { buildDirectWhatToSayPayload } from '../lib/directAssistWhatToSayPayload.mjs';
+import { createDirectAssistSpeechTurn, type DirectAssistSpeechTurn } from '../lib/directAssistSpeechTurn.mjs';
+import { createLiveAnswerGate, type LiveAnswerGate } from '../lib/directAssistLiveAnswerGate.mjs';
+import { isEchoOfOtherPartyQuestion, isQuestionShapedUserLine } from '../../electron/llm/userSpokenQuestion.ts';
+import { wasSpokenOverOtherParty } from '../../electron/llm/overlappingTurns.ts';
 import { resolveScreenshotPromptText, getScreenshotPresetPrompt } from '../lib/screenshotPrompt';
 import { getKeepAnswerStartInView } from '../lib/answerStartInView';
 import { chatFailureFromError, isProviderFailureSentence } from '../lib/chatFailure.mjs';
@@ -668,6 +672,8 @@ interface DirectAssistHistoryTurn {
   imagePaths?: string[];
 }
 
+type SuggestedAnswerEvent = Parameters<Parameters<Window['electronAPI']['onIntelligenceSuggestedAnswer']>[0]>[0];
+
 interface ActiveDirectAssistRequest {
   requestId: string;
   source: DirectAssistSource;
@@ -679,6 +685,8 @@ interface ActiveDirectAssistRequest {
   /** The user-role question card this request answers, so a 'start' event's
    *  trimmedFields can be stamped onto the right card. */
   userMessageId?: string;
+  /** Set when the request came from speech: see speechTurnRef. */
+  speechTakeId?: number;
   lastSequence: number;
   answerText: string;
   completed?: boolean;
@@ -6118,6 +6126,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }
       pendingRollingPartialRef.current = null;
       rollingCommittedRef.current = '';
+      speechTurnRef.current.reset();
+      dropHeldLiveAnswer();
       setRollingTranscript('');
       setIsInterviewerSpeaking(false);
       interviewerSpeakingRef.current = false;
@@ -6526,8 +6536,36 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // renderer. The numeric MAX tombstone rejects tagged generations through the
   // existing newest-wins guard; this companion flag also rejects older/id-less
   // finals after the Direct reveal has sealed and activeDirectAssistRef clears.
-  // A deliberate new legacy WTA/code-hint/brainstorm request revives the lane.
+  // A deliberate new legacy WTA/code-hint/brainstorm request revives the lane
+  // (reopenLiveAnswers), and so does the next numbered answer that is shown.
   const legacyIntelligenceTombstonedRef = useRef(false);
+  // Numbered live answers (Auto Answer) pass again once they are newer than the
+  // press: see directAssistLiveAnswerGate.mjs.
+  const liveAnswerGateRef = useRef<LiveAnswerGate>(null!);
+  if (!liveAnswerGateRef.current) liveAnswerGateRef.current = createLiveAnswerGate();
+  const reopenLiveAnswers = useCallback(() => {
+    legacyIntelligenceTombstonedRef.current = false;
+    liveAnswerGateRef.current.open();
+    liveAnswerGenIdRef.current = null;
+  }, []);
+  const heldLiveAnswerTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const dropHeldLiveAnswer = useCallback(() => {
+    if (heldLiveAnswerTimerRef.current !== null) clearInterval(heldLiveAnswerTimerRef.current);
+    heldLiveAnswerTimerRef.current = null;
+  }, []);
+  // What was said and how far it has been answered: a Direct Assist press sends
+  // the rest. A microphone line counts as a question by What to Answer's rules.
+  const speechTurnRef = useRef<DirectAssistSpeechTurn>(null!);
+  if (!speechTurnRef.current) {
+    speechTurnRef.current = createDirectAssistSpeechTurn({
+      isOwnQuestion: (line, others) => {
+        const last = others[others.length - 1];
+        return isQuestionShapedUserLine(line.text)
+          && !isEchoOfOtherPartyQuestion(line.text, others.map((other) => other.text).join('\n'))
+          && !(last && wasSpokenOverOtherParty({ text: line.text, timestamp: line.at }, { text: last.text, timestamp: last.at }));
+      },
+    });
+  }
   // Deferred-finalize bookkeeping. THE ONE mechanism for "commit this row's
   // final isStreaming:false only once the reveal ticker has actually caught
   // up to the full text" — used by BOTH:
@@ -7816,6 +7854,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     failure: DirectAssistAnswerFailure,
   ) => {
     reportAnswerFailed(failure);
+    // Nothing was answered: the next press asks it again.
+    if (active.speechTakeId !== undefined && !active.answerText) speechTurnRef.current.unanswered(active.speechTakeId);
     settleDirectAssistIncomplete(active, directAssistFailureText(failure, t), failure);
   }, [settleDirectAssistIncomplete, t]);
 
@@ -8018,6 +8058,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     pageContext: directPageContext,
     transcript,
     userMessageId,
+    speechTakeId,
   }: {
     source: DirectAssistSource;
     currentRequest: string;
@@ -8025,8 +8066,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     pageContext?: { dom?: string; ocr?: string; url?: string; title?: string };
     transcript?: string;
     userMessageId?: string;
+    /** The spoken words this request answers (speechTurnRef), so a failure can hand them back. */
+    speechTakeId?: number;
   }) => {
     legacyIntelligenceTombstonedRef.current = true;
+    liveAnswerGateRef.current.close();
     liveAnswerGenIdRef.current = Number.MAX_SAFE_INTEGER;
 
     const previous = activeDirectAssistRef.current;
@@ -8063,6 +8107,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       imagePaths: imagePaths ? [...imagePaths] : [],
       placeholderId,
       userMessageId,
+      speechTakeId,
       lastSequence: -1,
       answerText: '',
     };
@@ -8088,6 +8133,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       },
     ]);
 
+    // A newer press owns the live-answer lane. A cancelled one has no owner, and
+    // its reply still has to open it.
+    const isReplaced = () => activeDirectAssistRef.current != null && activeDirectAssistRef.current.requestId !== requestId;
+
     try {
       const response = await window.electronAPI.startDirectAssist({
         requestId,
@@ -8101,7 +8150,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         ...(directPageContext ? { pageContext: directPageContext } : {}),
         ...(imagePaths && imagePaths.length > 0 ? { imagePaths } : {}),
         ...(transcript ? { transcript } : {}),
+        ...(speechTakeId !== undefined ? { answersHeardSpeech: true } : {}),
       });
+      if (!isReplaced()) {
+        if (response.accepted) {
+          liveAnswerGateRef.current.openAfter(response.liveAnswerGeneration);
+          if (typeof response.liveAnswerGeneration === 'number') liveAnswerGenIdRef.current = response.liveAnswerGeneration;
+        } else reopenLiveAnswers();
+      }
       if (activeDirectAssistRef.current?.requestId !== requestId) return;
       if (!response.accepted || response.requestId !== requestId) {
         activeDirectAssistRef.current = null;
@@ -8113,6 +8169,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         });
       }
     } catch (error) {
+      if (!isReplaced()) reopenLiveAnswers();
       if (activeDirectAssistRef.current?.requestId !== requestId) return;
       activeDirectAssistRef.current = null;
       // The call itself threw: the request never reached main's handler.
@@ -8121,7 +8178,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         message: '',
       });
     }
-  }, [flushToken, sealAllParkedStreams, forceFinalizeStaleRagStream, settleDirectAssistFailure, settleDirectAssistIncomplete, resumeAutoScroll]);
+  }, [flushToken, sealAllParkedStreams, forceFinalizeStaleRagStream, reopenLiveAnswers, settleDirectAssistFailure, settleDirectAssistIncomplete, resumeAutoScroll]);
 
   const cancelActiveChatStream = useCallback(() => {
     // Stop also stops diagram repairs: any in flight is cancelled, and the
@@ -8482,6 +8539,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           return; // Don't add to messages while recording
         }
 
+        speechTurnRef.current.hear(transcript);
+
         // Ignore user mic transcripts when not recording
         // Only interviewer (system audio) transcripts should appear in chat
         if (transcript.speaker === 'user') {
@@ -8522,8 +8581,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // A processing-start event is the only trustworthy boundary for a new
         // native legacy suggestion; revive after Direct's old generation was
         // tombstoned, never merely because the Direct reveal finished.
-        legacyIntelligenceTombstonedRef.current = false;
-        liveAnswerGenIdRef.current = null;
+        reopenLiveAnswers();
         setIsProcessing(true);
         setIsExpanded(true);
       }),
@@ -8573,46 +8631,60 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }),
     );
 
-    cleanups.push(
-      window.electronAPI.onIntelligenceSuggestedAnswer((data) => {
+    // An automatic answer can end while a Direct Assist answer is still being
+    // typed out. It waits for that row to close; the newest one wins.
+    const holdLiveAnswer = (data: SuggestedAnswerEvent) => {
+      dropHeldLiveAnswer();
+      heldLiveAnswerTimerRef.current = setInterval(() => {
         if (activeDirectAssistRef.current) return;
-        if (legacyIntelligenceTombstonedRef.current) return;
-        // Phase 4 defense-in-depth (forensic-report §6b): drop a final answer
-        // belonging to a generation that's already been superseded by a newer
-        // one — same supersession guard the streaming token path applies via
-        // resolveLiveAnswerBatch. Id-less final answers (legacy answerLLM,
-        // code-hint, brainstorm) are always accepted.
-        const decision = resolveLiveAnswerBatch(
-          liveAnswerGenIdRef.current,
-          (data as { generationId?: number }).generationId,
-        );
-        liveAnswerGenIdRef.current = decision.activeId;
-        if (!decision.accept) return;
-        takeBackWhatToSayNotice(data.answer);
-        // Staleness bound (2026-07-31): generation supersession is WTA-relative
-        // only, so a slow generation stays "current" through manual turns and
-        // mode switches — a minutes-old answer then appears with nothing saying
-        // which question it answers (the live "late CGPA answer"). Old finals
-        // are labelled with their question instead of dropped: the answer may
-        // still be wanted, but it must not read as a reply to the latest turn.
-        const emittedAt = (data as { emittedAt?: number }).emittedAt;
-        const STALE_ANSWER_MS = 30_000;
-        const isStale = typeof emittedAt === 'number' && Date.now() - emittedAt > STALE_ANSWER_MS;
-        setIsProcessing(false);
-        pinAnswerPanel();
-        // An answer Natively stopped itself says so under the text (2026-10-04),
-        // like a typed one. Attached to the live row before the finalize, which
-        // keeps the row's other fields.
-        // Since 2026-11-13 also a provider that broke off mid-answer (F-ACC-01).
-        const ownStop = liveAnswerStopFailure((data as { stopReason?: string }).stopReason);
-        const liveRowId = liveAnswerRowId();
-        if (ownStop && liveRowId != null) {
-          setMessages((prev) => prev.map((m) => (m.id === liveRowId ? { ...m, failure: ownStop } : m)));
-        }
-        const answerText = labelLateAnswer(liveRowId, isStale ? data.question : undefined, data.answer);
-        finalizeStreamingByIntent('what_to_answer', answerText);
-      }),
-    );
+        dropHeldLiveAnswer();
+        showLiveAnswer(data);
+      }, 100);
+    };
+    const showLiveAnswer = (data: SuggestedAnswerEvent) => {
+      if (activeDirectAssistRef.current && liveAnswerGateRef.current.allowsFinal(data.generationId, false)) holdLiveAnswer(data);
+      if (activeDirectAssistRef.current) return;
+      if (!liveAnswerGateRef.current.allowsFinal(data.generationId, false)) return;
+      // Phase 4 defense-in-depth (forensic-report §6b): drop a final answer
+      // belonging to a generation that's already been superseded by a newer
+      // one — same supersession guard the streaming token path applies via
+      // resolveLiveAnswerBatch. Id-less final answers (legacy answerLLM,
+      // code-hint, brainstorm) are always accepted.
+      const decision = resolveLiveAnswerBatch(
+        liveAnswerGenIdRef.current,
+        (data as { generationId?: number }).generationId,
+      );
+      liveAnswerGenIdRef.current = decision.activeId;
+      if (!decision.accept) return;
+      // Shown, so what follows it (its code check) belongs here again, and a
+      // Direct Assist press does not ask its question a second time.
+      legacyIntelligenceTombstonedRef.current = false;
+      speechTurnRef.current.answered(data.question);
+      takeBackWhatToSayNotice(data.answer);
+      // Staleness bound (2026-07-31): generation supersession is WTA-relative
+      // only, so a slow generation stays "current" through manual turns and
+      // mode switches — a minutes-old answer then appears with nothing saying
+      // which question it answers (the live "late CGPA answer"). Old finals
+      // are labelled with their question instead of dropped: the answer may
+      // still be wanted, but it must not read as a reply to the latest turn.
+      const emittedAt = (data as { emittedAt?: number }).emittedAt;
+      const STALE_ANSWER_MS = 30_000;
+      const isStale = typeof emittedAt === 'number' && Date.now() - emittedAt > STALE_ANSWER_MS;
+      setIsProcessing(false);
+      pinAnswerPanel();
+      // An answer Natively stopped itself says so under the text (2026-10-04),
+      // like a typed one. Attached to the live row before the finalize, which
+      // keeps the row's other fields.
+      // Since 2026-11-13 also a provider that broke off mid-answer (F-ACC-01).
+      const ownStop = liveAnswerStopFailure((data as { stopReason?: string }).stopReason);
+      const liveRowId = liveAnswerRowId();
+      if (ownStop && liveRowId != null) {
+        setMessages((prev) => prev.map((m) => (m.id === liveRowId ? { ...m, failure: ownStop } : m)));
+      }
+      const answerText = labelLateAnswer(liveRowId, isStale ? data.question : undefined, data.answer);
+      finalizeStreamingByIntent('what_to_answer', answerText);
+    };
+    cleanups.push(window.electronAPI.onIntelligenceSuggestedAnswer(showLiveAnswer), dropHeldLiveAnswer);
 
     // Orphaned-scaffold fix: a WTA stream that showed a coding scaffold ended
     // with no final answer (superseded / declined / errored). Drop the open
@@ -8622,7 +8694,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     cleanups.push(
       window.electronAPI.onIntelligenceSuggestedAnswerDiscard?.((data) => {
         if (activeDirectAssistRef.current) return;
-        if (legacyIntelligenceTombstonedRef.current) return;
+        if (!liveAnswerGateRef.current.allowsFinal(data?.generationId, false)) return;
         // A late discard from a replaced run must not clear the newer answer's
         // row: the row is found by intent, not by generation (F-CTX-09).
         if (!shouldApplyLiveAnswerDiscard(liveAnswerGenIdRef.current, data?.generationId)) return;
@@ -8718,11 +8790,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // safety nets and only fire if some other code path emits them.
     cleanups.push(
       window.electronAPI.onIntelligenceTokenBatch((data) => {
+        if (activeDirectAssistRef.current && data.kind === 'suggested_answer') {
+          for (const it of data.items ?? []) liveAnswerGateRef.current.allowsToken(it.generationId, true);
+        }
         if (activeDirectAssistRef.current) return;
-        const { kind, items } = data;
+        const { kind, items: batch } = data;
+        const items = kind === 'suggested_answer'
+          ? batch?.filter((it) => liveAnswerGateRef.current.allowsToken((it as any).generationId, false))
+          : batch;
         if (!items || items.length === 0) return;
         if (kind === 'suggested_answer') {
-          if (legacyIntelligenceTombstonedRef.current) return;
           pinAnswerPanel();
           for (const it of items) {
             // #3 (full): drop tokens belonging to a superseded live answer so a
@@ -9115,13 +9192,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // Create AI response placeholder AFTER user message so thinking dots + response
     // appear BELOW the question card (not above it)
     if (!directAssistEnabled) {
-      legacyIntelligenceTombstonedRef.current = false;
-      liveAnswerGenIdRef.current = null;
+      reopenLiveAnswers();
       prepareIntelligenceStreamPlaceholder('what_to_answer');
     }
     analytics.trackCommandExecuted('what_to_say');
 
     try {
+      // Taken with Direct Assist off too, so turning it on mid-meeting does not
+      // bring back questions this button has already answered.
+      const speechTurn = speechTurnRef.current.take();
       if (directAssistEnabled) {
         // Direct screenshot requests never trigger automatic page capture. A
         // deliberate, already-captured page is still consumed once and can ride
@@ -9140,18 +9219,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
               : message,
           ));
         }
-        // The rolling bar is already capped at 8 KiB. Keep the latest few STT
-        // segments so a question split by punctuation/finalization stays intact,
-        // while older meeting discussion cannot become the primary request.
-        const directTranscriptSnapshot = pendingRollingPartialRef.current
-          ? rollingTranscriptWithPartial(rollingCommittedRef.current, pendingRollingPartialRef.current)
-          : rollingTranscript;
-        const interviewerRequest = directTranscriptSnapshot
-          .split('  ·  ')
-          .slice(-4)
-          .join('  ·  ')
-          .trim()
-          .slice(-8192);
+        const interviewerRequest = speechTurn.request;
         const customPrompt = getScreenshotPresetPrompt();
         const hasScreenshots = currentAttachments.length > 0;
         const directWhatToSayPayload = buildDirectWhatToSayPayload({
@@ -9170,6 +9238,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           // of disguising meeting audio as typed text.
           transcript: directWhatToSayPayload.transcript,
           userMessageId: questionCardId,
+          speechTakeId: speechTurn.id,
         });
         return;
       }
@@ -9524,8 +9593,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       postChatHint('code_hint');
       return;
     }
-    legacyIntelligenceTombstonedRef.current = false;
-    liveAnswerGenIdRef.current = null;
+    reopenLiveAnswers();
     // Code Hint opens no placeholder: its answer arrives through queueToken's
     // first-token path, which keeps a held answer start in view for Auto
     // Answer (#854). Drop an earlier answer's hold here so the hint the user
@@ -9585,8 +9653,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     diagramRequestAtRef.current = performance.now();
     warmDiagramRendererOnIdle();
     if (!tryBeginOverlayAction('brainstorm')) return;
-    legacyIntelligenceTombstonedRef.current = false;
-    liveAnswerGenIdRef.current = null;
+    reopenLiveAnswers();
     setIsExpanded(true);
     setIsProcessing(true);
     analytics.trackCommandExecuted('brainstorm');
