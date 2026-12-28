@@ -1,6 +1,6 @@
 // electron/services/__tests__/PrewarmPromptCache.test.mjs
 // Runs LLMHelper.prewarmPromptCache itself, with clients that only take notes:
-//   - only a model that a request makes faster is asked: Ollama (loads and pins it), Groq
+//   - only a model that a request makes faster is asked: Ollama (loads the model), Groq
 //   - Claude, OpenAI and Gemini are sent nothing (PromptCacheMarks2026_12_29 says why)
 //   - dedupes per (model|prompt) so repeat activations are free
 //   - skips when cloud is switched off and the model is not Ollama's
@@ -18,13 +18,15 @@ function helper({ model = 'llama-3.3-70b-versatile', fail = false, clients = ['c
   const sent = [];
   const answer = (name) => async function* () { sent.push(name); if (fail) throw new Error('network down'); yield 'Hi'; };
   Object.assign(h, {
-    currentModelId: model, useOllama: false, ollamaModel: 'qwen3:8b', ollamaKeepAlive: '30m', isLocalOnlyMode: false,
+    currentModelId: model, useOllama: false, ollamaModel: 'qwen3:8b', ollamaUrl: 'http://127.0.0.1:1', isLocalOnlyMode: false,
     customProvider: null, activeCurlProvider: null, isProviderDisabled: () => false, _prewarmedKeys: new Set(),
     getPromptTier: () => 'standard', resolveLocalSystemPrompt: (p) => p, injectLanguageInstruction: (p) => p,
     _claudeClient: clients.includes('claude') ? {} : null, _openaiClient: clients.includes('openai') ? {} : null,
     _client: clients.includes('gemini') ? {} : null, _groqClient: clients.includes('groq') ? {} : null,
     geminiPromptCache: { getCachedOrWarmInBackground: () => { sent.push('gemini'); return null; } },
-    streamWithClaude: answer('claude'), streamWithOpenai: answer('openai'), streamWithGroq: answer('groq'), streamWithOllama: answer('ollama'),
+    streamWithClaude: answer('claude'), streamWithOpenai: answer('openai'), streamWithGroq: answer('groq'),
+    // what the real one does with every request (OllamaHold2026_12_29)
+    streamWithOllama: (...args) => { h.ollamaHold.keepAliveFor(h.ollamaUrl, h.ollamaModel); return answer('ollama')(...args); },
     ...state,
   });
   return { h, sent };
@@ -68,18 +70,17 @@ describe('prewarm: guards', () => {
     assert.equal(h._prewarmedKeys.size, 1);
   });
 
-  test('Ollama is asked again when the model is no longer pinned', async () => {
-    // Switching away unloads the model and sets keep_alive back to "30m"; without a second
-    // request the first question after switching back would wait for the model to load.
+  test('Ollama is asked again unless a meeting holds the model: it may have left memory', async () => {
     const { h, sent } = helper({ useOllama: true });
     await h.prewarmPromptCache();
-    assert.equal(h.ollamaKeepAlive, -1, 'pinned');
     await h.prewarmPromptCache();
-    assert.deepEqual(sent, ['ollama'], 'still pinned: nothing to do');
-    h.ollamaKeepAlive = '30m';
+    assert.deepEqual(sent, ['ollama', 'ollama'], 'chosen twice, minutes or hours apart');
+    await h.meetingStarted();
+    assert.equal(h.holdsOllamaModel(), true);
     await h.prewarmPromptCache();
-    assert.deepEqual(sent, ['ollama', 'ollama']);
-    assert.equal(h.ollamaKeepAlive, -1, 'pinned again');
+    assert.equal(sent.length, 3, 'held: nothing to do');
+    h.meetingEnded();
+    await h.releaseOllamaModels();
   });
 
   test('a failing request does not reject', async () => {

@@ -167,7 +167,7 @@ describe('the warm-up', () => {
   test('sends nothing to a provider that would keep a prompt no question starts with', async () => {
     for (const model of ['claude-opus-5-6', 'gpt-5.6', 'gemini-3.7-flash']) {
       const { h, sent } = helper(model);
-      Object.assign(h, { _client: {}, geminiPromptCache: { getCachedOrWarmInBackground: () => { sent.push('gemini'); return null; } }, _prewarmedKeys: new Set(), getPromptTier: () => 'standard', resolveLocalSystemPrompt: (p) => p, injectLanguageInstruction: (p) => p, ollamaKeepAlive: -1 });
+      Object.assign(h, { _client: {}, geminiPromptCache: { getCachedOrWarmInBackground: () => { sent.push('gemini'); return null; } }, _prewarmedKeys: new Set(), getPromptTier: () => 'standard', resolveLocalSystemPrompt: (p) => p, injectLanguageInstruction: (p) => p });
       await h.prewarmPromptCache();
       assert.deepEqual(sent, [], model);
     }

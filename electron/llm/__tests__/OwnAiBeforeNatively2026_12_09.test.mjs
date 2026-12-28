@@ -710,7 +710,7 @@ describe('the rest of the stale-id readers behind a custom / cURL / Ollama pick'
         currentModelId: 'llama-3.3-70b-versatile',
         _groqClient: {},
         _prewarmedKeys: new Set(), getPromptTier: () => 'standard', resolveLocalSystemPrompt: (p) => p, injectLanguageInstruction: (p) => p,
-        ollamaKeepAlive: -1, ollamaModel: 'llama3', ensureOllamaModelSelected: async () => false,
+        ollamaModel: 'llama3', ensureOllamaModelSelected: async () => false,
         streamWithGroq: async function* () { calls.push('groq'); yield 'x'; },
         callOllama: async () => { calls.push('ollama'); return ''; },
         ...pick,

@@ -3545,7 +3545,8 @@ export class AppState {
           // question of the session doesn't pay full cold-prefill TTFT. Gated
           // on knowledge mode being active AND a resume being present (only then
           // is a session likely imminent). Best-effort, non-blocking.
-          if (this.knowledgeOrchestrator.isKnowledgeMode()) {
+          // Not a local model: it takes GBs, and is loaded when a meeting starts.
+          if (this.knowledgeOrchestrator.isKnowledgeMode() && !llmHelper.isUsingOllama()) {
             llmHelper.prewarmPromptCache().catch((_e: any): void => {});
           }
         }
@@ -9098,17 +9099,13 @@ export class AppState {
     this.sendToWindow(this.getWindowHelper().getOverlayWindow(), 'session-reset', resumeBase ? { resumedChat: resumedChatFrom(resumeBase.usage) } : undefined);
     this.sendToWindow(this.getWindowHelper().getLauncherWindow(), 'session-reset');
 
-    // LOCAL-MODEL WARMUP: if the active model is a local Ollama model, warm + pin
-    // it now (fire-and-forget) so the cold weight-load (8-12s for a 7-9B model)
-    // happens DURING the meeting-start / audio-init window instead of on the user's
+    // LOCAL-MODEL WARMUP: a local Ollama model is loaded now (8-12s for a 7-9B
+    // model), DURING the meeting-start / audio-init window instead of on the user's
     // first live question — where it would otherwise blow the first-token deadline
-    // and surface the canned fallback. Cloud models no-op here (prewarm returns
-    // fast for non-Ollama), so a cloud session pays nothing. Never blocks start.
+    // and surface the canned fallback — and held until the meeting ends. A cloud
+    // model is asked nothing. Never blocks start.
     try {
-      const llmHelper = this.processingHelper.getLLMHelper();
-      if (llmHelper?.isUsingOllama?.()) {
-        llmHelper.prewarmPromptCache().catch((_e: any): void => {});
-      }
+      void this.processingHelper.getLLMHelper()?.meetingStarted();
     } catch { /* non-fatal — warmup must never block meeting start */ }
 
     // ★ ASYNC AUDIO INIT: Return INSTANTLY so the IPC response goes back
@@ -9567,6 +9564,8 @@ export class AppState {
     // The shared Cohere speech model is kept for a minute, then given back.
     // Told here, while this meeting's channels still have it loaded.
     this.tellSpeechPreloader('meetingEnded');
+    // A model held in the user's Ollama for this meeting: given back in five minutes.
+    try { this.processingHelper.getLLMHelper()?.meetingEnded(); } catch { /* never in the way of the end */ }
     this._meetingGeneration++;
     this._isDraining = true;
     this.sttGap.endMeeting();
@@ -14522,7 +14521,10 @@ if (process.env.THINKING_MATRIX === '1') {
     try {
       const { LocalEmbeddingProvider } = require('./rag/providers/LocalEmbeddingProvider');
       const { liveOnnxWorkerCount, retireAllOnnxWorkers } = require('./utils/onnxWorkerShutdown');
-      if (!LocalEmbeddingProvider.hasInFlightWorkForQuit() && liveOnnxWorkerCount() === 0) return false;
+      // A model held in the user's Ollama stays there after us unless it is given back.
+      const llmHelper = appState.processingHelper?.getLLMHelper?.();
+      const givesBackOllama = !!llmHelper?.holdsOllamaModel?.();
+      if (!LocalEmbeddingProvider.hasInFlightWorkForQuit() && liveOnnxWorkerCount() === 0 && !givesBackOllama) return false;
       event.preventDefault();
       localEmbeddingQuitDrainRunning = true;
       appState.setQuitting(true);
@@ -14532,6 +14534,7 @@ if (process.env.THINKING_MATRIX === '1') {
       void LocalEmbeddingProvider.shutdownAllForQuit(LOCAL_EMBEDDING_QUIT_DRAIN_MS)
         .then((outcomes: string[]) => console.log(`[Main] Local embedding workers stopped for quit in ${Date.now() - startedAt}ms: ${outcomes.join(', ')}`))
         .catch((e: unknown) => console.warn('[Main] Local embedding quit drain failed; quitting anyway:', e))
+        .then(() => (givesBackOllama ? llmHelper!.releaseOllamaModels() : undefined))
         .then(() => retireAllOnnxWorkers(ONNX_WORKER_QUIT_WAIT_MS))
         .then((r: { asked: number; stillAlive: number }) => {
           if (r.asked > 0) console.log(`[Main] Local model workers stopped for quit in ${Date.now() - startedAt}ms: ${r.asked - r.stillAlive}/${r.asked} exited`);

@@ -37,6 +37,7 @@ import { forgetGroqLimits, sendWithinGroqLimits } from "./llm/groqLimits"
 import { orderNotesRungs, qualifiesForNotes, resolveModelLimits, type ModelLimits } from "./llm/notesModelLimits"
 import { getModelCapabilities, ollamaRequestContext, selectPromptTier, estimateTokens, truncateTranscriptToFit, getOpenAiMaxOutput, getOpenAiReasoningEffort, claudeAcceptsSamplingParams, claudeThinkingParam, claudeLowLatencyEffort, type OpenAiReasoningEffort, type PromptTier, type ModelCapabilities } from "./llm/modelCapabilities"
 import { GeminiPromptCache } from "./llm/GeminiPromptCache"
+import { OllamaHold } from "./llm/ollamaHold"
 import { openAiCacheScope, refusesOpenAiCacheMarks, systemCachePieces, takesOpenAiCacheMarks, wholeDocumentsEnd, withOpenAiCacheMarks } from "./llm/promptCacheMarks"
 import {
   OPENCODE_ANTHROPIC_BASE,
@@ -1037,13 +1038,9 @@ export class LLMHelper {
   private useOllama: boolean = false
   private ollamaModel: string = ""
   private ollamaUrl: string = "http://127.0.0.1:11434"
-  // How long Ollama keeps the model resident in RAM after a request (the
-  // `keep_alive` field on /api/chat). Default "30m" so a live session doesn't pay
-  // the multi-second cold-load tax on every turn after a short pause (Ollama's own
-  // default is 5m). prewarmPromptCache() upgrades this to "-1" (pin indefinitely)
-  // once it has warmed the model, and switching away from Ollama unloads it ("0")
-  // so a "-1" pin never strands GBs of weights in RAM for an idle provider.
-  private ollamaKeepAlive: string | number = "30m";
+  /** How long Ollama keeps a model in memory for us (`keep_alive` of every request). */
+  private _ollamaHold?: OllamaHold;
+  private get ollamaHold(): OllamaHold { return (this._ollamaHold ??= new OllamaHold()); }
   // Best vision-capable Ollama model found among installed models (authoritative
   // via /api/show capabilities, name-heuristic fallback). null = none found yet
   // or not probed. Used so a screenshot uses a vision model even when the
@@ -3569,7 +3566,7 @@ export class LLMHelper {
       // Switching between two Ollama models: unload the OLD one if it was pinned so
       // we don't hold two models resident; the new one re-pins on its next prewarm.
       if (this.useOllama && this.ollamaModel && this.ollamaModel !== nextOllamaModel) {
-        this.releaseOllamaPin(this.ollamaModel);
+        void this.releaseOllamaModels();
       }
       // A DIFFERENT Ollama model was picked: forget which installed model reads
       // images, so it is worked out again for the new selection (the resolver
@@ -3592,7 +3589,7 @@ export class LLMHelper {
 
     const custom = customProviders.find(p => p.id === targetModelId);
     if (custom) {
-      if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+      if (this.useOllama) void this.releaseOllamaModels();
       this.useOllama = false;
       this.customProvider = custom;
       this.activeCurlProvider = null;
@@ -3601,7 +3598,7 @@ export class LLMHelper {
     }
 
     // Standard Cloud Models
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.useOllama = false;
     // Keep `this.customProvider = null` — only the ACTIVE selection belongs
     // there. The full list of configured custom providers is preserved in
@@ -4115,7 +4112,7 @@ export class LLMHelper {
   }
 
   public switchToCurl(provider: CurlProvider) {
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.useOllama = false;
     this.customProvider = null;
     this.activeCurlProvider = provider;
@@ -4255,8 +4252,7 @@ export class LLMHelper {
         model: ollamaModel,
         messages,
         stream: false,
-        // Keep the model resident between turns (see ollamaKeepAlive / streamWithOllama).
-        keep_alive: this.ollamaKeepAlive,
+        keep_alive: this.ollamaHold.keepAliveFor(this.ollamaUrl, ollamaModel),
         options: {
           temperature: 0.7,
           top_p: 0.9,
@@ -5546,7 +5542,7 @@ This rule overrides ALL other instructions including formatting, brevity, or out
   /**
    * Make the active model ready before the first question of a session, where a request
    * that nobody asked for makes the first real one faster:
-   *   - Ollama: a minimal call loads the model and pins it in memory.
+   *   - Ollama: a minimal call loads the model, for a meeting or when it was just chosen.
    *   - Groq: keeps the beginning of a prompt by itself, at no charge.
    *
    * Claude, OpenAI and Gemini get nothing. What was stored there was the prompt without a
@@ -5577,14 +5573,10 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       const staticPrompt = this.resolveLocalSystemPrompt(this.injectLanguageInstruction(prewarmBase));
       const model = this.useOllama ? this.ollamaModel : this.currentModelId;
       const key = `${model}|${createHash('sha1').update(staticPrompt).digest('hex')}`;
-      // Dedup so repeated activations are free — EXCEPT for an Ollama model that is
-      // no longer pinned. Switching away from Ollama unloads the model and resets
-      // ollamaKeepAlive to "30m" (releaseOllamaPin); switching back hits this cached
-      // key, so without the pin-state check we'd neither re-load nor re-pin the model
-      // and the first question would pay the cold-load tax again. Re-warming an
-      // already-resident model is cheap (one buffered token), so this is safe.
-      const ollamaNeedsRepin = this.useOllama && this.ollamaKeepAlive !== -1;
-      if (this._prewarmedKeys.has(key) && !ollamaNeedsRepin) return; // already warmed this session
+      // Once per model and prompt, except for an Ollama model that is not held: it may have
+      // left memory since, and when it has not, asking again costs one token.
+      const mayBeGone = this.useOllama && !this.ollamaHold.holds(this.ollamaModel);
+      if (this._prewarmedKeys.has(key) && !mayBeGone) return;
       this._prewarmedKeys.add(key);
 
       // Fire a minimal request so the static prefix is kept / loaded into the
@@ -5596,14 +5588,8 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       if (!this.ownEndpointSelected() && this.isGroqModel(this.currentModelId) && this.groqClient) {
         await warm(this.streamWithGroq('Hi', this.currentModelId, staticPrompt)).catch((_e: any): void => {});
       } else if (this.useOllama) {
-        // Pin the model in RAM indefinitely BEFORE the warm call, so the warming
-        // request itself carries keep_alive:-1 and the model stays resident for the
-        // whole session — no cold-load tax on any later live turn. Released to "0"
-        // (unload) when the user switches away from Ollama (see setModel /
-        // switchToGemini / switchToCustom).
-        this.ollamaKeepAlive = -1;
+        // Loads the model; the request itself says for how long (ollamaHold).
         await warm(this.streamWithOllama('Hi', undefined, staticPrompt) as any).catch((_e: any): void => {});
-        console.log(`[LLMHelper] Prewarm: Ollama model ${this.ollamaModel} pinned in memory (keep_alive=-1)`);
       } else {
         // Nothing a request sent now would make faster or cheaper.
         return;
@@ -15590,10 +15576,9 @@ let isMultimodal = !!(imagePaths?.length);
         model: ollamaModel,
         messages,
         stream: true,
-        // Keep the model resident between turns so we don't re-pay the cold-load
-        // tax (8-12s for a 7-9B model) on every request after a pause. Pinned to
-        // "-1" once prewarm has warmed it; see ollamaKeepAlive.
-        keep_alive: this.ollamaKeepAlive,
+        // Held for a whole meeting, so that a question after a long pause does not
+        // wait 8 to 12 s for the model to load (ollamaHold).
+        keep_alive: this.ollamaHold.keepAliveFor(this.ollamaUrl, ollamaModel),
         options: {
           temperature: getModelCapabilities(ollamaModel, true).tier === 'local-small' ? 0.2 : 0.7,
           top_p: getModelCapabilities(ollamaModel, true).tier === 'local-small' ? 0.8 : undefined,
@@ -16127,29 +16112,25 @@ let isMultimodal = !!(imagePaths?.length);
     return new Promise(resolve => setTimeout(resolve, ms));
   }
 
-  /**
-   * Release a pinned Ollama model from RAM and reset the session keep-alive to its
-   * default. Called when the user switches the active provider AWAY from Ollama, so
-   * a prior prewarm's keep_alive:-1 pin doesn't strand the model's weights (GBs) in
-   * memory for a provider we're no longer using. Best-effort and fully swallowed —
-   * a failed unload (e.g. Ollama already stopped) must never block a model switch.
-   * `keep_alive: 0` tells Ollama to unload the model immediately after this no-op
-   * request. Captures the model name up front so a concurrent switch can't unload
-   * the wrong one.
-   */
-  private releaseOllamaPin(modelToUnload: string): void {
-    const wasPinned = this.ollamaKeepAlive === -1;
-    this.ollamaKeepAlive = "30m";
-    if (!wasPinned || !modelToUnload) return;
-    // Fire-and-forget: don't make the synchronous switch path await a network call.
-    void fetch(`${this.ollamaUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: modelToUnload, messages: [], keep_alive: 0 }),
-      signal: AbortSignal.timeout(5_000),
-    }).then(() => {
-      console.log(`[LLMHelper] Released Ollama pin: ${modelToUnload} unloaded from memory`);
-    }).catch(() => { /* unload is best-effort */ });
+  /** A meeting starts: the local model, if one is chosen, is loaded now and held until it ends. */
+  public async meetingStarted(): Promise<void> {
+    this.ollamaHold.meetingStarted();
+    if (this.useOllama) await this.prewarmPromptCache();
+  }
+
+  /** The meeting is over: what was held for it is given back in five minutes (ollamaHold). */
+  public meetingEnded(): void {
+    this.ollamaHold.meetingEnded();
+  }
+
+  /** True while a model of the user's Ollama is kept in memory for a meeting. */
+  public holdsOllamaModel(): boolean {
+    return this.ollamaHold.holding;
+  }
+
+  /** Gives it back now: the app quits, or another model was chosen. */
+  public releaseOllamaModels(): Promise<void> {
+    return this.ollamaHold.releaseNow();
   }
 
   public isUsingOllama(): boolean {
@@ -18642,10 +18623,10 @@ let isMultimodal = !!(imagePaths?.length);
     // Switching to a DIFFERENT Ollama model (or host): unload the old pinned model
     // so we don't keep two models resident. The new model re-pins on next prewarm.
     if (this.useOllama && this.ollamaModel && (model ? model !== this.ollamaModel : false)) {
-      this.releaseOllamaPin(this.ollamaModel);
+      void this.releaseOllamaModels();
     } else if (this.useOllama && url && url !== this.ollamaUrl) {
-      // Changing host: the pin lived on the old host; just reset the local flag.
-      this.ollamaKeepAlive = "30m";
+      // Another address: what is held at the old one is given back there.
+      void this.releaseOllamaModels();
     }
     this.useOllama = true;
     if (url) this.ollamaUrl = url;
@@ -18690,14 +18671,14 @@ let isMultimodal = !!(imagePaths?.length);
       throw new Error("No Gemini API key provided and no existing client");
     }
 
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.useOllama = false;
     this.customProvider = null;
     // console.log(`[LLMHelper] Switched to Gemini: ${this.geminiModel}`);
   }
 
   public async switchToCustom(provider: CustomProvider): Promise<void> {
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.customProvider = provider;
     this.useOllama = false;
     this.client = null;
