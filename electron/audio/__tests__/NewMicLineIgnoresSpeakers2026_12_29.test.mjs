@@ -60,12 +60,21 @@ test('a reconnect in the middle of their sentence takes none of it in as the use
     assert.equal(m.took.theirs, 0);
 });
 
-test('the same after a lost connection, and when the meeting starts with them talking', () => {
+test('the same after a lost connection', () => {
     const m = meeting();
     m.run(10_000, { system: 8_000, mic: THEIRS });
+    m.took.theirs = 0;
     m.lose();
     m.run(5_000, { system: 8_000, mic: THEIRS });
     assert.equal(m.took.theirs, 0);
+});
+
+test('until it is known whether the user wears a headset, nothing is silenced: an answer over their first words is kept', () => {
+    const m = meeting();
+    m.run(1_500, { system: 8_000, mic: ROOM });
+    m.run(1_000, { system: 8_000, mic: MINE });
+    assert.equal(m.silenced, 0);
+    assert.equal(m.took.mine, 1_000);
 });
 
 test('the user\'s own words reach the new connection whole, from 0.3 s after the other side stopped', () => {
@@ -100,6 +109,7 @@ test('a connection that is no longer new, and another service, get every sound a
 test('the server ends the connection without an error: nobody says so, and the client keeps 1.8 s for the next', () => {
     const m = meeting();
     m.run(10_000, { system: 8_000, mic: THEIRS });
+    m.took.theirs = 0;
     m.lose(false);
     m.run(5_000, { system: 8_000, mic: THEIRS });
     assert.equal(m.took.theirs, 0);
