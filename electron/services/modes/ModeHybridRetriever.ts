@@ -2496,7 +2496,8 @@ export class ModeHybridRetriever {
                 // default keeps the 1200ms that protects a first-useful token.
                 // See rerankBudget.ts for the measured case this fixes.
                 markH4HybridStage('rerank_enter', { candidateCount: candidates.length, budgetMs: RERANK_BUDGET_MS });
-                const rerankPromise = this.maybeRerankCandidates(queryText, candidates, rerankPoolMultiplier);
+                let waitedFor = true;
+                const rerankPromise = this.maybeRerankCandidates(queryText, candidates, rerankPoolMultiplier, () => waitedFor);
                 let rerankTimer: NodeJS.Timeout | undefined;
                 const raced = await Promise.race([
                     rerankPromise.then((value) => ({ value, timedOut: false })),
@@ -2505,6 +2506,7 @@ export class ModeHybridRetriever {
                     }),
                 ]);
                 if (rerankTimer) clearTimeout(rerankTimer);
+                waitedFor = false;
                 if (raced.timedOut) {
                     markH4HybridStage('rerank_timeout', { budgetMs: RERANK_BUDGET_MS });
                     rerankPromise.catch(() => { /* late optional rerank never rejects the turn */ });
@@ -2640,6 +2642,8 @@ export class ModeHybridRetriever {
         queryText: string,
         sorted: ChunkCandidate[],
         poolMultiplier: number = 1,
+        /** False once the caller has gone on without the ranking: the batches left would be work for nobody. */
+        stillWaitedFor: () => boolean = () => true,
     ): Promise<ChunkCandidate[] | null> {
         let enabled = false;
         try {
@@ -2761,6 +2765,7 @@ export class ModeHybridRetriever {
 
             const allResults: Array<{ index: number; score: number; originalIndex: number }> = [];
             for (let i = 0; i < poolTexts.length; i += rerankBatchSize) {
+                if (!stillWaitedFor()) return null;
                 const batchTexts = poolTexts.slice(i, i + rerankBatchSize);
                 const batchResults = await reranker.rerank(queryText, batchTexts);
                 // A PARTIAL ranking is worse than none. rankScore(c, true)

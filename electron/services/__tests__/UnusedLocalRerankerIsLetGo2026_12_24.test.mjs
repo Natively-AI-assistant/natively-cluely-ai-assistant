@@ -84,7 +84,8 @@ test('the built-in model is loaded ahead only when something asks it', () => {
 
 test('through the real modules: a mode switch loads nothing for a hosted reranker, and a loaded one ends', async () => {
   const { ModesManager } = compiled('services/ModesManager.js');
-  const file = { id: 'f', modeId: 'm', fileName: 'f.txt', content: 'x', createdAt: '' };
+  // Large enough to be searched: a small one is read whole, and loads no model at all (2026-12-29).
+  const file = { id: 'f', modeId: 'm', fileName: 'f.txt', content: 'The harbour opens at nine. '.repeat(8000), createdAt: '' };
   const manager = Object.create(ModesManager.prototype);
   Object.assign(manager, { getReferenceFiles: () => [file], reportReferenceIndexStatus() {}, modeContextRetriever: { getReferenceFileIndexStatus: () => ({ status: 'ready' }), referenceFileNeedsReindex: () => false } });
 
