@@ -43,10 +43,7 @@ test('the host sends one purchase_reason per close, none for a forced card, then
   assert.match(host, /case 'purchase_reason':\n\s*return <PurchaseReasonToaster isOpen=\{true\} onClose=\{closePurchaseReason\} \/>;/);
 });
 
-test('launcher only: the overlay window returns before the card host is mounted', () => {
-  const overlayReturn = app.indexOf('if (isOverlayWindow) {\n    return (');
-  const hostMount = app.indexOf('<OrchestratedToasterHost');
-  assert.ok(overlayReturn > 0 && hostMount > 0, 'both found');
-  assert.ok(overlayReturn < hostMount, 'the overlay renders its own tree and never reaches the host');
+test('launcher only: the overlay has a root of its own, without the card host', () => {
+  assert.doesNotMatch(read('../../../OverlayRoot.tsx'), /OrchestratedToasterHost|\/App['"]/);
   assert.equal((app.match(/<OrchestratedToasterHost/g) || []).length, 1, 'one host, in the main render');
 });

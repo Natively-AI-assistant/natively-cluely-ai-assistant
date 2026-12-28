@@ -96,7 +96,7 @@ test('a model name the user may have typed is not told', async () => {
 
 test('every window hears of the switch', () => {
   const read = (file) => fs.readFileSync(new URL(`../../../../${file}`, import.meta.url), 'utf8');
-  assert.match(read('src/App.tsx'), /onUsageStatisticsChanged\?\.\(\(on\) => analytics\.setStatisticsOff\(!on\)\)/);
+  assert.match(read('src/hooks/useAnalyticsSession.ts'), /onUsageStatisticsChanged\?\.\(\(on\) => analytics\.setStatisticsOff\(!on\)\)/);
   assert.match(read('electron/preload.ts'), /ipcRenderer\.on\('usage-statistics-changed', subscription\)/);
   const ipc = read('electron/ipcHandlers.ts');
   const handler = ipc.slice(ipc.indexOf("safeHandle('set-usage-statistics'"), ipc.indexOf("safeHandle('get-stealth-shortcut-guard'"));
