@@ -1,6 +1,6 @@
 # Changelog
 
-## [3.3.4] - 2026-12-28
+## [3.3.4] - 2026-12-29
 
 A smaller and steadier app: less than half the size on disk, live text that comes back sooner after a lost connection, and fixes for the crashes reported from 3.3.3. Full notes: docs/releases/v3.3.4.md.
 
