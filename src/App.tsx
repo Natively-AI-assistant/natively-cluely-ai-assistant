@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react" // forcing refresh
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from "react" // forcing refresh
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { ToastProvider, ToastViewport } from "./components/ui/toast"
 import HindsightStatusBanner from "./components/HindsightStatusBanner"
@@ -8,8 +8,9 @@ import ModelSelectorWindow from "./components/ModelSelectorWindow"
 import { OverlayPillWindow, OverlayToggleWindow } from "./components/OverlayAuxWindows"
 import SettingsOverlay from "./components/SettingsOverlay"
 import StartupSequence from "./components/StartupSequence"
-import { EXIT_MS, launcherLanding } from "./components/startup/splashTimeline"
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
+import { EXIT_MS, SPLASH_LOGO_SET_MS, launcherLanding } from "./components/startup/splashTimeline"
+import { whenDrawn } from "./lib/whenDrawn"
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
 import MeetingOfferToast from "./components/MeetingOfferToast"
 import { NativelyQuotaBanner } from "./components/NativelyQuotaBanner"
@@ -88,6 +89,9 @@ const NativelyInterface = React.lazy(loadNativelyInterface)
 if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('window') === 'overlay') {
   void loadNativelyInterface().catch(() => { /* surfaced by the lazy boundary on render */ })
 }
+
+// The launcher's plain entrance starts here: "Linear" style, slightly down and scaled down.
+const LAUNCHER_FADE_UP_FROM = 'translateY(8px) scale(0.99)';
 
 type LauncherIsolation = 'onboarding' | 'global-surfaces' | 'permissions-toaster' | 'no-modals' | null
 type ManagerPanel = 'modes' | 'profile' | null
@@ -327,19 +331,53 @@ const App: React.FC = () => {
     if (showWelcome && (isLauncherWindow || isDefault)) setOrchestratorUserState({ welcomeThisLaunch: true });
   }, [showWelcome, isLauncherWindow, isDefault]);
   const launcherLands = !cameFromWelcome.current && !reduceManagerMotion;
+
+  // Which screen is up, and the last one that has been drawn once. A new screen
+  // is drawn under the one before it, which stays, standing still, until then:
+  // building what it is drawn with stops every movement on the screen, and used
+  // to fall right into the entrance (lib/whenDrawn.ts).
+  // The first one is drawn once the splash's logo is set, while its last faint
+  // characters fade; the splash still hands over no earlier than it did.
+  // Only on a first launch: there the splash stays 0.13 s longer for it. On an
+  // ordinary start it would be half a second and more, so that one moves at once.
+  const drawsFirst = cameFromWelcome.current; // set above from the moment the welcome is decided on
+  const [logoSet, setLogoSet] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLogoSet(true), SPLASH_LOGO_SET_MS);
+    return () => clearTimeout(t);
+  }, []);
+  const screen = (showStartup && !(logoSet && drawsFirst)) || showWelcome === null ? 'splash' : showWelcome ? 'welcome' : 'main';
+  const [drawnScreen, setDrawnScreen] = useState<'splash' | 'welcome' | 'main'>('splash');
+  useEffect(() => {
+    if (screen === 'splash') return;
+    return whenDrawn(() => setDrawnScreen(screen));
+  }, [screen]);
+
+  const shownScreen = showStartup ? 'splash' : drawsFirst ? drawnScreen : screen;
+
+  const launcherLayerRef = useRef<HTMLDivElement>(null);
+  // One object for the whole run: React must not write it back over the entrance.
+  const launcherPose = useRef<React.CSSProperties>({});
+  if (screen === 'main' && !launcherPose.current.willChange) {
+    launcherPose.current = { willChange: 'transform', transform: launcherLands ? launcherLanding().keyframes[0].transform : LAUNCHER_FADE_UP_FROM };
+  }
   const launcherLanded = useRef(false);
-  const landLauncher = useCallback((el: HTMLDivElement | null) => {
-    if (!el || launcherLanded.current) return;
+  useLayoutEffect(() => {
+    const el = launcherLayerRef.current;
+    if (shownScreen !== 'main' || !el || launcherLanded.current) return;
     launcherLanded.current = true;
-    if (typeof el.animate !== 'function') {
-      reportRevealComplete();
-      return;
-    }
-    const { keyframes, delay, duration } = launcherLanding();
+    const ended = () => { el.style.willChange = ''; reportRevealComplete(); };
+    el.style.transform = ''; // the entrance starts from the pose it was drawn in
+    if (typeof el.animate !== 'function') { ended(); return; }
     // The landing ends after the splash has been removed, so its end is what
     // tells main the reveal is over (see reportRevealComplete).
-    el.animate(keyframes, { delay, duration, fill: 'backwards' }).finished.then(reportRevealComplete, reportRevealComplete);
-  }, [reportRevealComplete]);
+    const { keyframes, delay, duration } = launcherLanding();
+    const entrance = launcherLands
+      ? el.animate(keyframes, { delay, duration, fill: 'backwards' })
+      // up into place (expo-out)
+      : el.animate([{ opacity: 0, transform: LAUNCHER_FADE_UP_FROM }, { opacity: 1, transform: 'none' }], { duration: 600, easing: 'cubic-bezier(0.19, 1, 0.22, 1)' });
+    entrance.finished.then(ended, ended);
+  }, [shownScreen, launcherLands, reportRevealComplete]);
 
   const rememberManagerOpener = useCallback(() => {
     const activeElement = document.activeElement;
@@ -1499,7 +1537,7 @@ const App: React.FC = () => {
         </div>
       )}
       <AnimatePresence>
-        {showStartup || showWelcome === null ? (
+        {shownScreen === 'splash' && (
           <motion.div
             key="startup"
             // Laid OVER the page, not in its flow. As an `h-full` block it pushed
@@ -1517,33 +1555,40 @@ const App: React.FC = () => {
             // (EXIT_MS in splashTimeline.ts), and stops it taking clicks at once.
             initial={false}
             exit={{ opacity: 0, pointerEvents: "none", transition: { opacity: { delay: EXIT_MS / 1000, duration: 0.05 } } }}
+            // Chromium does not draw what an opaque layer covers. This much less
+            // than opaque shows nothing (a quarter of one step out of 255), and
+            // lets the next screen be drawn under it.
+            style={{ opacity: screen === 'splash' ? 1 : 0.999 }}
           >
             <StartupSequence onComplete={dismissStartup} />
           </motion.div>
-        ) : showWelcome ? (
+        )}
+        {screen === 'welcome' && shownScreen === 'splash' && (
+          // The welcome at rest, under the splash, only to be drawn: its own
+          // entrance starts with the splash's exit.
+          <div key="welcome-drawn" className="absolute inset-0" aria-hidden="true" inert>
+            <MotionConfig skipAnimations><WelcomeFlow drawOnly onDone={() => {}} /></MotionConfig>
+          </div>
+        )}
+        {screen !== 'splash' && shownScreen === 'welcome' && (
           <motion.div
             key="welcome"
-            className="h-full w-full"
+            // Over the page, not in its flow, like the splash: leaving, it
+            // pushed the launcher a window-height down until it was gone.
+            className="absolute inset-0 z-[90]"
+            inert={screen === 'main'} // the tour is over; the launcher is being drawn under it
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] } }}
+            animate={{ opacity: screen === 'main' ? 0.999 : 1, transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] } }}
             exit={{ opacity: 0, scale: 0.99, pointerEvents: "none", transition: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } }}
           >
             <WelcomeFlow onDone={finishWelcome} />
           </motion.div>
-        ) : (
-          <motion.div
-            key="main"
-            className="h-full w-full"
-            // After the splash the launcher lands (landLauncher); otherwise:
-            ref={launcherLands ? landLauncher : undefined}
-            initial={launcherLands ? false : { opacity: 0, scale: 0.99, y: 8 }} // "Linear" style entry: slightly down and scaled down
-            animate={launcherLands ? undefined : { opacity: 1, scale: 1, y: 0 }} // Slide up and snap to place
-            transition={{
-              duration: 0.6,
-              ease: [0.19, 1, 0.22, 1], // Expo-out: snappy start, smooth landing
-            }}
-            onAnimationComplete={reportRevealComplete}
-          >
+        )}
+        {screen === 'main' && (
+          // Drawn under the screen before it, in the size its entrance starts at
+          // (another size is drawn anew, with other programs). The entrance is
+          // the layout effect on shownScreen, and takes both styles off again.
+          <div key="main" ref={launcherLayerRef} className="h-full w-full" style={launcherPose.current}>
             <QueryClientProvider client={queryClient}>
               <ToastProvider>
                 <div id="launcher-container" className="h-full w-full relative">
@@ -1641,7 +1686,7 @@ const App: React.FC = () => {
                 <ToastViewport />
               </ToastProvider>
             </QueryClientProvider>
-          </motion.div>
+          </div>
         )}
       </AnimatePresence>
 

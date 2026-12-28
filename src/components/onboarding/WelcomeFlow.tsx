@@ -21,9 +21,11 @@ import { fillText } from './i18nText';
 interface Props {
   /** Called when the tour ends (finished or skipped). */
   onDone: () => void;
+  /** Drawn at rest under the splash before it is shown (App.tsx): counts as no showing. */
+  drawOnly?: boolean;
 }
 
-export const WelcomeFlow: React.FC<Props> = ({ onDone }) => {
+export const WelcomeFlow: React.FC<Props> = ({ onDone, drawOnly = false }) => {
   const t = useWelcomeTheme();
   const { stage } = useCascade();
   const tr = useT();
@@ -36,7 +38,7 @@ export const WelcomeFlow: React.FC<Props> = ({ onDone }) => {
     window.electronAPI?.funnelTrack?.('onboarding_stage', { stage: name, action })?.catch?.(() => {});
   };
   useEffect(() => {
-    stageEvent('welcome', 'shown');
+    if (!drawOnly) stageEvent('welcome', 'shown');
     // Once per showing of the flow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
