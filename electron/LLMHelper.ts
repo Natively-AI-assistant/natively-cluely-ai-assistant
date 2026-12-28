@@ -37,6 +37,7 @@ import { forgetGroqLimits, sendWithinGroqLimits } from "./llm/groqLimits"
 import { orderNotesRungs, qualifiesForNotes, resolveModelLimits, type ModelLimits } from "./llm/notesModelLimits"
 import { getModelCapabilities, ollamaRequestContext, selectPromptTier, estimateTokens, truncateTranscriptToFit, getOpenAiMaxOutput, getOpenAiReasoningEffort, claudeAcceptsSamplingParams, claudeThinkingParam, claudeLowLatencyEffort, type OpenAiReasoningEffort, type PromptTier, type ModelCapabilities } from "./llm/modelCapabilities"
 import { GeminiPromptCache } from "./llm/GeminiPromptCache"
+import { openAiCacheScope, refusesOpenAiCacheMarks, systemCachePieces, takesOpenAiCacheMarks, wholeDocumentsEnd, withOpenAiCacheMarks } from "./llm/promptCacheMarks"
 import {
   OPENCODE_ANTHROPIC_BASE,
   OPENCODE_GOOGLE_BASE,
@@ -3337,7 +3338,8 @@ export class LLMHelper {
     // Per the prompt-caching docs' minimum table (read 2026-12-11): 512 tokens on
     // Opus 5 / 5.5, Sonnet 5.5, Haiku 5.5, Fable and Mythos 5.x; 1,024 on Opus
     // 4.8, Sonnet 5 and Sonnet 4.6; 2,048 on Opus 4.7.
-    if (/^claude-(?:opus-5|sonnet-5-5|haiku-5|fable-|mythos-5)/.test(id)) return 512 * 4;
+    // Read again 2026-12-29: Sonnet 5.6 and Opus 5.6 are in the 512 row too.
+    if (/^claude-(?:opus-5|sonnet-5-[5-9](?:-|$)|haiku-5|fable-|mythos-5)/.test(id)) return 512 * 4;
     if (/^claude-opus-4-[01](-|$)/.test(id)) return 1024 * 4;
     if (/^claude-opus-4-8(-|$)/.test(id)) return 1024 * 4;
     if (/^claude-opus-4-7(-|$)/.test(id)) return 2048 * 4;
@@ -5122,10 +5124,10 @@ ${IMAGE_TRUST_TRAILER}`;
   }
 
   /**
-   * Stable cache key for OpenAI's prompt-prefix caching. Hashing the system
-   * prompt ties the key to the actual cached prefix bytes: mode/language/
-   * custom-notes changes flip the key automatically, identical prefixes route
-   * to the same cache bucket regardless of which call site fired the request.
+   * Stable cache key for OpenAI's prompt-prefix caching: a hash of the part of
+   * the system prompt that all questions of a mode share. A hash of the whole
+   * prompt gave nearly every question a key of its own (7 in 20 questions), and
+   * a key of its own is a server that has never seen the prompt.
    * Returns undefined when there is no system prompt — `prompt_cache_key` is
    * a server-side bucket hint and serves no purpose for empty-system requests.
    *
@@ -5135,7 +5137,29 @@ ${IMAGE_TRUST_TRAILER}`;
    */
   private getOpenAiPromptCacheKey(systemPrompt?: string): string | undefined {
     if (!systemPrompt) return undefined;
-    return createHash('sha256').update(systemPrompt).digest('hex').slice(0, 32);
+    return createHash('sha256').update(openAiCacheScope(systemPrompt)).digest('hex').slice(0, 32);
+  }
+
+  /** Set when the server refused the cache marks once: they are left out from then on. */
+  private _openAiCacheMarksRefused = false;
+
+  /** The request with cache marks, for a model that charges for what it keeps (promptCacheMarks). */
+  private markedForOpenAi<T extends { model: string; messages: any[] }>(request: T): T {
+    // Only OpenAI itself: OPENAI_BASE_URL may point the client at another server.
+    const official = /^https:\/\/(?:[a-z]+\.)?api\.openai\.com\//.test(String(this.openaiClient?.baseURL ?? ''));
+    return official && !this._openAiCacheMarksRefused && takesOpenAiCacheMarks(request.model) ? withOpenAiCacheMarks(request) : request;
+  }
+
+  /** Sends a request with marks, and once more without them if the server does not know them. */
+  private async sendToOpenAi<T extends { model: string; messages: any[] }>(marked: T, plain: T, options?: any): Promise<any> {
+    try {
+      return await this.openaiClient!.chat.completions.create(marked as any, options);
+    } catch (error) {
+      if (marked === plain || !refusesOpenAiCacheMarks(error)) throw error;
+      this._openAiCacheMarksRefused = true;
+      console.warn('[LLMHelper] OpenAI does not take prompt cache marks here; sent without them');
+      return this.openaiClient!.chat.completions.create(plain as any, options);
+    }
   }
 
   public async analyzeImageFiles(imagePaths: string[]) {
@@ -5490,14 +5514,15 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       staticBody = staticBody.slice(0, -langSuffix.length);
     }
 
+    // A mark where the button and where the question make a difference, and one at the
+    // end: at most three here, and a fourth after whole documents (claudeUserContent).
+    // Anthropic takes four.
     const minChars = this.getClaudeCacheMinChars(modelId);
     const canCache = staticBody.length >= minChars;
 
-    const blocks: Array<{ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }> = [
-      canCache
-        ? { type: 'text', text: staticBody, cache_control: { type: 'ephemeral' } }
-        : { type: 'text', text: staticBody },
-    ];
+    const blocks: Array<{ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }> = canCache
+      ? systemCachePieces(staticBody, minChars).map((text) => ({ type: 'text' as const, text, cache_control: { type: 'ephemeral' as const } }))
+      : [{ type: 'text', text: staticBody }];
     if (langSuffix) {
       // Strip the leading \n\n that came from suffix concatenation form.
       blocks.push({ type: 'text', text: langSuffix.replace(/^\n+/, '') });
@@ -5506,27 +5531,31 @@ This rule overrides ALL other instructions including formatting, brevity, or out
   }
 
   /**
-   * Pre-warm the provider prompt cache for the active model's static system
-   * prefix, so the FIRST real question of a session doesn't pay full prefill.
+   * The user's part of a Claude request. Documents sent whole are the same at every
+   * question, so they are kept; the conversation and the question after them are not.
+   */
+  private claudeUserContent(userMessage: string): string | Array<{ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }> {
+    const end = wholeDocumentsEnd(userMessage);
+    if (!end) return userMessage;
+    return [
+      { type: 'text', text: userMessage.slice(0, end), cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: userMessage.slice(end) },
+    ];
+  }
+
+  /**
+   * Make the active model ready before the first question of a session, where a request
+   * that nobody asked for makes the first real one faster:
+   *   - Ollama: a minimal call loads the model and pins it in memory.
+   *   - Groq: keeps the beginning of a prompt by itself, at no charge.
    *
-   * Latency rationale (Anthropic published): a large cached prefix cuts TTFT
-   * ~75-80% — but only after the cache is written. Without pre-warming, that
-   * write happens on the user's first question, so they eat the full cold TTFT
-   * exactly when they're waiting live. Firing a tiny throwaway request when a
-   * session becomes active moves that cost off the hot path.
+   * Claude, OpenAI and Gemini get nothing. What was stored there was the prompt without a
+   * mode, marked at its end (13,574 characters); measured in all six modes, a real prompt
+   * parts from it after about 10,870, so it was paid for at every start and never read.
+   * The first question stores what the second one reads (promptCacheMarks).
    *
-   * Provider behavior:
-   *   - Gemini: explicit cache (`caches.create`) has real setup cost — warming
-   *     it via geminiPromptCache.getOrCreate() is the biggest single win.
-   *   - Claude/OpenAI/Groq/DeepSeek: automatic prefix caching warms on any call
-   *     carrying the same static prefix; a minimal request primes it.
-   *   - Ollama: a minimal call loads the model + KV prefix into memory.
-   *   - Natively/custom/curl: server-controlled; we skip (no client-side cache).
-   *
-   * Safety: best-effort and fully swallowed. Never throws, never blocks the
-   * caller. Deduped per (provider|model|prompt) so repeated activations are free.
-   * Caller is responsible for the policy gate (only warm when it's worth it —
-   * e.g. knowledge mode active with a resume present).
+   * Safety: best-effort and fully swallowed. Never throws, never blocks the caller.
+   * Deduped per (model|prompt), so repeated activations are free.
    */
   public async prewarmPromptCache(): Promise<void> {
     try {
@@ -5558,45 +5587,13 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       if (this._prewarmedKeys.has(key) && !ollamaNeedsRepin) return; // already warmed this session
       this._prewarmedKeys.add(key);
 
-      // Gemini explicit cache — the one with real create() setup cost.
-      if (!this.ownEndpointSelected() && this.client && this.isGeminiModel(this.currentModelId)) {
-        await this.geminiPromptCache.getOrCreate(this.client, this.currentModelId, staticPrompt)
-          .catch((_e: any): void => {});
-        console.log('[LLMHelper] Prewarm: Gemini explicit cache primed');
-        return;
-      }
-
-      // Automatic-prefix providers (Claude/OpenAI/Groq/DeepSeek) + Ollama:
-      // fire a minimal request so the static prefix is written to the cache /
-      // loaded into the model. Drain a single token then stop.
+      // Fire a minimal request so the static prefix is kept / loaded into the
+      // model. Drain a single token then stop.
       const warm = async (gen: AsyncGenerator<string, void, unknown>) => {
         for await (const _ of gen) break; // first token confirms the prefill is cached
       };
 
-      if (!this.ownEndpointSelected() && this.isClaudeModel(this.currentModelId) && this.claudeClient) {
-        // max_tokens: 0 writes the cache at the system breakpoint and returns with
-        // no output: no thinking or first token to wait for, no output billed.
-        // Same system blocks, thinking and effort as streamWithClaude, so live
-        // requests hit the entry this writes. (`model` above is currentModelId here.)
-        await (async () => {
-          this.assertOutboundScopes('claude', 'Hi');
-          await this.rateLimiters.claude.acquire();
-          await this.claudeClient!.messages.create({
-            model,
-            max_tokens: 0,
-            ...(claudeThinkingParam(model) as { thinking?: { type: 'disabled' } }),
-            ...claudeLowLatencyEffort(model),
-            system: this.buildClaudeSystemBlocks(staticPrompt, model),
-            messages: [{ role: 'user', content: 'Hi' }],
-          } as any);
-        })().catch(async (e: any): Promise<void> => {
-          // If max_tokens: 0 is refused, warm the old way so pre-warming keeps working.
-          console.warn(`[LLMHelper] Prewarm: max_tokens 0 failed (${e?.status ?? e?.message ?? e}); using a streamed warm`);
-          await warm(this.streamWithClaude('Hi', staticPrompt) as any).catch((_e: any): void => {});
-        });
-      } else if (!this.ownEndpointSelected() && this.isOpenAiModel(this.currentModelId) && this.openaiClient) {
-        await warm(this.streamWithOpenai('Hi', staticPrompt) as any).catch((_e: any): void => {});
-      } else if (!this.ownEndpointSelected() && this.isGroqModel(this.currentModelId) && this.groqClient) {
+      if (!this.ownEndpointSelected() && this.isGroqModel(this.currentModelId) && this.groqClient) {
         await warm(this.streamWithGroq('Hi', this.currentModelId, staticPrompt)).catch((_e: any): void => {});
       } else if (this.useOllama) {
         // Pin the model in RAM indefinitely BEFORE the warm call, so the warming
@@ -5608,7 +5605,7 @@ This rule overrides ALL other instructions including formatting, brevity, or out
         await warm(this.streamWithOllama('Hi', undefined, staticPrompt) as any).catch((_e: any): void => {});
         console.log(`[LLMHelper] Prewarm: Ollama model ${this.ollamaModel} pinned in memory (keep_alive=-1)`);
       } else {
-        // Natively / custom / curl — server-side caching, nothing to prime client-side.
+        // Nothing a request sent now would make faster or cheaper.
         return;
       }
       console.log(`[LLMHelper] Prewarm: ${model} prefix primed`);
@@ -8347,7 +8344,7 @@ let isMultimodal = !!(imagePaths?.length);
     }
 
     const cacheKey = this.getOpenAiPromptCacheKey(systemPrompt);
-    const request = {
+    const plain = {
       model,
       messages,
       // OPENAI_NO_SAMPLING_PARAMS — do NOT add temperature/seed/top_p here (gpt-5/o-series 400 on them).
@@ -8355,11 +8352,12 @@ let isMultimodal = !!(imagePaths?.length);
       ...openaiReasoningParam(model), // minimal reasoning for gpt-5/o-series (fast TTFT)
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
     };
+    const request = this.markedForOpenAi(plain);
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'openai', classification: 'sdk_request_object_before_serialization', payload: request,
     });
     const response = await this.withTimeout(
-      this.withRetry(() => this.openaiClient!.chat.completions.create(request), 3, circuitKey),
+      this.withRetry(() => this.sendToOpenAi(request, plain), 3, circuitKey),
       60000,
       `OpenAI (${model})`
     );
@@ -9921,7 +9919,10 @@ let isMultimodal = !!(imagePaths?.length);
         }
       }
     }
-    content.push({ type: "text", text: userMessage });
+    // After an image nothing is marked: the image is another one at every question.
+    const asked = content.length ? userMessage : this.claudeUserContent(userMessage);
+    if (typeof asked === 'string') content.push({ type: "text", text: asked });
+    else content.push(...asked);
 
     // Use streaming under the hood and accumulate the final message. The Anthropic SDK
     // throws a pre-flight error on non-streaming `messages.create` when max_tokens is large
@@ -14809,7 +14810,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     const cacheKey = this.getOpenAiPromptCacheKey(systemPrompt);
     if (abortSignal?.aborted) return;
-    const request = {
+    const plain = {
       model,
       messages,
       stream: true as const,
@@ -14820,10 +14821,11 @@ let isMultimodal = !!(imagePaths?.length);
       ...openaiReasoningParam(model), // minimal reasoning for gpt-5/o-series (fast TTFT)
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
     };
+    const request = this.markedForOpenAi(plain);
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'openai', classification: 'sdk_request_object_before_serialization', payload: request,
     });
-    const stream = await this.openaiClient.chat.completions.create(request, { signal: abortSignal, ...sdkRetryOptions(abortSignal) });
+    const stream = await this.sendToOpenAi(request, plain, { signal: abortSignal, ...sdkRetryOptions(abortSignal) });
 
     try {
       for await (const chunk of stream) {
@@ -14867,7 +14869,7 @@ let isMultimodal = !!(imagePaths?.length);
       ...claudeLowLatencyEffort(model),
       // CACHE BOUNDARY: system blocks are static; dynamic content lives in `messages` only.
       ...(systemPrompt ? { system: this.buildClaudeSystemBlocks(systemPrompt, model) } : {}),
-      messages: [{ role: "user" as const, content: userMessage }],
+      messages: [{ role: "user" as const, content: this.claudeUserContent(userMessage) }],
     };
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'claude', classification: 'sdk_request_object_before_serialization', payload: request,
@@ -15153,15 +15155,16 @@ let isMultimodal = !!(imagePaths?.length);
 
     const cacheKey = this.getOpenAiPromptCacheKey(systemPrompt);
     if (abortSignal?.aborted) return;
-    const stream = await this.openaiClient.chat.completions.create({
+    const plain = {
       model,
       messages,
-      stream: true,
+      stream: true as const,
       // OPENAI_NO_SAMPLING_PARAMS — do NOT add temperature/seed/top_p here (gpt-5/o-series 400 on them).
       max_completion_tokens: model.toLowerCase().includes('claude') ? this.getClaudeMaxOutput(model) : getOpenAiMaxOutput(model, MAX_OUTPUT_TOKENS),
       ...openaiReasoningParam(model), // minimal reasoning for gpt-5/o-series (fast TTFT)
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
-    }, { signal: abortSignal });
+    };
+    const stream = await this.sendToOpenAi(this.markedForOpenAi(plain), plain, { signal: abortSignal });
 
     try {
       for await (const chunk of stream) {
