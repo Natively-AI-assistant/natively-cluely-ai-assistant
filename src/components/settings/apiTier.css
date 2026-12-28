@@ -179,15 +179,27 @@
 .api-tier-band[data-pattern='rings'] .api-tier-motif:nth-of-type(4) { animation-duration: 8.5s; animation-delay: -6s; }
 @keyframes api-tier-breathe { from { scale: 0.8; opacity: 0.3; } to { scale: 1.26; opacity: 1; } }
 
+/* A field that creeps is drawn on a layer of its own, one cell larger at the top
+   and left, and moved by one cell under the fade, which stands still. By
+   background-position the page was painted anew 60 times a second. */
+.api-tier-motif[data-creeps] { overflow: hidden; }
+.api-tier-motif[data-creeps]::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--motif-cell)) 0 0 calc(-1 * var(--motif-cell));
+  background-image: var(--motif);
+  background-size: var(--motif-cell) var(--motif-cell);
+}
+@keyframes api-tier-creep { to { transform: translate3d(var(--motif-cell), var(--motif-cell), 0); } }
+
 /* dots: the field creeps one dot, the dashed ring turns, the solid ring breathes */
-.api-tier-band[data-pattern='dots'] .api-tier-motif:nth-of-type(1) { animation: api-tier-creep-11 4s linear infinite; }
+.api-tier-band[data-pattern='dots'] .api-tier-motif:nth-of-type(1)::before { animation: api-tier-creep 4s linear infinite; }
 .api-tier-band[data-pattern='dots'] .api-tier-motif:nth-of-type(2) { animation: api-tier-breathe 9s ease-in-out infinite alternate; }
 .api-tier-band[data-pattern='dots'] .api-tier-motif:nth-of-type(3) { animation: api-tier-turn 14s linear infinite; }
-@keyframes api-tier-creep-11 { to { background-position: 11px 11px; } }
 @keyframes api-tier-turn { to { rotate: 360deg; } }
 
 /* grid: the field creeps one cell, the marked days glow in turn, the squares sway */
-.api-tier-band[data-pattern='grid'] .api-tier-motif:nth-of-type(1) { animation: api-tier-creep-20 6s linear infinite; }
+.api-tier-band[data-pattern='grid'] .api-tier-motif:nth-of-type(1)::before { animation: api-tier-creep 6s linear infinite; }
 .api-tier-band[data-pattern='grid'] .api-tier-motif:nth-of-type(2) { animation: api-tier-glow 3.5s ease-in-out infinite alternate; }
 .api-tier-band[data-pattern='grid'] .api-tier-motif:nth-of-type(3) { animation: api-tier-glow 3.5s ease-in-out infinite alternate-reverse; }
 .api-tier-band[data-pattern='grid'] .api-tier-motif:nth-of-type(4) { animation: api-tier-sway 10s ease-in-out infinite alternate; }
@@ -198,7 +210,6 @@
 .api-tier-band[data-pattern='sun'] .api-tier-motif:nth-of-type(3) { animation: api-tier-turn 30s linear infinite; }
 @keyframes api-tier-sway-x { from { translate: -12px 0; } to { translate: 12px 0; } }
 @keyframes api-tier-sun { from { opacity: 0.45; scale: 0.92; } to { opacity: 1; scale: 1.08; } }
-@keyframes api-tier-creep-20 { to { background-position: 20px 20px; } }
 @keyframes api-tier-glow { from { opacity: 0; } to { opacity: 1; } }
 @keyframes api-tier-sway { from { rotate: -26deg; } to { rotate: 28deg; } }
 
@@ -471,5 +482,5 @@
 @media (prefers-reduced-motion: reduce) {
   .api-tier-rail { scroll-behavior: auto; }
   .api-tier-cta { transition: none; }
-  .api-tier-band::before, .api-tier-motif { animation: none !important; }
+  .api-tier-band::before, .api-tier-motif, .api-tier-motif::before { animation: none !important; }
 }

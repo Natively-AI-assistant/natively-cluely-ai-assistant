@@ -292,9 +292,11 @@ const motifFade = (angle: string, stop: string): React.CSSProperties => ({
   maskImage: `linear-gradient(${angle}, #000 0%, transparent ${stop})`,
   WebkitMaskImage: `linear-gradient(${angle}, #000 0%, transparent ${stop})`,
 });
-const TIER_MOTIF: Record<TierPattern, React.CSSProperties[]> = {
+// --motif and --motif-cell: a field that creeps, drawn by apiTier.css on a layer of its own.
+type Motif = React.CSSProperties & { '--motif'?: string; '--motif-cell'?: string };
+const TIER_MOTIF: Record<TierPattern, Motif[]> = {
   dots: [
-    { inset: -24, backgroundImage: 'radial-gradient(var(--tier-dot) 1px, transparent 1px)', backgroundSize: '11px 11px', ...motifFade('115deg', '62%') },
+    { inset: -24, '--motif': 'radial-gradient(var(--tier-dot) 1px, transparent 1px)', '--motif-cell': '11px', ...motifFade('115deg', '62%') },
     { right: -40, top: -48, width: 140, height: 140, borderRadius: '50%', border: '1px solid var(--tier-line)' },
     { right: -14, top: -22, width: 88, height: 88, borderRadius: '50%', border: '1px dashed var(--tier-line)' },
   ],
@@ -318,8 +320,8 @@ const TIER_MOTIF: Record<TierPattern, React.CSSProperties[]> = {
   grid: [
     {
       inset: -24,
-      backgroundImage: 'linear-gradient(var(--tier-line) 1px, transparent 1px), linear-gradient(90deg, var(--tier-line) 1px, transparent 1px)',
-      backgroundSize: '20px 20px', ...motifFade('125deg', '66%'),
+      '--motif': 'linear-gradient(var(--tier-line) 1px, transparent 1px), linear-gradient(90deg, var(--tier-line) 1px, transparent 1px)',
+      '--motif-cell': '20px', ...motifFade('125deg', '66%'),
     },
     // Two cells of the grid, filled, like days marked on a calendar.
     { left: 137, top: 17, width: 19, height: 19, background: 'var(--tier-accent)' },
@@ -334,7 +336,7 @@ export function TierBand({ mesh, pattern, name, badge }: { mesh: TierMesh; patte
   return (
     <div className="api-tier-band" data-mesh={mesh} data-pattern={pattern}>
       {TIER_MOTIF[pattern].map((style, i) => (
-        <span key={i} aria-hidden="true" className="api-tier-motif" style={style} />
+        <span key={i} aria-hidden="true" className="api-tier-motif" data-creeps={'--motif' in style ? '' : undefined} style={style} />
       ))}
       <div className="api-tier-band-row">
         <span className="api-tier-name">{name}</span>
