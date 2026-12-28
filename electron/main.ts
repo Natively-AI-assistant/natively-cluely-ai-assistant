@@ -35,6 +35,8 @@ import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
 import { APPLE_SILICON_NOTICE_DELAY_MS, maybeShowAppleSiliconNotice } from "./utils/appleSiliconNotice"
 import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, GpuCrashLoopDetector, isProcessCrashReason, recordGpuFallback, type GpuFallbackReason, type GpuRecordOutcome } from "./utils/gpuFallback"
 import { noteStartedFrom, repairInstallDirAccess, type InstallDirInput } from "./utils/installDirAccess"
+import { hasLiveRenderer } from "./utils/rendererLiveness"
+import { createWindowlessMeetingWatch } from "./utils/windowlessMeeting"
 import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
 import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate } from "./diagnostics/crashReportsCore.mjs"
 import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
@@ -4587,6 +4589,19 @@ export class AppState {
     onKeepListening: () => this.meetingAutoStop.keepGoing(),
   });
 
+  /** All windows of a running meeting ended from outside: it ends by itself after a short wait (utils/windowlessMeeting.ts). */
+  public readonly windowlessMeeting = createWindowlessMeetingWatch({
+    meetingActive: () => this.isMeetingActive && !this._isQuitting,
+    anyLivePage: () => {
+      const w = this.windowHelper;
+      return [w.getLauncherWindow(), w.getOverlayWindow(), w.getPillWindow(), w.getToggleWindow(), this.notesWindowHelper?.getWindow()].some(hasLiveRenderer);
+    },
+    end: () => {
+      console.warn('[Main] Every window of the meeting has lost its page: ending the meeting.');
+      this.endMeeting({ windowless: true }).catch((err) => console.error('[Main] endMeeting without windows failed:', err));
+    },
+  });
+
   public getMeetingAutoStop(): MeetingAutoStop {
     return this.meetingAutoStop;
   }
@@ -8915,6 +8930,7 @@ export class AppState {
     // before the renderer's follow-up setWindowMode('overlay') hides it —
     // visible as a flash. Switching first means the launcher hides before
     // the state event arrives, so the user only ever sees the overlay.
+    this.windowHelper.reviveDeadPages(); // a start from the phone or the calendar, after they were ended from outside
     this.windowHelper.setWindowMode('overlay', undefined, { hidden: startPlan.overlayHidden });
 
     const meetingGeneration = ++this._meetingGeneration;
@@ -9273,8 +9289,11 @@ export class AppState {
    *   (wireMeetingAutoStop.ts): the meeting ends as on Stop, but the launcher is
    *   entered hidden, so nothing appears unprompted; the Show/Hide shortcut or
    *   opening the app brings it back.
+   * @param opts.windowless all windows were ended from outside
+   *   (utils/windowlessMeeting.ts): the launcher is empty, so it stays hidden
+   *   until the app is opened again, which loads it.
    */
-  public endMeeting(opts?: { quiet?: boolean }): Promise<void> {
+  public endMeeting(opts?: { quiet?: boolean; windowless?: boolean }): Promise<void> {
     return this._meetingLifecycle.stop(() => this.endMeetingTransition(opts));
   }
 
@@ -9427,7 +9446,7 @@ export class AppState {
     }
   }
 
-  private async endMeetingTransition(opts?: { quiet?: boolean }): Promise<void> {
+  private async endMeetingTransition(opts?: { quiet?: boolean; windowless?: boolean }): Promise<void> {
     cancelSessionCalendarLink();
     // No more speaking reports once Stop is pressed; the save closes what was open.
     // The mic is live again (no meeting-app mute outside a meeting).
@@ -9465,7 +9484,7 @@ export class AppState {
       telemetryService.track({
         name: 'meeting_stop',
         modeId: am?.id,
-        properties: { modeTemplateType: am?.templateType },
+        properties: { modeTemplateType: am?.templateType, ...(opts?.windowless ? { reason: 'windows_ended' } : {}) },
       });
     } catch { /* non-fatal */ }
     // The "Last time" recap goes with the meeting (services/assist).
@@ -9507,7 +9526,7 @@ export class AppState {
       quietStop = false;
       console.log('[Main] Quiet stop: Show/Hide shortcut not registered, showing the launcher (inactive) instead.');
     } else if (quietStop) console.log('[Main] Quiet stop: Undetectable is on, the launcher stays hidden.');
-    this.windowHelper.setWindowMode('launcher', this.isUndetectable ? true : undefined, { hidden: quietStop || this.notesWindowHelper.isVisible() });
+    this.windowHelper.setWindowMode('launcher', this.isUndetectable ? true : undefined, { hidden: quietStop || opts?.windowless === true || this.notesWindowHelper.isVisible() });
 
     // ─── CLEAR THE OVERLAY TREE WHILE IT IS HIDDEN ─────────────────────────
     // The overlay BrowserWindow is PERSISTENT — created once with show:false
@@ -14268,6 +14287,7 @@ if (process.env.THINKING_MATRIX === '1') {
     console.warn('[main] render-process-gone:', details);
     // renderer_gone: the window's ?window= name, the reason, the exit code. Never throws.
     tellRendererGone(urlNow, details);
+    appState.windowlessMeeting.pageGone();
     // A crash left a dump: read it once it is written (diagnostics/crashReports.ts).
     if (isProcessCrashReason(details?.reason)) scheduleCrashScan(20_000);
 

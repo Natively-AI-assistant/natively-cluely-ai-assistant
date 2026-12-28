@@ -428,7 +428,7 @@
         },
         "reason": {
           "type": "string",
-          "meaning": "Why it was not saved: 'do_not_persist' (the user's retention setting or the meeting's do-not-save toggle)."
+          "meaning": "With persisted false, why it was not saved: 'do_not_persist' (the user's retention setting or the meeting's do-not-save toggle). On the first one, 'windows_ended': the app ended the meeting itself, because all its windows had been ended from outside."
         },
         "durationMs": {
           "type": "number",
