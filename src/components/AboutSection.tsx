@@ -5,7 +5,7 @@ import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
-    MessagesSquare, AppWindow, ALargeSmall, KeyRound,
+    MessagesSquare, ALargeSmall, Feather, Gauge,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -105,12 +105,16 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // (63df2dc4b) and the active window shortcut (3609e0b7f, #849). The 3.3.0 and
 // 3.3.1 rows moved out. The holiday sale is not a row: it ends on 10 January
 // and this list does not.
+// 3.3.4 (2026-12-28), patch rows for the same heading: the installed size (722 MB
+// instead of 1,949 on a Mac, 869 instead of 2,887 on Windows) and the first start
+// and popups without a standstill (measured on an M4). "Your own AI first" and
+// "Active window screenshot" moved out to keep five.
 const WHATS_NEW: AboutItem[] = [
     { title: 'Sharper Auto Answer model', body: 'It catches more of the questions meant for you, and decides before it starts writing. In Intelligence.', Icon: AutoAnswerIcon },
     { title: 'Earlier answers stay', body: 'Ask a new question while one is still being answered, and both answers keep going. In the overlay.', Icon: MessagesSquare },
     { title: 'Text size', body: 'Larger or smaller answers, code and transcript, and an open overlay follows at once. In Overlay.', Icon: ALargeSmall },
-    { title: 'Your own AI first', body: 'When your model is slow or fails, your other providers step in before Natively AI. In AI Providers.', Icon: KeyRound },
-    { title: 'Active window screenshot', body: 'A shortcut that captures only the window you are working in. Choose its keys in Keybinds.', Icon: AppWindow },
+    { title: 'Less than half the size', body: 'Natively takes far less room on your disk, and nothing you use was taken out.', Icon: Feather },
+    { title: 'Smooth from the first start', body: 'The home screen and the popups come in smoothly, also the first time you open them.', Icon: Gauge },
 ];
 
 // Compressed 2026-09-25 at the owner's request. Not numbered: they are not a

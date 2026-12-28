@@ -1,6 +1,6 @@
 # Changelog
 
-## [3.3.4] - UNRELEASED
+## [3.3.4] - 2026-12-28
 
 A smaller and steadier app: less than half the size on disk, live text that comes back sooner after a lost connection, and fixes for the crashes reported from 3.3.3. Full notes: docs/releases/v3.3.4.md.
 
@@ -15,6 +15,7 @@ A smaller and steadier app: less than half the size on disk, live text that come
 
 - **Installed size** — 722 MB instead of 1,949 MB on a Mac, 869 MB instead of 2,887 MB on Windows. The packages name the built files the app opens and leave out native libraries of other systems and processors, and on Windows the CUDA and Vulkan builds of llama.cpp that the app could not use.
 - **Start** — main.js ships with its V8 code cache, and the main process loads only what a start needs. On a GitHub Windows machine the launcher is ready in 2,502 ms instead of 3,346 (median of 6).
+- **First start** — the overlay's pages load once the launcher stands, or at once when a meeting starts, and the splash waits until the graphics process has built what the launcher is drawn with. On an M4 with nothing built yet the landing missed 81 screen ticks in 3.3.3 and none now. The logo rests about 4 seconds on that one start, and the splash leaves about 0.25 seconds later on the others. Measured on macOS only.
 - **On-device models** — give their memory back after indexing and after the 15-minute unload; a reranker that is not used is unloaded.
 - **Apple Speech** — offered only on macOS 26 or later.
 
@@ -23,6 +24,8 @@ A smaller and steadier app: less than half the size on disk, live text that come
 - **Live text after an outage** — 1.1 seconds after the network on average in 756 simulated outages, 4.2 at worst; before, 4.2 and 18.
 - **Documents** — PDF and Word files are read in a thread of their own. A 600-page PDF held the whole app for 3.3 seconds, and the first document of a run for up to a second; now the longest pause of the upload is 0.14 seconds.
 - **Large files** — no freeze at the end of a meeting; a question over files without a search index takes a third less time.
+- **Popups** — a card that has never been open is drawn by the page first, and pours out as designed. On an M4 with nothing built yet, opening and closing Settings and Modes twice missed 26 of 355 screen ticks before and none now.
+- **Welcome** — the first screen's entrance plays again, after the splash has lifted.
 - **Used-up search allowance** — is asked for once, not three times with waits of up to 30 seconds between.
 - **Job descriptions** — company research no longer holds up the other steps of an upload.
 - **Japanese, Chinese and Thai** — search, speaker names and echo handling work on text without spaces.
@@ -34,6 +37,7 @@ A smaller and steadier app: less than half the size on disk, live text that come
 - **Windows start** — an install folder whose permissions name one AppContainer package ended the app before its first window. The missing permission is added at the start.
 - **Dead windows** — pages ended from outside are loaded again when the app is opened or shown.
 - **Meetings ended too early** — a closed launch tab, a mute near the end of the event, or a change from the browser to the Zoom app no longer counts as the end of the call.
+- **Answers after a pause** — text that came after the model had paused was shown in one frame.
 - **Lost speech** — sentences survive a dropped connection, a failed upload, sleep, a changed key and a change of language.
 - **ElevenLabs** — an endless loop while its session started froze the app.
 - **Free trial** — judged by the server's clock, so a computer that runs ahead gets all 30 minutes.

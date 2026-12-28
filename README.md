@@ -646,6 +646,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 | Feature | What it does |
 | :------ | :----------- |
 | **Less than half the size** | About 720 MB installed instead of 1.9 GB on a Mac, and about 870 MB instead of 2.9 GB on Windows. New in v3.3.4. |
+| **Smooth from the first start** | The home screen and the popups come in without standing still, also the first time they open on a new computer. New in v3.3.4. |
 | **"I have a key"** | The card at the end of the free trial has a place for a key you already have. New in v3.3.4. |
 | **Sharper Auto Answer model** | The on-device model that decides which questions are meant for you was retrained on about 2,400 more shared meetings, and catches 84% of the real questions in our tests, up from 75%. It decides before Auto Answer starts writing, so an answer never starts from half a question. In **Settings → Intelligence**. New in v3.3.3. |
 | **Earlier answers stay** | Ask a new question in the overlay, typed or spoken, while one is still being answered, and both answers keep going. New in v3.3.3. |
