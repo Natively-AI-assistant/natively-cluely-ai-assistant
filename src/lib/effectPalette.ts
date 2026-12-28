@@ -42,6 +42,7 @@ const SPOT = 'radial-gradient(circle,#89a,#345)';
 const TILE = '8px 8px';
 const svgUrl = (inside: string) => `url('data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16">${inside}</svg>`).replace(/'/g, '%27')}')`;
 const NOISE = svgUrl('<filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".8"/></filter><rect width="24" height="16" filter="url(#n)"/>');
+const GREY_NOISE = svgUrl('<filter id="g"><feTurbulence type="fractalNoise" baseFrequency=".8"/><feColorMatrix type="saturate" values="0"/></filter><rect width="24" height="16" filter="url(#g)"/>');
 const STOPS = '<stop stop-color="#89a"/><stop offset="1" stop-color="#345"/>', STOPS_8 = '<stop stop-color="#89a"/><stop offset=".2" stop-color="#789"/><stop offset=".4" stop-color="#678"/><stop offset=".6" stop-color="#567"/><stop offset="1" stop-color="#345"/>';
 const DRAWN = svgUrl(`<defs><radialGradient id="r">${STOPS}</radialGradient><linearGradient id="l">${STOPS}</linearGradient><linearGradient id="m">${STOPS_8}</linearGradient></defs><rect width="24" height="16" fill="url(#r)"/><rect width="20" height="12" rx="5" fill="url(#r)" opacity=".5"/><rect width="16" height="9" rx="4" fill="url(#l)"/><rect width="12" height="8" rx="3" fill="url(#m)"/>`);
 const ROUND = 'border-radius:5px;';
@@ -52,6 +53,10 @@ const clipped = (inside: string) => box(`${ROUND}overflow:hidden`, inside);
 const OVER = 'inset:3px -6px -6px 3px;';
 const text = (style = '') => `<b style="color:#89a;${style}">Ag</b>`;
 
+/** A half transparent group that lies in a round clip a little smaller than itself. */
+const GROUP = clipped(box('inset:-4px', box(`${ROUND}overflow:hidden;opacity:.6`, box('inset:-3px;background:#456') + box('inset:2px;background:#345'))));
+const GROUP_IN_TWO = clipped(box('inset:2px -4px', GROUP));
+
 /** A shadow beside its box. */
 const BESIDE = '<div style="position:absolute;width:20px;height:12px;box-shadow:24px 0 2px #000"></div>';
 
@@ -59,6 +64,7 @@ const BESIDE = '<div style="position:absolute;width:20px;height:12px;box-shadow:
 function flat({ photo, picture }: Pictures): Cell[] {
   const image = `background:url(${picture}) 0/20px;`, tile = (g: string) => `background:${g} 0/${TILE};`, noise = `background:${NOISE};opacity:.4;mix-blend-mode:overlay;`;
   return [
+    [box(`background:${GREY_NOISE}`)], [GROUP_IN_TWO], [box('border-radius:2px;box-shadow:0 4px 12px #000'), 100, 60],
     ...['background:#456;', `background:${LINE};`, image, `background:url(${photo}) 0/20px;`, tile(LINE)].flatMap((f): Cell[] => [[box(f)], [box(ROUND + f)]]),
     ...[LINE_8, SPOT].flatMap((g): Cell[] => [[box(`${ROUND}background:${g}`)], [box(tile(g))]]),
     [box(`${ROUND}${image}opacity:.5`)], [box(`${tile(LINE)}opacity:.5`)], [box(`${ROUND}background:${DRAWN}`)],
@@ -87,6 +93,7 @@ function curved({ photo, picture }: Pictures): Cell[] {
   const icon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/><path d="M12 3v9" stroke-linecap="round"/><circle cx="12" cy="17" r="2" fill="#89a"/></svg>';
   const image = `background:url(${picture}) 0/20px;`, tile = (g: string) => `background:${g} 0/${TILE};`;
   return [
+    [GROUP_IN_TWO], [box(`${ROUND}background:${svgUrl('<rect width="24" height="16" fill="#89a"/>')} center/cover;opacity:.5`)],
     [icon], [clipped(icon)], [text()], [clipped(text())],
     ...['background:#456;', `background:${LINE};`, image, `background:url(${photo}) 0/20px;`, tile(LINE)].flatMap((f): Cell[] => [[box(f)], [box(ROUND + f)]]),
     [box(`${ROUND}background:${SPOT}`)], [box(`${ROUND}background:${SPOT};opacity:.5`)], [box(`${ROUND}${image}opacity:.5`)], [box(`${image}opacity:.5`)], [box(`${ROUND}${tile(LINE)}opacity:.5`)],
@@ -116,7 +123,7 @@ function again({ photo, picture }: Pictures): Cell[] {
   return [
     ['<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/></svg>'], [text()], [box('background:#456')], [box(`${ROUND}background:#456`)],
     [box(`background:${LINE}`)], [box(`${ROUND}background:${LINE}`)], [box(`${ROUND}background:${SPOT}`)], [box(`${ROUND}background:${SPOT};opacity:.5`)], [clipped(box(`background:${SPOT};${OVER}`))],
-    [box(`background:url(${photo}) 0/20px`)], [box(`background:${LINE} 0/${TILE}`)], [box(`${image}opacity:.5`)], [box(`${ROUND}${image}opacity:.5`)], [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(image + OVER))],
+    [box(`background:url(${photo}) 0/20px`)], [box(`background:${LINE} 0/${TILE}`)], [box(`${image}opacity:.5`)], [box(`${ROUND}${image}opacity:.5`)], [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(image + OVER))], [GROUP],
     [box('filter:brightness(1.1)', box(image))], [box(`${ROUND}border:1px solid rgba(255,255,255,.1);background:#345`)], [clipped(box(`${ROUND}inset:3px;box-shadow:0 1px 4px #000`))],
     [clipped(box('border-radius:2px;inset:3px;box-shadow:0 1px 2px #000')), 44, 24], [box('border-radius:2px;background:#456;box-shadow:0 1px 2px #000'), 44, 24], [BESIDE, 46],
   ];
@@ -139,8 +146,9 @@ function layers({ picture }: Pictures): Cell[] {
     }
     for (const px of PALETTE_BLURS) add(layer(`will-change:transform,filter;filter:blur(${px}px)`), glass(`blur(${px}px)`));
     add(glass('blur(8px) saturate(1.6)'), glass('blur(8px)', `opacity:.6;mask-image:${LINE};`), glass('blur(8px)', `mask-image:${LINE};`));
-    add(layer('filter:brightness(1.05)'), layer('filter:saturate(1.2) brightness(.9)'), layer('filter:drop-shadow(0 1px 2px #000)'), ...['soft-light', 'overlay', 'screen'].map((mode) => layer(`opacity:.5;mix-blend-mode:${mode}`, layer(''))));
+    add(layer('filter:brightness(1.05)'), layer('filter:saturate(1.2) brightness(.9)'), layer('transform:scale(.97);filter:saturate(1.2) brightness(.9)'), layer('opacity:.5;filter:saturate(1.2) brightness(.9)'), layer('filter:drop-shadow(0 1px 2px #000)'), ...['soft-light', 'overlay', 'screen'].map((mode) => layer(`opacity:.5;mix-blend-mode:${mode}`, layer(''))));
   }
+  out.push([layer('transform:scale(.97);filter:drop-shadow(0 1px 0 #000)'), 24, 14]);
   // A layer higher than a piece of the page (a quarter of the window) does not fill its last picture. Its lower edge is what shows.
   const TALL = 'inset:-700px 6px 4px 3px;';
   for (const t of ['transform:scale(.97);', turned]) out.push([layer(round, layer(t + TALL)), 20, 12], [layer(round, layer(`${t}${TALL}opacity:.5`)), 20, 12]);
@@ -173,6 +181,7 @@ const SHEET = `position:absolute;left:0;top:0;${SIZE};contain:strict;will-change
 
 export function paletteMarkup(pictures: Pictures): string {
   const sheet = (inside: string) => `<div style="${SHEET}">${inside}</div>`;
+  const canvas = (card: string) => `<canvas layoutsubtree width="${SHEET_PX.width}" height="${SHEET_PX.height}" style="${SHEET}"><div style="position:relative;${SIZE}">${card}</div></canvas>`;
   return '<div class="fx-palette" aria-hidden="true" inert style="position:fixed;left:0;top:0;' + SIZE + ';overflow:hidden;pointer-events:none;font:10px sans-serif">'
     + '<style>.fx-palette i{position:absolute;inset:0;font-style:normal}</style>'
     + sheet(rows(flat(pictures)))
@@ -181,7 +190,9 @@ export function paletteMarkup(pictures: Pictures): string {
     + sheet('<div class="fx-touch" style="position:absolute;inset:0 0 4px 0;background:#234"></div>' + drawing(`${HOLED}<path d="${WAVE}" fill="url(#fx-l)"/><path d="M10 10C200 200 210 0 390 290Q100 280 10 10Z" fill="#345"/>`) + CLIPPED_WAVE + rows(again(pictures)))
     + sheet(rows(layers(pictures)))
     // Cards are drawn into a canvas as they lie on the page (cardPicture.ts), with a photo in round corners.
-    + `<canvas layoutsubtree width="${SHEET_PX.width}" height="${SHEET_PX.height}" style="${SHEET}"><div style="width:60px;height:24px"><img src="${pictures.photo}" width="40" height="24" style="border-radius:6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/></svg></div></canvas>`
+    // With a large curve in it all of a canvas is drawn with four samples, so there is one without.
+    + canvas(`<img src="${pictures.photo}" width="40" height="24" style="border-radius:6px">${['exclude', 'intersect'].map((how) => `<b style="position:absolute;left:44px;top:0;width:20px;height:12px;${ROUND}background:#456;padding:1px;mask:${LINE},linear-gradient(#000 0 0) content-box;mask-composite:${how}"></b>`).join('')}`)
+    + canvas(`<b style="position:absolute;width:40px;height:24px;border-radius:6px;background:url(${pictures.photo}) center/cover"></b>${drawing(`<path d="${WAVE}" fill="#345"/>`)}`)
     + '</div>';
 }
 
@@ -189,8 +200,10 @@ type ElementContext = CanvasRenderingContext2D & { drawElementImage?: (element: 
 
 /** What the winter scene and the cards draw on a canvas: light added to light, gradients in the canvas's own colours, pictures. */
 function drawCanvas(palette: HTMLElement, afresh: boolean): void {
-  const x = palette.querySelector('canvas')?.getContext('2d');
-  if (!x) return;
+  const [plain, x] = [...palette.querySelectorAll('canvas')].map((c) => c.getContext('2d') as ElementContext | null);
+  if (!plain || !x) return;
+  const card = (on: ElementContext) => { try { if (on.canvas.firstElementChild) on.drawElementImage?.(on.canvas.firstElementChild, 0, 0); } catch { /* not laid out yet */ } };
+  if (afresh) { plain.clearRect(0, 0, SHEET_PX.width, SHEET_PX.height); card(plain); }
   const line = x.createLinearGradient(0, 0, 400, 0), spot = x.createRadialGradient(60, 60, 0, 60, 60, 50);
   for (const g of [line, spot]) { g.addColorStop(0, '#89a'); g.addColorStop(1, 'rgba(50,60,80,0)'); }
   const circle = (cx: number) => { x.beginPath(); x.arc(cx, 60, 40, 0, 7); x.fill(); };
@@ -198,8 +211,7 @@ function drawCanvas(palette: HTMLElement, afresh: boolean): void {
   // A cleared canvas is drawn by other programs than one that is added to.
   if (afresh) {
     x.clearRect(0, 0, SHEET_PX.width, SHEET_PX.height);
-    const card = x.canvas.firstElementChild;
-    try { if (card) (x as ElementContext).drawElementImage?.(card, 200, 100); } catch { /* not laid out yet */ }
+    card(x);
     x.fillStyle = line; x.fillRect(0, 0, 400, 200); leaf(); circle(300); x.fill(new Path2D(WAVE));
     x.fillStyle = spot; circle(60);
     x.fillStyle = 'rgba(80,90,120,.5)'; circle(160); leaf();
