@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -112,6 +113,33 @@ test('without the thread the document is still read; a thread that dies while re
   const missing = (r) => readInThread(r, { script: path.join(dir, 'not there.js') });
   assert.equal((await extractSafeDocumentText(file, missing)).pageCount, 2);
   await assert.rejects(() => extractSafeDocumentText(file, (r) => readInThread(r, { script: dies })), /stopped/);
+});
+
+// Windows, 28 Dec 2026: pdf.js opens @napi-rs/canvas in the thread. The thread's end
+// closed it, Windows unloaded it with one of its own threads still running, and the
+// process was gone (0xC0000005): 57 of 64 processes that read up to 15 PDFs. This file
+// ended that way as a whole in one of three CI runs.
+test('a process that reads one PDF after another is still there', () => {
+  const script = path.join(dir, 'many.cjs');
+  fs.writeFileSync(script, `const { extractSafeDocumentText } = require(${JSON.stringify(path.join(built, 'SafeDocumentTextExtractor.js'))});
+(async () => { for (let i = 0; i < 15; i++) if ((await extractSafeDocumentText(process.argv[2])).pageCount !== 3) process.exit(5); setTimeout(() => process.exit(0), 1000); })().catch(() => process.exit(6));`);
+  const run = spawnSync(process.execPath, [script, writePdf('three pages.pdf', 3)], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 120_000 });
+  assert.equal(run.status, 0, `ended with ${run.status === null ? run.signal : `0x${(run.status >>> 0).toString(16)}`} ${run.stderr.slice(-300)}`);
+});
+
+test('Windows keeps the drawing library of a PDF open in the app before the thread can end; macOS and Word files need none', async () => {
+  const { readInThread, holdDrawingLibrary } = require(path.join(built, 'documentTextReader.js'));
+  const opened = [];
+  const open = { '@napi-rs/canvas': () => opened.push('canvas') };
+  for (const [platform, extension] of [['darwin', '.pdf'], ['win32', '.docx'], ['win32', '.pdf']]) holdDrawingLibrary(extension, platform, open);
+  assert.deepEqual(opened, ['canvas'], 'once: a PDF on Windows');
+  assert.doesNotThrow(() => holdDrawingLibrary('.pdf', 'win32', { '@napi-rs/canvas': () => { throw new Error('not there'); } }));
+
+  const order = [];
+  const script = path.join(dir, 'answers.js');
+  fs.writeFileSync(script, `const { parentPort } = require('node:worker_threads'); parentPort.postMessage({ type: 'ready' }); parentPort.postMessage({ type: 'done', text: { content: 'x' } });`);
+  await readInThread({ filePath: 'x.pdf', extension: '.pdf', binary: new Uint8Array(1), timeoutMs: 20_000 }, { script, hold: (extension) => order.push(`held for ${extension}`) }).then(() => order.push('read'));
+  assert.deepEqual(order, ['held for .pdf', 'read']);
 });
 
 test('the thread\'s file ships, inside the package where the PDF library is', () => {

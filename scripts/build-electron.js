@@ -153,6 +153,9 @@ const buildOptions = {
     'pdfjs-dist',
     'pdf-parse',
     'mammoth',
+    // The drawing library of pdfjs-dist, a native binding: the main process opens
+    // it too on Windows (services/documentTextReader.ts, holdDrawingLibrary).
+    '@napi-rs/canvas',
     // sharp 0.35 requires its prebuilt binding through STATIC paths
     // (`require('./lib/sharp-darwin-arm64-<version>.node')` inside each
     // @img/sharp-<platform> package) so that bundlers can follow them. esbuild

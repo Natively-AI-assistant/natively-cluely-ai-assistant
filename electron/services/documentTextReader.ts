@@ -15,9 +15,13 @@
  * documentTextThread.js stays INSIDE app.asar, unlike the model workers: it
  * loads pdfjs-dist, pdf-parse and mammoth, which are only there. Worker threads
  * read from app.asar like the main thread does.
+ *
+ * Windows: see holdDrawingLibrary below. Without it the end of the thread ended
+ * the app after about one PDF in five.
  */
 import { Worker } from 'worker_threads';
 import { resolveBundledScript } from '../rag/resolveRagWorker';
+import { holdModelLibraries } from '../utils/onnxWorkerShutdown';
 
 export interface DocumentTextRequest {
   filePath: string;
@@ -42,13 +46,35 @@ const threadUnavailable = (message: string): Error => Object.assign(new Error(me
 export const isThreadUnavailable = (error: unknown): boolean =>
   (error as { code?: unknown } | null)?.code === 'THREAD_UNAVAILABLE';
 
+/**
+ * Windows: opens the drawing library that pdf.js loads (@napi-rs/canvas, Skia) in
+ * the app as well, and leaves it open.
+ *
+ * When a thread ends, Node closes the native libraries it opened, and Windows
+ * unloads one that nobody else has open. This one still has threads of its own
+ * running then, and the process ends with 0xC0000005: 57 of 64 processes that
+ * read up to 15 PDFs, also 30 of 64 when the thread ended by itself, and none of
+ * 64 with the library open here (GitHub's Windows machines, 2026-12-28). Until
+ * 3.3.3 the app read PDFs on its main thread, so the library was open there anyway.
+ *
+ * macOS does not unload it. A Word file does not load it.
+ */
+export const holdDrawingLibrary = (
+  extension: DocumentTextRequest['extension'],
+  platform: NodeJS.Platform = process.platform,
+  open: { [name: string]: () => unknown } = { '@napi-rs/canvas': () => require('@napi-rs/canvas') },
+): void => {
+  if (extension === '.pdf') holdModelLibraries(platform, open);
+};
+
 export const readInThread = (
   request: DocumentTextRequest,
-  opts: { script?: string } = {},
+  opts: { script?: string; hold?: (extension: DocumentTextRequest['extension']) => void } = {},
 ): Promise<DocumentText> =>
   new Promise((resolve, reject) => {
     let worker: Worker;
     try {
+      (opts.hold ?? holdDrawingLibrary)(request.extension);
       const script = opts.script ?? resolveBundledScript(__dirname, ['services', 'documentTextThread.js']);
       worker = new Worker(script, { workerData: request });
     } catch (error: any) {
