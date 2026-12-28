@@ -8,8 +8,9 @@ import ModelSelectorWindow from "./components/ModelSelectorWindow"
 import { OverlayPillWindow, OverlayToggleWindow } from "./components/OverlayAuxWindows"
 import SettingsOverlay from "./components/SettingsOverlay"
 import StartupSequence from "./components/StartupSequence"
-import { EXIT_MS, launcherLanding } from "./components/startup/splashTimeline"
-import { DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS, whenDrawn } from "./lib/whenDrawn"
+import { EXIT_MS, LAUNCHER_FADE_UP_MS, landingEndsMs, launcherLanding } from "./components/startup/splashTimeline"
+import { DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS, SCREEN_POSE_CALM_MS, SCREEN_SETTLE_MS, whenDrawn } from "./lib/whenDrawn"
+import { drawnHere } from "./lib/drawnHere"
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
 import MeetingOfferToast from "./components/MeetingOfferToast"
@@ -92,6 +93,12 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
 
 // The launcher's plain entrance starts here: "Linear" style, slightly down and scaled down.
 const LAUNCHER_FADE_UP_FROM = 'translateY(8px) scale(0.99)';
+// The launcher is seen at rest for this long before the first card may open over it.
+const HOME_REST_MS = 900;
+// The launcher drawn at rest, in drawnHere.
+const HOME_AT_REST = 'home at rest';
+// A held landing runs, so that Chromium draws the launcher as it does while it lands, and does not get anywhere.
+const HELD_RATE = 0.001;
 
 type LauncherIsolation = 'onboarding' | 'global-surfaces' | 'permissions-toaster' | 'no-modals' | null
 type ManagerPanel = 'modes' | 'profile' | null
@@ -210,6 +217,7 @@ const App: React.FC = () => {
 
   // State
   const [showStartup, setShowStartup] = useState(true);
+  const [homeLanded, setHomeLanded] = useState(false);
   // Stable identity: StartupSequence arms its dismissal timers in a
   // useEffect(deps:[onComplete]). An inline closure would be a new identity on
   // every App re-render — and the boot path re-renders many times (7-10 async
@@ -288,15 +296,15 @@ const App: React.FC = () => {
 
   // Bug 1 + Bug 2: only mount the launcher-side floating card AFTER the
   // startup animation has finished AND a 3s settle window has elapsed.
-  // Triggers `false → true` 3s after `showStartup` flips false; tracked via
+  // Triggers `false → true` 3s after the launcher has landed; tracked via
   // a single boolean so the IPC subscription + motion entrance don't fire
   // during the startup animation or while the main UI is still settling.
   const [showHindsightBanner, setShowHindsightBanner] = useState(false);
   useEffect(() => {
-    if (showStartup || showWelcome !== false) return; // never schedule while startup or the welcome is up
+    if (!homeLanded) return; // never schedule while startup or the welcome is up
     const t = setTimeout(() => setShowHindsightBanner(true), 3000);
     return () => clearTimeout(t);
-  }, [showStartup, showWelcome]);
+  }, [homeLanded]);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   /* Settings deep-link target, plus a sequence number that increments on EVERY
      request even when the tab is unchanged.
@@ -339,13 +347,41 @@ const App: React.FC = () => {
   // The first one is drawn once nothing on the splash moves any more.
   const screen = showStartup || showWelcome === null ? 'splash' : showWelcome ? 'welcome' : 'main';
   const [drawnScreen, setDrawnScreen] = useState<'splash' | 'welcome' | 'main'>('splash');
-  useEffect(() => {
+  const launcherLayerRef = useRef<HTMLDivElement>(null);
+  const heldLanding = useRef<Animation | undefined>(undefined);
+  useLayoutEffect(() => {
     if (screen === 'splash') return;
-    return whenDrawn(() => setDrawnScreen(screen), DRAWN_CAP_MS, { busyCapMs: SCREEN_BUSY_CAP_MS });
+    const el = screen === 'main' ? launcherLayerRef.current : null, from = performance.now();
+    const options = { still: true, busyCapMs: SCREEN_BUSY_CAP_MS, settleMs: isMac ? SCREEN_SETTLE_MS : 0 };
+    const show = () => setDrawnScreen(screen);
+    if (!el || !(isMac && !drawnHere.has(HOME_AT_REST))) return whenDrawn(show, DRAWN_CAP_MS, options);
+    // When its entrance has ended, the launcher is drawn once more, at its own size: sharp
+    // text, and shadows blurred by other programs. The first time on a Mac that is 0.5 s
+    // without a frame, so there it is drawn at rest as well, and then in its landing, held
+    // on the first frame. (With will-change alone Chromium would leave it as it was drawn
+    // last, and draw it anew once it moves.)
+    const start = launcherPose.current;
+    const { settleMs, ...brief } = options;
+    const wait = (then: (whole: boolean) => void, more = {}) => whenDrawn(then, DRAWN_CAP_MS, {
+      ...brief, ...more, calmMs: SCREEN_POSE_CALM_MS, busyCapMs: Math.max(DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS - (performance.now() - from)),
+    });
+    let cancel = whenDrawn(() => {
+      el.style.willChange = el.style.transform = '';
+      cancel = wait((whole) => {
+        drawnHere.add(HOME_AT_REST, whole);
+        Object.assign(el.style, start);
+        const { keyframes, duration } = launcherLanding();
+        const held = launcherLands ? el.animate?.(keyframes, { duration }) : undefined;
+        held?.updatePlaybackRate(HELD_RATE);
+        const stop = wait(() => { heldLanding.current = held; show(); }, { settleMs });
+        cancel = () => { stop(); held?.cancel(); };
+      });
+    }, DRAWN_CAP_MS, brief);
+    return () => cancel();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen]);
   const shownScreen = drawnScreen;
 
-  const launcherLayerRef = useRef<HTMLDivElement>(null);
   // One object for the whole run: React must not write it back over the entrance.
   const launcherPose = useRef<React.CSSProperties>({});
   if (screen === 'main' && !launcherPose.current.willChange) {
@@ -365,9 +401,19 @@ const App: React.FC = () => {
     const entrance = launcherLands
       ? el.animate(keyframes, { delay, duration, fill: 'backwards' })
       // up into place (expo-out)
-      : el.animate([{ opacity: 0, transform: LAUNCHER_FADE_UP_FROM }, { opacity: 1, transform: 'none' }], { duration: 600, easing: 'cubic-bezier(0.19, 1, 0.22, 1)' });
+      : el.animate([{ opacity: 0, transform: LAUNCHER_FADE_UP_FROM }, { opacity: 1, transform: 'none' }], { duration: LAUNCHER_FADE_UP_MS, easing: 'cubic-bezier(0.19, 1, 0.22, 1)' });
+    heldLanding.current?.cancel(); // the entrance has taken over, in the same frame
     entrance.finished.then(ended, ended);
   }, [shownScreen, launcherLands, reportRevealComplete]);
+  // The launcher stands. No card opens before: it would pour out in the middle of the
+  // landing, and drawing it for the first time stops the landing. Their clocks run from
+  // the start of the page, and on the first start on a computer the splash stays longer
+  // than those. A timer, not the animation's end: a covered window may never finish it.
+  useEffect(() => {
+    if (shownScreen !== 'main') return;
+    const t = setTimeout(() => setHomeLanded(true), landingEndsMs(launcherLands));
+    return () => clearTimeout(t);
+  }, [shownScreen, launcherLands]);
 
   const rememberManagerOpener = useCallback(() => {
     const activeElement = document.activeElement;
@@ -562,7 +608,7 @@ const App: React.FC = () => {
       ? { opacity: 0, transition: { duration: 0 } }
       : { opacity: 0, x: -6, transition: { duration: 0.14, ease: MANAGER_EASE } },
   };
-  const isAppReady = !isSettingsWindow && !isOverlayWindow && !isModelSelectorWindow && !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen && isLauncherMainView;
+  const isAppReady = homeLanded && !isSettingsWindow && !isOverlayWindow && !isModelSelectorWindow && !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen && isLauncherMainView;
 
   const orch = (isLauncherWindow || isDefault) ? getOrchestrator() : null;
   // Stable subscribe/snapshot refs for useSyncExternalStore — without these,
@@ -580,7 +626,7 @@ const App: React.FC = () => {
   // The update card is a full-window card too (2026-11-09): it opens only when
   // nothing else holds the screen, and while open it holds the card
   // scheduler's one slot, so no onboarding card opens over it.
-  const updateCardMayOpen = !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen
+  const updateCardMayOpen = homeLanded && !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen
     && !showTrialExpiredModal && !trialEndedDue && !orchState?.activeToasterId;
   const claimUpdateSlot = useCallback((force?: boolean) => (orch ? orch.claimExternalCard('update', { force }) : true), [orch]);
   const releaseUpdateSlot = useCallback(() => { orch?.releaseExternalCard('update'); }, [orch]);
@@ -744,11 +790,13 @@ const App: React.FC = () => {
     setOrchestratorUserState({ trialEndedOpen: (showTrialExpiredModal || trialEndedDue) && !guideHoldsScreen });
   }, [showTrialExpiredModal, trialEndedDue, guideHoldsScreen, isLauncherWindow, isDefault]);
 
-  // Start the onboarding orchestrator (launcher window only). Stages are
-  // registered lazily; the drain loop only runs while foreground + homepage
-  // mounted.
+  // Start the onboarding orchestrator (launcher window only), once the launcher
+  // stands. Stages are registered lazily; the drain loop only runs while
+  // foreground + homepage mounted. The home clock has been running since the
+  // page came up, so an ordinary start opens its first card when it always did.
   useEffect(() => {
     if (!isLauncherWindow && !isDefault) return;
+    if (!homeLanded) return;
     // A/B KILL-SWITCH (2026-07-10): ?noorch=1 (set by WindowHelper when
     // NATIVELY_DISABLE_ONBOARDING_ORCH=1) skips the onboarding orchestrator
     // entirely — no drain loop, no toasters. Lets the same build A/B the
@@ -770,7 +818,7 @@ const App: React.FC = () => {
     // stageCatalog stays dynamic — it is a `.mjs`-only module with no other
     // importer, so the dynamic boundary is the only thing keeping it out of
     // the launcher's initial bundle.
-    import('./lib/onboarding/stageCatalog.ts').then(({ STAGES, QUIET_WINDOW_STAGE }) => {
+    const start = setTimeout(() => void import('./lib/onboarding/stageCatalog.ts').then(({ STAGES, QUIET_WINDOW_STAGE }) => {
       if (cancelled) return;
       const orch = getOrchestrator();
       orch.start([...STAGES, QUIET_WINDOW_STAGE]);
@@ -780,12 +828,13 @@ const App: React.FC = () => {
       // one slot like any card, and records no ledger outcome (spec §10).
       const forced = import.meta.env.DEV ? forcedCardFromQuery(window.location.search, { adsAvailable: PREMIUM_ADS_AVAILABLE }) : null;
       if (forced) orch.forceCard(forced);
-    });
+    }), HOME_REST_MS);
     return () => {
       cancelled = true;
+      clearTimeout(start);
       stopFn?.();
     };
-  }, [isLauncherWindow, isDefault, isolateOnboarding]);
+  }, [isLauncherWindow, isDefault, isolateOnboarding, homeLanded]);
 
   // Push user-state patches to the orchestrator as plan/profile state evolves.
   useEffect(() => {

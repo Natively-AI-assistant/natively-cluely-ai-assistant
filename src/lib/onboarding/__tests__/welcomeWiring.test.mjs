@@ -12,7 +12,7 @@ const app = fs.readFileSync(path.resolve(here, '../../../App.tsx'), 'utf8');
 test('the splash holds until the welcome decision lands', () => {
   // no screen is even mounted behind the splash before it, and the splash leaves only for one that is
   assert.match(app, /const screen = showStartup \|\| showWelcome === null \? 'splash' : showWelcome \? 'welcome' : 'main';/);
-  assert.match(app, /if \(screen === 'splash'\) return;\s*return whenDrawn\(\(\) => setDrawnScreen\(screen\), /);
+  assert.match(app, /if \(screen === 'splash'\) return;[^]{0,300}?const show = \(\) => setDrawnScreen\(screen\);/);
   assert.match(app, /const shownScreen = drawnScreen;/);
 });
 
@@ -24,7 +24,10 @@ test('a hung flag read is bounded and decided from the local mirrors', () => {
 test('nothing onboarding-related starts under the welcome', () => {
   assert.match(app, /showWelcome === false && !isSettingsOpen/, 'isAppReady must wait for the welcome');
   assert.match(app, /!isolateOnboarding && showWelcome === false/, 'the toaster orchestrator must not mount under it');
-  assert.match(app, /if \(showStartup \|\| showWelcome !== false\) return;/, 'the Hindsight banner must not schedule under it');
+  assert.match(app, /if \(!homeLanded\) return;[^\n]*\n\s*const t = setTimeout\(\(\) => setShowHindsightBanner\(true\), 3000\);/, 'the Hindsight banner must not schedule under it');
+  // the launcher has landed only when it is the screen that is up
+  assert.equal(app.split('setHomeLanded(true)').length, 2);
+  assert.match(app, /if \(shownScreen !== 'main'\) return;\s*const t = setTimeout\(\(\) => setHomeLanded\(true\)/);
 });
 
 test('the welcome drawn behind the splash is no showing: nothing is counted, focused or clicked', () => {

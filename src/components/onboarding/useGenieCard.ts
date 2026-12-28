@@ -32,7 +32,8 @@ import {
 } from './genieMotion.mjs';
 import { arrivals, type GenieSnapshot } from './genieSnapshots';
 import { useGenieAnimationEnabled } from '../../lib/genieAnimationSetting';
-import { drawnBefore, drawUnseenFirst, systemStamp } from '../../lib/drawnBefore';
+import { drawUnseenFirst } from '../../lib/drawnBefore';
+import { drawnHere } from '../../lib/drawnHere';
 import { whenDrawn } from '../../lib/whenDrawn';
 import { isMac } from '../../utils/platformUtils';
 import { genieEffects, holdTracks, playEffect } from './genieTracks';
@@ -88,7 +89,6 @@ const LANDING_FADE_MS = 120;
 // first time, and nothing on the screen moves meanwhile: up to 208 ms in one go and
 // 505 ms together, inside the 650 ms a card takes to pour out. So that once the card
 // goes through its poses first, unseen (cardUnseen.ts), and pours out after.
-const drawnCards = drawnBefore({ keeps: isMac, storage: localStorage, stamp: systemStamp() });
 const DRAW_CAP_MS = 900;
 // ...and while the graphics process stands still, building: once per computer on a Mac.
 const DRAW_BUSY_CAP_MS = 2500;
@@ -614,7 +614,7 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
     const dimmed = !!answersClickRef.current;
     const unseen = () => drawUnseenFirst({
       mac: isMac, label, answersClick: dimmed, way: !imageRef.current ? 'outline' : drawPicture ? 'own' : 'kept',
-    }, drawnCards);
+    }, drawnHere);
     if (motion === 'fade' || (!drawPicture && !unseen().first)) open();
     else {
       setDrawing(true);
@@ -639,7 +639,7 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
           shadow: motion === 'genie' ? shadowRef.current : null, holdPour: () => playTrack(true),
         });
         unshow = () => { pass.back(); if (!dimmed) scrim.set(0); };
-        cancel = whenDrawn(() => { drawnCards.add(key, pass.shown()); pour(); }, DRAW_CAP_MS, { busyCapMs: DRAW_BUSY_CAP_MS, shown: pass.shown });
+        cancel = whenDrawn(() => { drawnHere.add(key, pass.shown()); pour(); }, DRAW_CAP_MS, { busyCapMs: DRAW_BUSY_CAP_MS, shown: pass.shown });
       };
       stop = stopDrawingRef.current = () => { stopDrawingRef.current = null; dim?.stop(); cancel(); unshow(); setDrawing(false); };
       if (drawPicture && cardRef.current && wrapRef.current) {

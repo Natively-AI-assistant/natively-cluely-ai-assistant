@@ -99,10 +99,38 @@ test('a slow PC, whose frames come evenly but late, waits no longer than before'
   assert.equal(done, 1);
 });
 
-test('a window that gets no frame at all waits no longer than before', (t) => {
+// Measured: the launcher was put up, and the first frame came 2.4 s later. Taken for a
+// covered window, whose frames never come, it was shown at 1.2 s, and landed blind.
+test('no frame at all since the start: it may be building all the time, so it gets the longer wait; that ends too', (t) => {
   let done = 0; whenDrawn(() => done++, 1200, busy);
-  t.mock.timers.tick(1200);
+  now += 1200; t.mock.timers.tick(1200);
+  assert.equal(done, 0);
+  now += 1200; t.mock.timers.tick(1200); frame(0);
+  for (let ms = 0; ms < CALM_MS; ms += 16) { assert.equal(done, 0); frame(16); }
   assert.equal(done, 1);
+  let covered = 0; whenDrawn(() => covered++, 1200, busy); // nobody sees that window
+  now += 1200; t.mock.timers.tick(1200); assert.equal(covered, 0); t.mock.timers.tick(3300);
+  assert.equal(covered, 1);
+});
+
+// A page on which nothing changes sends no pictures on, so nothing holds its frames
+// back: 40 of them came quickly while the graphics process stood still three times.
+test('on a page that stands still every frame of the wait changes something, so that frames are held back while pictures are', () => {
+  const kids = new Set(), dot = () => [...kids][0];
+  globalThis.document = { body: { append: (e) => kids.add(e) }, createElement: () => { const e = { style: {}, setAttribute() {}, remove: () => kids.delete(e) }; return e; } };
+  try {
+    const cards = whenDrawn(() => {}); assert.equal(kids.size, 0, 'a card is moved by its poses'); cards();
+    let done = 0; whenDrawn(() => done++, 1200, { still: true });
+    assert.equal(kids.size, 1);
+    assert.match(dot().style.cssText, /opacity:\s*0\.001/, 'not to be seen');
+    assert.match(dot().style.cssText, /pointer-events:\s*none/);
+    frame(16); const one = dot().style.transform; frame(16);
+    assert.notEqual(dot().style.transform, one);
+    frame(16); assert.equal(dot().style.transform, one);
+    for (let ms = 0; ms <= CALM_MS; ms += 16) frame(16);
+    assert.equal(done, 1); assert.equal(kids.size, 0, 'gone with the wait');
+    const cancel = whenDrawn(() => {}, 1200, { still: true }); assert.equal(kids.size, 1); cancel(); assert.equal(kids.size, 0);
+  } finally { delete globalThis.document; }
 });
 
 test('a short calm can be asked for', () => {
@@ -122,6 +150,35 @@ test('quiet frames count only once everything has been put on the page; the cap 
   let never = 0; whenDrawn(() => never++, 1200, { shown: () => false });
   t.mock.timers.tick(1200);
   assert.equal(never, 1);
+});
+
+// Pictures are decoded on the side and drawn after everything else: on the launcher's
+// first start quick frames came for 100 ms, the landing began, and then the program for
+// its photos (150 + 135 ms) was built right in it.
+test('after a standstill a longer calm can be asked for; a page that never stood still does not wait for it', () => {
+  let built = 0; whenDrawn(() => built++, 1200, { ...busy, settleMs: 250 });
+  frame(16); frame(400);
+  for (let ms = 0; ms < 160; ms += 16) frame(16);
+  assert.equal(built, 0, 'the photos are still to come');
+  frame(150);
+  for (let ms = 0; ms < 240; ms += 16) { frame(16); assert.equal(built, 0); }
+  frame(16); frame(16);
+  assert.equal(built, 1);
+  let late = 0; whenDrawn(() => late++, 1200, { ...busy, settleMs: 250 });
+  frame(400); // the first frame itself came late: that was a standstill as well
+  for (let ms = 0; ms < 240; ms += 16) { frame(16); assert.equal(late, 0); }
+  frame(16); assert.equal(late, 1);
+  let known = 0; whenDrawn(() => known++, 1200, { ...busy, settleMs: 250 });
+  for (let ms = 0; ms <= CALM_MS + 16; ms += 16) frame(16);
+  assert.equal(known, 1);
+});
+
+test('it says whether the page has been drawn, or the wait ran out', (t) => {
+  const said = []; whenDrawn((drawn) => said.push(drawn));
+  for (let ms = 0; ms <= CALM_MS + 16; ms += 16) frame(16);
+  whenDrawn((drawn) => said.push(drawn));
+  t.mock.timers.tick(DRAWN_CAP_MS);
+  assert.deepEqual(said, [true, false]);
 });
 
 test('cancelled: never done, nothing left running', (t) => {
