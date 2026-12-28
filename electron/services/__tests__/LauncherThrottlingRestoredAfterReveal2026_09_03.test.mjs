@@ -100,7 +100,7 @@ test('the preload bridge exposes the signal', () => {
 test('the renderer fires it from the entrance animation completion, not a timer', () => {
     assert.match(
         appSource,
-        /onAnimationComplete=\{reportRevealComplete\}/,
+        /const ended = \(\) => \{ el\.style\.willChange = ''; reportRevealComplete\(\); \};[\s\S]*?entrance\.finished\.then\(ended, ended\);/,
         'the signal must hang off the launcher entrance animation\'s own completion. A timer ' +
         'could fire mid-reveal and re-enable throttling while the AnimatePresence transition is ' +
         'still running — which is exactly the frozen-splash bug the opt-out exists to prevent.',
