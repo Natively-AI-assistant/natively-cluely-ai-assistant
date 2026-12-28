@@ -30,10 +30,14 @@ import {
   SLOT_INSET, BAND_OVERLAP, playLift, liftMs, LIFT, playSlide, slideMs,
   type GenieGeometry,
 } from './genieMotion.mjs';
-import type { GenieSnapshot } from './genieSnapshots';
+import { arrivals, type GenieSnapshot } from './genieSnapshots';
 import { useGenieAnimationEnabled } from '../../lib/genieAnimationSetting';
+import { drawnBefore, drawUnseenFirst, systemStamp } from '../../lib/drawnBefore';
 import { whenDrawn } from '../../lib/whenDrawn';
+import { isMac } from '../../utils/platformUtils';
 import { genieEffects, holdTracks, playEffect } from './genieTracks';
+import { drawCardPicture } from './cardPicture';
+import { drawUnseen, putUpShadow, UNSEEN } from './cardUnseen';
 
 const EASE_FM = [0.23, 1, 0.32, 1] as const;
 
@@ -80,19 +84,15 @@ const LANDING_HOLD_MAX_MS = 900;
 const LANDING_QUIET_MS = 150;
 const LANDING_FADE_MS = 120;
 
-// The first time a card opens after a start, the graphics process has to build
-// what it is drawn with, and no frame moves meanwhile: 54 programs for the
-// first card, up to 208 ms in one go and 505 ms together, inside the 650 ms it
-// takes to pour out. So that once it goes through its poses first, too faint to
-// see (a quarter of one step out of 255), and pours out after (lib/whenDrawn.ts).
-// The poses matter: pinched and clipped it is drawn with other programs than at
-// rest. Later opens start at once, and so does a card opened by a click: with a
-// kept picture Settings stands still for 28 ms at most, and the wait answered
-// the click 115 ms later.
-const drawnCards = new Set<string>();
-const UNSEEN = '0.001';
-const DRAWN_POSES = [0.9, 0.75, 0.6, 0.45, 0.3, 0.15, 0.05, 0];
+// What the graphics process has to build before a card can be drawn, it builds the
+// first time, and nothing on the screen moves meanwhile: up to 208 ms in one go and
+// 505 ms together, inside the 650 ms a card takes to pour out. So that once the card
+// goes through its poses first, unseen (cardUnseen.ts), and pours out after.
+const drawnCards = drawnBefore({ keeps: isMac, storage: localStorage, stamp: systemStamp() });
 const DRAW_CAP_MS = 900;
+// ...and while the graphics process stands still, building: once per computer on a Mac.
+const DRAW_BUSY_CAP_MS = 2500;
+const dimOpen = (motion: CardMotion) => (motion === 'lift' ? LIFT_DIM_OPEN : { duration: SCRIM_OPEN_S, ease: EASE_FM as any });
 
 const REDUCED_FADE  = { duration: 0.15, ease: 'linear' as const };
 const SCRIM_OPEN_S  = 0.25;
@@ -177,7 +177,7 @@ export interface GenieCardOptions {
   /**
    * Pictures of the card, so the genie warps one image the way macOS does
    * instead of live copies (genieSnapshots.ts). Without one (a card's first
-   * open, a new theme or size), the live copies stand in.
+   * open, a new theme or size), the page draws one itself (cardPicture.ts).
    */
   snapshots?: GenieSnapshotSource;
   /**
@@ -185,7 +185,7 @@ export interface GenieCardOptions {
    * comes in from the right edge instead of pouring or lifting.
    */
   motion?: 'slide';
-  /** Opened by a click, which is answered at once: the first open does not wait to be drawn unseen. */
+  /** Opened by a click, which is answered at once: while the card is drawn unseen, the dim is coming in. */
   answersClick?: boolean;
 }
 
@@ -289,20 +289,27 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
   // start time. (Holding each frame instead left a 60 Hz display landing on
   // one sample some frames and three the next: uneven steps. Between samples
   // 8 ms apart the blend stays within the bands' 2 px overlap.)
-  const playTrack = () => {
+  // `held`: put up and all but standing on its first frame, on which nothing shows
+  // yet (cardUnseen.ts). A paused run would not be the compositor's, and nothing
+  // would be made ready for it.
+  const playTrack = (held = false) => {
     stopTrack();
     const run = runRef.current, geom = geomRef.current, rows = rowsRef.current;
     const layer = bandsRef.current, shadow = shadowRef.current;
     if (!run || !geom || !rows || !layer || !shadow || typeof layer.animate !== 'function') return;
     try {
       const effects = genieEffects(run, geom, rows);
-      shadow.style.display = 'block';
       const anims: Animation[] = [];
       effects.forEach((effect, i) => {
-        const target = i < rows.length ? layer.children[i] : i === rows.length ? layer : shadow;
+        const target = i < rows.length ? layer.children[i] : i === rows.length ? layer : null;
         if (target) anims.push(playEffect(effect, target));
       });
-      if (run.anchored) {
+      putUpShadow(shadow);
+      const moveShadow = () => anims.push(playEffect(effects[effects.length - 1], shadow));
+      if (run.anchored || held) moveShadow();
+      if (held) {
+        anims.forEach(a => { a.playbackRate = 0.001; });
+      } else if (run.anchored) {
         // A replay (a re-cut, or a close taking over mid-open): same clock.
         anims.forEach(a => { a.startTime = run.start; });
       } else {
@@ -311,11 +318,21 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
         // was asked for instead, a run whose first frames a busy main thread
         // delayed opened already part-way through: a jump at the start.
         // Until then the animations sit on their first frame.
+        const gone = () => runRef.current !== run || trackRef.current !== anims;
         requestAnimationFrame(() => {
-          if (runRef.current !== run || trackRef.current !== anims) return;
+          if (gone()) return;
           run.start = timelineNow();
           run.anchored = true;
+          if (run.to === 1) moveShadow();
           anims.forEach(a => { a.startTime = run.start; });
+          // An open: the shadow stands at rest for this frame, unseen, and is drawn so.
+          // Moved in the frame it is put up in, it was drawn squashed into the slot,
+          // by a program of its own (110 ms without a new frame), and blurred.
+          if (run.to === 0) requestAnimationFrame(() => {
+            if (gone()) return;
+            moveShadow();
+            anims[anims.length - 1].startTime = run.start;
+          });
         });
       }
       trackRef.current = anims;
@@ -412,37 +429,6 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
     check();
   };
 
-  // Takes the card, or the strips it is cut into, through the poses of an open,
-  // one a frame, too faint to see. Returns the way back.
-  const drawUnseen = (motion: CardMotion): (() => void) => {
-    const card = cardRef.current, layer = bandsRef.current, shadow = shadowRef.current, geom = geomRef.current;
-    const rows = rowsRef.current;
-    stopTrack();
-    if (rows && layer) layer.style.opacity = UNSEEN;
-    else if (card) { card.style.visibility = ''; card.style.opacity = UNSEEN; }
-    if (shadow && motion === 'genie') { shadow.style.display = 'block'; shadow.style.transform = 'none'; shadow.style.opacity = UNSEEN; }
-    scrim.set(Number(UNSEEN));
-    let frame = 0, i = 0;
-    const pose = () => {
-      const p = DRAWN_POSES[i++];
-      if (rows && layer && geom) genieBands(p, geom, rows).forEach((m, b) => { (layer.children[b] as HTMLElement).style.transform = m; });
-      else if (card) {
-        const f = geom && motion === 'genie' && p > 0 ? genieFrame(p, geom) : { transform: '', clipPath: '' };
-        card.style.transform = f.transform;
-        card.style.clipPath = f.clipPath;
-      }
-      if (i < DRAWN_POSES.length) frame = requestAnimationFrame(pose);
-    };
-    pose();
-    return () => {
-      cancelAnimationFrame(frame);
-      scrim.set(0);
-      if (shadow) shadow.style.display = 'none';
-      if (rows && layer) layer.style.opacity = '';
-      else if (card) card.style.transform = card.style.clipPath = card.style.opacity = '';
-    };
-  };
-
   // Cut the card into bands: copies of it, each showing a strip of rows.
   // Built when the genie starts and removed when it ends, so at rest there is
   // one card and nothing promoted to its own layer.
@@ -484,14 +470,7 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
       });
       layer.replaceChildren(frag);
       // Scroll offsets only take once the copies are in the document.
-      if (scrolled.length) {
-        for (const copy of copies) {
-          for (const { path, top, left } of scrolled) {
-            const el = elementAt(copy, path);
-            if (el) { el.scrollTop = top; el.scrollLeft = left; }
-          }
-        }
-      }
+      copies.forEach((copy) => scrollAs(copy, scrolled));
       rowsRef.current = rows;
       playTrack();
       return true;
@@ -596,10 +575,10 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
     endLanding();
     releaseImage();
     // Pour out the last picture of the view this card opens into, if there is
-    // one; otherwise the live copies stand in, this once.
+    // one; otherwise the page draws one below.
     imageRef.current = reduced ? null : (snapshotsRef.current?.forOpen() ?? null);
-    // No picture yet (a card's first open, a new theme or size): the outline
-    // genie on the real card, one element, rather than dozens of live copies
+    // Until then, and for good if it cannot be drawn: the outline genie on the
+    // real card, one element, rather than dozens of live copies
     // replaying a loading card into each other (the stutter, and the GPU
     // running out of tile memory).
     if (snapshotsRef.current && !imageRef.current) bandsFailedRef.current = true;
@@ -619,7 +598,7 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
       if (motion === 'slide' && card) playSlide(card, 'open', slideTravel());
       const a = motion === 'slide' ? animate(genie, 0, SLIDE_OPEN_CLOCK)
         : animate(genie, 0, motion === 'genie' ? GENIE_OPEN : motion === 'fade' ? REDUCED_FADE : LIFT_OPEN_CLOCK);
-      const b = animate(scrim, 1, motion === 'lift' ? LIFT_DIM_OPEN : { duration: SCRIM_OPEN_S, ease: EASE_FM as any });
+      const b = animate(scrim, 1, dimOpen(motion));
       let callOff = () => {};
       a.then(() => {
         if (!live) return;
@@ -628,19 +607,53 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
       });
       stop = () => { a.stop(); b.stop(); callOff(); };
     };
-    if (motion === 'fade' || answersClickRef.current || drawnCards.has(label)) open();
+    // With no picture of the card yet, the page draws one first (cardPicture.ts), so
+    // that the first open pours out like every later one. A click is answered by the
+    // dim meanwhile.
+    const drawPicture = motion === 'genie' && !!snapshotsRef.current && !imageRef.current;
+    const dimmed = !!answersClickRef.current;
+    const unseen = () => drawUnseenFirst({
+      mac: isMac, label, answersClick: dimmed, way: !imageRef.current ? 'outline' : drawPicture ? 'own' : 'kept',
+    }, drawnCards);
+    if (motion === 'fade' || (!drawPicture && !unseen().first)) open();
     else {
       setDrawing(true);
-      const unshow = drawUnseen(motion);
-      const cancel = whenDrawn(() => {
-        drawnCards.add(label);
+      const dim = dimmed ? animate(scrim, 1, dimOpen(motion)) : null;
+      let unshow = () => {};
+      let cancel = () => {};
+      const pour = () => {
         stop();
         renderGenie(1);
         // The run was stamped when it was asked for; it starts now.
         if (runRef.current) { runRef.current.start = timelineNow(); playTrack(); }
         open();
-      }, DRAW_CAP_MS);
-      stop = stopDrawingRef.current = () => { stopDrawingRef.current = null; cancel(); unshow(); setDrawing(false); };
+      };
+      const draw = () => {
+        const { first, key } = unseen();
+        const card = cardRef.current;
+        if (!first || !card) { pour(); return; }
+        stopTrack();
+        if (!dimmed) scrim.set(Number(UNSEEN));
+        const pass = drawUnseen({
+          card, wrap: wrapRef.current, layer: bandsRef.current, geom: geomRef.current, rows: rowsRef.current,
+          shadow: motion === 'genie' ? shadowRef.current : null, holdPour: () => playTrack(true),
+        });
+        unshow = () => { pass.back(); if (!dimmed) scrim.set(0); };
+        cancel = whenDrawn(() => { drawnCards.add(key, pass.shown()); pour(); }, DRAW_CAP_MS, { busyCapMs: DRAW_BUSY_CAP_MS, shown: pass.shown });
+      };
+      stop = stopDrawingRef.current = () => { stopDrawingRef.current = null; dim?.stop(); cancel(); unshow(); setDrawing(false); };
+      if (drawPicture && cardRef.current && wrapRef.current) {
+        if (shadowRef.current) shadowRef.current.style.display = 'none';
+        const card = cardRef.current;
+        cancel = drawCardPicture(card, wrapRef.current, {
+          copyOf: () => stillCopy(card, geomRef.current),
+          laid: (copy) => scrollAs(copy, scrolledElements(card)),
+          done: (snap) => {
+            if (snap) { imageRef.current = snap; bandsFailedRef.current = false; renderGenie(1); }
+            draw();
+          },
+        });
+      } else draw();
     }
     // The lift is not stopped here: a close's lift takes over from wherever it has got to.
     return () => { live = false; stop(); letTracksGo(); clearBands(); endLanding(); runRef.current = null; };
@@ -747,6 +760,46 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
   return { shown, closing, drawing, closeThen, scrim, wrapRef, cardRef, bandsRef, shadowRef, reduced: reducedNow };
 }
 
+/** The element of `copy` that stands where `el` stands in `root`. */
+function sameIn(copy: HTMLElement, root: Element, el: Element): HTMLElement | null {
+  const path: number[] = [];
+  for (let at: Element | null = el; at !== root; at = at.parentElement) {
+    if (!at?.parentElement) return null;
+    path.unshift(Array.prototype.indexOf.call(at.parentElement.children, at));
+  }
+  return elementAt(copy, path) as HTMLElement | null;
+}
+
+/**
+ * A copy of the card at rest, to be drawn and never shown. The card's own id
+ * stays: styles hang on it. What is still on its way in, a row fading in, is in
+ * the copy where it is going: started anew there, it would be drawn at nothing.
+ */
+export function stillCopy(card: HTMLElement, geom: GenieGeometry | null): HTMLElement {
+  const copy = card.cloneNode(true) as HTMLElement;
+  for (const a of arrivals(card)) {
+    const effect = a.effect as KeyframeEffect;
+    const el = effect.target && !effect.pseudoElement ? sameIn(copy, card, effect.target) : null;
+    if (!el || a instanceof CSSAnimation || a instanceof CSSTransition) continue; // the style sheet's own end there, .genie-still
+    for (const [name, value] of Object.entries(effect.getKeyframes().at(-1) ?? {})) {
+      if (typeof value === 'string' && name in el.style && name !== 'offset' && name !== 'easing' && name !== 'composite') (el.style as unknown as Record<string, string>)[name] = value;
+    }
+  }
+  copy.classList.add('genie-still');
+  sanitizeCopy(copy);
+  if (card.id) copy.id = card.id;
+  const canvases = card.querySelectorAll('canvas');
+  copy.querySelectorAll('canvas').forEach((c, k) => {
+    try { c.getContext('2d')?.drawImage(canvases[k], 0, 0); } catch { /* tainted or webgl: leave blank */ }
+  });
+  const chosen = card.querySelectorAll('select');
+  copy.querySelectorAll('select').forEach((c, k) => { c.selectedIndex = chosen[k].selectedIndex; });
+  const height = geom ? `${geom.bottom - geom.top}px` : '100%';
+  copy.style.cssText += `;position:absolute;left:0;top:0;width:100%;height:${height};`
+    + 'visibility:visible;transform:none;clip-path:none;opacity:1;box-shadow:none;will-change:auto;';
+  return copy;
+}
+
 /**
  * Rows [top, top + height) of a picture of the card, as a canvas: the strip
  * of one image a band carries. The card's own rounded corners are clipped
@@ -783,6 +836,14 @@ function scrolledElements(root: Element): { path: number[]; top: number; left: n
   };
   walk(root, []);
   return out;
+}
+
+/** Scrolls a copy as far as the card. Only takes once the copy is in the document. */
+function scrollAs(copy: Element, scrolled: ReturnType<typeof scrolledElements>): void {
+  for (const { path, top, left } of scrolled) {
+    const el = elementAt(copy, path);
+    if (el) { el.scrollTop = top; el.scrollLeft = left; }
+  }
 }
 
 function elementAt(root: Element, path: number[]): Element | null {

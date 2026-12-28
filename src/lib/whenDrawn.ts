@@ -31,10 +31,12 @@ export interface WhenDrawnOptions {
   /** The cap while frames stand still. Default: `capMs`. */
   busyCapMs?: number;
   calmMs?: number;
+  /** Quiet frames count only once this is true: everything to be drawn has been put on the page. */
+  shown?: () => boolean;
 }
 
 /** Calls `done` once, when the page has been drawn or after `capMs`. Returns a cancel. */
-export function whenDrawn(done: () => void, capMs: number = DRAWN_CAP_MS, { busyCapMs = capMs, calmMs = CALM_MS }: WhenDrawnOptions = {}): () => void {
+export function whenDrawn(done: () => void, capMs: number = DRAWN_CAP_MS, { busyCapMs = capMs, calmMs = CALM_MS, shown = () => true }: WhenDrawnOptions = {}): () => void {
   let last = 0, calmSince = 0, stops = 0, raf = 0, over = false;
   const stop = () => { over = true; clearTimeout(cap); cancelAnimationFrame(raf); };
   const finish = () => { if (over) return; stop(); done(); };
@@ -45,7 +47,7 @@ export function whenDrawn(done: () => void, capMs: number = DRAWN_CAP_MS, { busy
   }, capMs);
   const frame = (now: number) => {
     if (over) return;
-    if (!last || now - last > CALM_FRAME_MS) calmSince = now;
+    if (!last || now - last > CALM_FRAME_MS || !shown()) calmSince = now;
     if (last && now - last >= STOPPED_FRAME_MS) stops++;
     last = now;
     // Built from nothing it comes in several pieces, with quick frames in between.

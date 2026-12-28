@@ -185,7 +185,7 @@ test('the compositor blends dense samples on one clock, eased along a gentle Bez
   assert.ok(hook.includes('const GENIE_OPEN  = { duration: 0.65, ease: GENIE_EASE };'));
   assert.ok(hook.includes('const GENIE_CLOSE = { duration: 0.6, ease: GENIE_EASE };'));
   assert.ok(hook.includes('anims.forEach(a => { a.startTime = run.start; });'), 'every band on one clock');
-  assert.ok(/requestAnimationFrame\(\(\) => \{\s*if \(runRef\.current !== run \|\| trackRef\.current !== anims\) return;\s*run\.start = timelineNow\(\);\s*run\.anchored = true;/.test(hook),
+  assert.ok(/const gone = \(\) => runRef\.current !== run \|\| trackRef\.current !== anims;\s*requestAnimationFrame\(\(\) => \{\s*if \(gone\(\)\) return;\s*run\.start = timelineNow\(\);\s*run\.anchored = true;/.test(hook),
     'the run is timed from the first frame that renders, so a busy mount cannot make it start part-way through');
   assert.ok(/const composited = rows !== null && trackRef\.current\.length > 0;/.test(hook));
   assert.ok(/if \(!composited\) \{\s*layer\.style\.opacity/.test(hook), 'no main-thread writes while the compositor draws');
@@ -246,7 +246,7 @@ const modal = code('components/ui/GenieModal.tsx');
 test('hook: copies keep the card\'s height and scroll position', () => {
   assert.ok(hook.includes('height:${height}px;'), 'an h-full card would otherwise take the band\'s height');
   assert.ok(hook.includes('const scrolled = scrolledElements(card);'));
-  assert.ok(/layer\.replaceChildren\(frag\);[\s\S]*el\.scrollTop = top;/.test(hook),
+  assert.ok(/layer\.replaceChildren\(frag\);[\s\S]*copies\.forEach\(\(copy\) => scrollAs\(copy, scrolled\)\);/.test(hook),
     'scroll offsets are applied after the copies are in the document');
 });
 
@@ -277,7 +277,7 @@ test('GenieModal: onClosed reports after the genie, or at once on a hand-over', 
 test('GenieModal: the card sits in a measured, untransformed wrap, with the bands beside it', () => {
   assert.ok(/<div\s+ref=\{wrapRef\}/.test(modal));
   assert.ok(/ref=\{bandsRef\}\s*aria-hidden\s*inert/.test(modal));
-  assert.ok(modal.includes("...(closing || drawing ? { pointerEvents: 'none' } : null)"),
+  assert.ok(modal.includes("...(closing || (drawing && !answersClick) ? { pointerEvents: 'none' } : null)"),
     'clicks pass through while it closes; otherwise the host class decides (Settings\' opacity preview)');
   assert.ok(!/boxShadow: shadow,\s*\.\.\.cardStyle/.test(modal),
     'the card\'s resting shadow is the host\'s: an inline one is wiped by Settings\' opacity preview');
@@ -382,7 +382,7 @@ test('pictures of Profile Intelligence go when the résumé or JD does', () => {
 
 test('pictures: never of a card that is loading, covered or mid-landing', () => {
   assert.ok(snaps.includes(`const LOADING = '[aria-busy="true"], [role="progressbar"], .animate-spin, .animate-pulse';`));
-  assert.ok(snaps.includes('return isUncovered(card);'));
+  assert.ok(snaps.includes('return !isLoading(card) && arrivals(card).length === 0 && isUncovered(card);'));
   assert.ok(modal.includes('const bandsBusy = (genieRef.current?.bandsRef.current?.childElementCount ?? 0) > 0;'),
     'not while the landing picture is still over the card');
   assert.ok(/keepOnCloseRef\.current = card && keepRef\.current && !pausedRef\.current && landedRef\.current && isSettled\(card\)/.test(modal),
@@ -425,28 +425,12 @@ test('pictures: no picture means the outline genie on the real card, never live 
   assert.ok(hook.includes('bandsFailedRef.current = outlineOnly;'));
 });
 
-test('first open: the card goes through its poses unseen, then pours out; later opens start at once', () => {
-  assert.ok(/if \(motion === 'fade' \|\| answersClickRef\.current \|\| drawnCards\.has\(label\)\) open\(\);/.test(hook));
-  assert.ok(/const unshow = drawUnseen\(motion\);\s*const cancel = whenDrawn\(\(\) => \{\s*drawnCards\.add\(label\);\s*stop\(\);\s*renderGenie\(1\);[\s\S]{0,250}open\(\);/.test(hook));
-  const [, unseen] = hook.match(/const UNSEEN = '([\d.]+)';/);
-  assert.ok(Number(unseen) > 0 && Math.round(255 * Number(unseen)) === 0, 'drawn, and not one step out of 255 on the screen');
-  const poses = JSON.parse(hook.match(/const DRAWN_POSES = (\[[^\]]+\]);/)[1]);
-  assert.ok(poses.at(-1) === 0 && poses.every((p, i) => i === 0 || p < poses[i - 1]), 'from the slot to where it lands');
+// The first open itself is run, not read: firstOpen2026_12_28.test.mjs.
+test('first open: the card is not to be clicked while it is drawn unseen', () => {
+  assert.ok(/pointerEvents: closing \|\| drawing \? 'none' : 'auto'/.test(modal));
 });
 
-test('first open: while the card is drawn unseen, clicks reach the app, not the card or its dim', () => {
-  // The card stands at its resting place for a moment, invisible: its buttons took clicks there.
-  assert.ok(/setDrawing\(true\);\s*const unshow = drawUnseen\(motion\);/.test(hook));
-  assert.ok(/\(closing \|\| drawing \? \{ pointerEvents: 'none' \} : null\)/.test(modal), 'the dim: a click on it would close a card nobody has seen');
-  assert.ok(/pointerEvents: closing \|\| drawing \? 'none' : 'auto'/.test(modal), 'the card');
-});
-
-test('first open: a card closed before it was seen never pours out', () => {
-  assert.ok(/stop = stopDrawingRef\.current = \(\) => \{ stopDrawingRef\.current = null; cancel\(\); unshow\(\); setDrawing\(false\); \};/.test(hook));
-  assert.ok(/if \(!closing\) return;[\s\S]{0,200}stopDrawingRef\.current\?\.\(\);[\s\S]*?genie\.get\(\) <= 0\.001/.test(hook));
-});
-
-test('first open: a card opened by a click never waits', () => {
+test('first open: the cards a click opens say so, and the click is answered by the dim', () => {
   assert.ok(/^\s*answersClick,$/m.test(modal) && /answersClick = false,/.test(modal));
   for (const [file, label] of [['App.tsx', 'ManagerPanel'], ['components/SettingsOverlay.tsx', 'SettingsOverlay'], ['components/MeetingDetails.tsx', 'Follow-up email']]) {
     assert.ok(new RegExp(`label="${label}"\\s*answersClick`).test(read(file)), label);
@@ -861,7 +845,8 @@ test('genie off: the hook hands the card to the lift and keeps the clock and the
   assert.ok(hook.includes("if (motion === 'lift' && card) playLift(card, 'close');"));
   const render = hook.slice(hook.indexOf('const renderGenie = useCallback('), hook.indexOf("useEffect(() => genie.on('change', renderGenie)"));
   assert.ok(render.indexOf("if (motion === 'fade') {") < render.indexOf("if (motion === 'lift') return;"), 'reduced motion is decided first');
-  assert.ok(/const b = animate\(scrim, 1, motion === 'lift' \? LIFT_DIM_OPEN : \{ duration: SCRIM_OPEN_S, ease: EASE_FM as any \}\);/.test(hook));
+  assert.ok(/const dimOpen = \(motion: CardMotion\) => \(motion === 'lift' \? LIFT_DIM_OPEN : \{ duration: SCRIM_OPEN_S, ease: EASE_FM as any \}\);/.test(hook));
+  assert.ok(/const b = animate\(scrim, 1, dimOpen\(motion\)\);/.test(hook));
   assert.ok(/: motion === 'fade' \? REDUCED_FADE : LIFT_DIM_CLOSE\);/.test(hook), 'the dim leaves with the card');
   assert.ok(!/settle/.test(modal.replace(/settled/g, '')), 'no per-placement variant any more');
 });

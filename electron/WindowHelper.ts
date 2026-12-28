@@ -624,6 +624,11 @@ export class WindowHelper {
         // 'visible' while it is hidden. See the usage-tick gate in
         // src/components/Launcher.tsx, which had to stop relying on it.
         backgroundThrottling: false,
+        // drawElementImage: the launcher draws a picture of a popup card nobody has
+        // seen yet, so that its first open pours out like every later one
+        // (src/components/onboarding/cardPicture.ts). Without it only the card's
+        // outline is bent, so a Chromium that drops the name costs no more than that.
+        enableBlinkFeatures: 'CanvasDrawElement',
       },
       show: false, // DEBUG: Force show -> Fixed white screen, now relies on ready-to-show
       // Platform-specific frame settings
