@@ -707,17 +707,16 @@ describe('the rest of the stale-id readers behind a custom / cURL / Ollama pick'
     for (const pick of [{}, ...OWN]) {
       const calls = [];
       const h = mk({
-        currentModelId: 'claude-sonnet-4-6',
-        _claudeClient: { messages: { create: async () => { calls.push('claude'); return {}; } } },
-        rateLimiters: { claude: { acquire: async () => {} } },
+        currentModelId: 'llama-3.3-70b-versatile',
+        _groqClient: {},
         _prewarmedKeys: new Set(), getPromptTier: () => 'standard', resolveLocalSystemPrompt: (p) => p, injectLanguageInstruction: (p) => p,
         ollamaKeepAlive: -1, ollamaModel: 'llama3', ensureOllamaModelSelected: async () => false,
-        streamWithClaude: async function* () { calls.push('claude'); yield 'x'; },
+        streamWithGroq: async function* () { calls.push('groq'); yield 'x'; },
         callOllama: async () => { calls.push('ollama'); return ''; },
         ...pick,
       });
       await h.prewarmPromptCache();
-      assert.deepEqual(calls.filter((c) => c === 'claude'), Object.keys(pick).length ? [] : ['claude'], JSON.stringify(pick));
+      assert.deepEqual(calls.filter((c) => c === 'groq'), Object.keys(pick).length ? [] : ['groq'], JSON.stringify(pick));
     }
   });
 
