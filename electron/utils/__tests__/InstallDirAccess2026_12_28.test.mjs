@@ -40,19 +40,23 @@ test('which permissions stop the sandbox', () => {
 function machine(sddl, { grants = true, throws = false } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'install access '));
   const calls = [];
+  let changed = 1000; // Windows notes when a file's permissions change (ctime), also for an entry it inherits
+  const changedAt = () => changed;
   return {
     calls, profile,
+    /** Other software changes the permissions of a folder that was fine. */
+    becomes(now) { sddl = now; changed++; },
     start: (over = {}) => repairInstallDirAccess({
-      platform: 'win32', packaged: true, installDir: DIR, userDataDir: profile, version: '3.3.4', log() {},
+      platform: 'win32', packaged: true, installDir: DIR, userDataDir: profile, version: '3.3.4', log() {}, changedAt,
       run: (args) => {
         calls.push(args);
         if (throws) throw new Error('icacls: access denied');
         if (args[1] === '/save') fs.writeFileSync(args[2], Buffer.from(`\ufefficudtl.dat\r\n${sddl}\r\n`, 'utf16le'));
-        else if (grants) sddl += '(A;ID;0x1200a9;;;AC)';
+        else if (grants) { sddl += '(A;ID;0x1200a9;;;AC)'; changed++; }
       },
       ...over,
     }),
-    ready: (over = {}) => noteStartedFrom({ platform: 'win32', packaged: true, installDir: DIR, userDataDir: profile, version: '3.3.4', ...over }),
+    ready: (over = {}) => noteStartedFrom({ platform: 'win32', packaged: true, installDir: DIR, userDataDir: profile, version: '3.3.4', changedAt, ...over }),
   };
 }
 
@@ -76,11 +80,28 @@ test('a start that got as far as a window makes the next one skip the look', () 
   assert.equal(m.calls.length, 1);
 });
 
-test('a start that ended before a window is looked into, also after good ones: the entry can come later', () => {
-  const m = machine(STRAY);
-  m.ready();
-  assert.equal(m.start(), 'started_before'); // Electron ends this one: no ready()
-  assert.equal(m.start(), 'repaired');
+test('an entry that comes after good starts: the very next start is repaired, not the one after it', () => {
+  // A real Windows, 2026-12-28: the note of the good starts was believed and the first click opened nothing.
+  const m = machine(USUAL);
+  m.start(); m.ready();
+  assert.equal(m.start(), 'started_before'); m.ready();
+  m.becomes(STRAY);
+  assert.equal(m.start(), 'repaired'); m.ready();
+  assert.equal(m.start(), 'started_before', 'its own repair is not looked at again');
+});
+
+test('a start that ended before a window is looked into by the next one, whatever the note said', () => {
+  const m = machine(USUAL);
+  m.start(); m.ready();
+  assert.equal(m.start(), 'started_before'); // and it ends here: no ready()
+  assert.equal(m.start(), 'fine');
+});
+
+test('a file whose change time cannot be read is looked at', () => {
+  const unknown = () => { throw new Error('EPERM'); };
+  const m = machine(USUAL);
+  m.ready({ changedAt: unknown });
+  assert.equal(m.start({ changedAt: unknown }), 'fine');
 });
 
 test('another version or folder is looked at again', () => {
