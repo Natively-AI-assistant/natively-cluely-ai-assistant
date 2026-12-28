@@ -15,6 +15,7 @@
 // a clip, and the kind of picture it is drawn into. Sizes and colours do not matter, with one
 // exception: a blur is drawn by one of six programs, by its size (blurKernel).
 
+import { drawGlassOnce } from '../components/glass/glassProgram.ts';
 import { whenDrawn, type WhenDrawnOptions } from './whenDrawn.ts';
 
 /** Blurs in CSS px. Between them they need every blur program, on a 1x and on a 2x display. */
@@ -57,6 +58,9 @@ const text = (style = '') => `<b style="color:#89a;${style}">Ag</b>`;
 const GROUP = clipped(box('inset:-4px', box(`${ROUND}overflow:hidden;opacity:.6`, box('inset:-3px;background:#456') + box('inset:2px;background:#345'))));
 const GROUP_IN_TWO = clipped(box('inset:2px -4px', GROUP));
 
+/** A masked band with noise on it, the head of a price card: between two pixels, or turned, which makes it a drawing with four samples. */
+const band = (transform: string) => box(`transform:${transform};overflow:hidden;background:${LINE};mask-image:linear-gradient(180deg,#000 45%,transparent)`, box(`background:${NOISE};mix-blend-mode:overlay;opacity:.28`));
+
 /** A shadow beside its box. */
 const BESIDE = '<div style="position:absolute;width:20px;height:12px;box-shadow:24px 0 2px #000"></div>';
 
@@ -64,7 +68,7 @@ const BESIDE = '<div style="position:absolute;width:20px;height:12px;box-shadow:
 function flat({ photo, picture }: Pictures): Cell[] {
   const image = `background:url(${picture}) 0/20px;`, tile = (g: string) => `background:${g} 0/${TILE};`, noise = `background:${NOISE};opacity:.4;mix-blend-mode:overlay;`;
   return [
-    [box(`background:${GREY_NOISE}`)], [GROUP_IN_TWO], [box('border-radius:2px;box-shadow:0 4px 12px #000'), 100, 60],
+    [box(`background:${GREY_NOISE}`)], [GROUP_IN_TWO], [band('translate(.3px,.4px)')], [box(`background:${LINE_8}`)], [clipped(box(`${ROUND}background:${SPOT};${OVER}`))], [box('border-radius:2px;box-shadow:0 4px 12px #000'), 100, 60],
     ...['background:#456;', `background:${LINE};`, image, `background:url(${photo}) 0/20px;`, tile(LINE)].flatMap((f): Cell[] => [[box(f)], [box(ROUND + f)]]),
     ...[LINE_8, SPOT].flatMap((g): Cell[] => [[box(`${ROUND}background:${g}`)], [box(tile(g))]]),
     [box(`${ROUND}${image}opacity:.5`)], [box(`${tile(LINE)}opacity:.5`)], [box(`${ROUND}background:${DRAWN}`)],
@@ -93,6 +97,7 @@ function curved({ photo, picture }: Pictures): Cell[] {
   const icon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/><path d="M12 3v9" stroke-linecap="round"/><circle cx="12" cy="17" r="2" fill="#89a"/></svg>';
   const image = `background:url(${picture}) 0/20px;`, tile = (g: string) => `background:${g} 0/${TILE};`;
   return [
+    [band('rotate(3deg)'), 60, 30], [`<img src="${picture}" width="60" height="30" style="transform:translate(.3px,.4px)">`, 61, 31],
     [box(`${ROUND}box-shadow:inset 0 2px 60px #000`), 60, 30], [GROUP_IN_TWO], [box(`${ROUND}background:${svgUrl('<rect width="24" height="16" fill="#89a"/>')} center/cover;opacity:.5`)],
     [icon], [clipped(icon)], [text()], [clipped(text())],
     ...['background:#456;', `background:${LINE};`, image, `background:url(${photo}) 0/20px;`, tile(LINE)].flatMap((f): Cell[] => [[box(f)], [box(ROUND + f)]]),
@@ -158,6 +163,9 @@ function layers({ picture }: Pictures): Cell[] {
   // A shadow that fades at the edge of a round clip, and glass that fades and shrinks as one.
   out.push([clipped(layer('will-change:transform,opacity;inset:2px -5px;opacity:.5;filter:drop-shadow(0 1px 0 #000)')), 20, 12]);
   for (const [w, h] of [[20, 12], [32, 16]]) out.push([layer('will-change:transform,opacity;transform:scale(.97);opacity:.5', glass('blur(8px) saturate(1.6)') + (w > 20 ? glass('blur(3.5px)', 'inset:2px;') : '')), w, h]);
+  out.push([clipped(layer('will-change:transform,opacity;opacity:.5;background:#345;filter:drop-shadow(0 1px 0 #000)', PICTURE + layer('inset:4px'))), 20, 12]);
+  // The glow under the pointer in a glass button.
+  out.push([`<div style="position:absolute;inset:0;border-radius:99px;overflow:hidden;backdrop-filter:blur(8px);background:rgba(60,70,90,.4)">${box(`will-change:opacity;opacity:.5;border-radius:inherit;background:${SPOT}`)}</div>`, 20, 12]);
   // The launcher as it starts to land: a little smaller, glass and all.
   for (const inside of [glass('blur(8px) saturate(1.6)'), glass('blur(12px) saturate(1.6) brightness(1.1)'), layer('opacity:.5;mix-blend-mode:soft-light')]) out.push([layer('transform:scale(.97);', PLAIN + inside), 41, 23]);
   return out;
@@ -263,11 +271,12 @@ export function touchByFrames(touch: () => void): () => void {
 /**
  * Draws the picture and takes it away again, then calls `done`: true when all of it was drawn, false when
  * that took too long. Whatever lies over it has to stand still in the meantime. Returns a cancel.
+ * Last comes the glass behind the plans: it is WebGL, which no picture of page elements asks for.
  */
-export function drawPalette(pictures: Pictures, done: (whole: boolean) => void, { under, capMs, ...wait }: WhenDrawnOptions & { capMs?: number; under?: HTMLElement } = {}): () => void {
+export function drawPalette(pictures: Pictures, done: (whole: boolean) => void, { under, capMs, drawn = whenDrawn, glass = () => drawGlassOnce('aurora'), ...wait }: WhenDrawnOptions & { capMs?: number; under?: HTMLElement; drawn?: typeof whenDrawn; glass?: () => void } = {}): () => void {
   const palette = putUpPalette(pictures, under);
   const leave = touchByFrames(palette.touch);
   const end = () => { leave(); palette.remove(); };
-  const cancel = whenDrawn((whole) => { end(); done(whole); }, capMs, { still: true, ...wait });
+  const cancel = drawn((whole) => { end(); if (whole) glass(); done(whole); }, capMs, { still: true, ...wait });
   return () => { cancel(); end(); };
 }

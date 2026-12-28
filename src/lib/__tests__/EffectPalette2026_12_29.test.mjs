@@ -103,6 +103,31 @@ test('long layers whose first piece is full, a fading shadow at the edge of a ro
   assert.match(markup, /box-shadow:inset 0 2px 60px/, 'an inner shadow wider than its box');
 });
 
+// The first Unlock Pro window left out 22 frames: its band is masked, noisy and lies between two pixels.
+test('a masked band with noise on it, between two pixels and turned', () => {
+  for (const how of ['translate\\(\\.3px,\\.4px\\)', 'rotate\\(3deg\\)']) assert.match(markup, new RegExp(`transform:${how};overflow:hidden;background:linear-gradient[^"]*mask-image:[^"]*"><i style="background:url\\([^"]*mix-blend-mode:overlay`), how);
+  assert.match(markup, /<img src="picture\.png" width="60" height="30" style="transform:translate\(\.3px,\.4px\)"/);
+  assert.match(markup, /overflow:hidden"><div style="[^"]*opacity:\.5;background:#345;filter:drop-shadow\(/, 'a card with a shadow that fades in a round clip of its own size');
+});
+
+// The glow under the pointer in every glass button (.lg-lens): eight frames at the first one touched.
+test('a glow that fades inside a pill of glass', () => {
+  assert.match(markup, /overflow:hidden;backdrop-filter:blur\([^"]*"><i style="will-change:opacity;opacity:\.5;border-radius:inherit;background:radial-gradient/);
+});
+
+// The plans' backdrop is WebGL: its shader is built once per Mac as well, 187 ms at the click on Unlock Pro.
+test('when all of it is drawn the glass of the plans is drawn too, before the first screen; cut short, it is not', () => {
+  for (const whole of [true, false]) {
+    const log = [], part = { style: {} }, sheet = { querySelector: () => part, querySelectorAll: () => [], remove: () => log.push('taken away') };
+    const before = [globalThis.document, globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame];
+    Object.assign(globalThis, { document: { createElement: () => ({ firstElementChild: sheet }), body: { append() {} } }, requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
+    try {
+      effectPalette.drawPalette({ photo: '', picture: '' }, (w) => log.push(`done ${w}`), { drawn: (cb) => { cb(whole); return () => {}; }, glass: () => log.push('glass') });
+    } finally { [globalThis.document, globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] = before; }
+    assert.deepEqual(log, whole ? ['taken away', 'glass', 'done true'] : ['taken away', 'done false']);
+  }
+});
+
 // By a clock it went back and forth twelve times while the first sheet was being built, and stood at the colour
 // that was drawn already when frames came again: eighteen programs were left for the first meeting (29 Dec, in the app).
 test('what is drawn once more changes with the frames, so that each change is drawn', () => {
