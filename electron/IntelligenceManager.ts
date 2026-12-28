@@ -188,6 +188,11 @@ export class IntelligenceManager extends EventEmitter {
         return this.session.applyDiagramRepair(originalSource, repairedSource);
     }
 
+    /** See SessionTracker.forgetAnswersFromCode. */
+    forgetAnswersFromCode(): void {
+        this.session.forgetAnswersFromCode();
+    }
+
     getContextEpoch(): number {
         return this.session.getContextEpoch();
     }

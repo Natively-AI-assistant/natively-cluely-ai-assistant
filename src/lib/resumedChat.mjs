@@ -36,7 +36,8 @@ export function resumedChatMessages(entries) {
         ...(entry.hasImages ? { hasScreenshot: true } : {}),
       });
     }
-    out.push({ id: `resumed-${i}-a`, role: 'system', text: entry.answer });
+    // An answer that quotes the user's local code is shown itself; Direct Assist's history keeps the note.
+    out.push({ id: `resumed-${i}-a`, role: 'system', text: entry.fromCode || entry.answer });
   });
   return out;
 }

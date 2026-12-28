@@ -226,7 +226,7 @@ function firstUrl(curl: string): string {
  * in local-only mode and, in "Keep screenshots on this device", sent the
  * screenshot (found 2026-10-01).
  */
-function requestUrl(curl: string): string {
+export function requestUrl(curl: string): string {
   const command = (curl || '').trim();
   if (!command) return '';
   if (/^https?:\/\/\S+$/i.test(command)) return command;
@@ -240,7 +240,7 @@ function requestUrl(curl: string): string {
 
 /** Loopback, link-local or RFC-1918, decided on the PARSED address — never by a
  *  string prefix (`10.example.com` and `172.16.evil.com` are public names). */
-function isPrivateHost(rawHost: string): boolean {
+export function isPrivateHost(rawHost: string): boolean {
   const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '');
   if (host === 'localhost' || host === '::1') return true;
   if (host.endsWith('.local')) return true;

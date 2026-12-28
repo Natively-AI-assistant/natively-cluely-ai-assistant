@@ -6,6 +6,7 @@ import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import { AIP_CSS } from './AIProvidersSettings';
 import { RETRIEVAL_HERO_PICKER_ATTR } from './SettingsRow';
 import { EmbeddingSettings, type EmbeddingSettingsParts } from './EmbeddingSettings';
+import { LocalRepositoriesSettings } from './LocalRepositoriesSettings';
 import { RerankerSettings, type RerankerSettingsParts } from './RerankerSettings';
 
 /**
@@ -156,6 +157,8 @@ const RetrievalLayout: React.FC<RetrievalLayoutProps> = ({ embedding, reranker, 
 
             {embedding.hero}
             {reranker.hero}
+            {/* A source of its own beside the pipeline: these folders are read as they are, never indexed. */}
+            <LocalRepositoriesSettings />
 
             {/* The switcher, ported from AI Providers' cloud/gateways/privacy
                 tablist. The constraints below are load-bearing and were each

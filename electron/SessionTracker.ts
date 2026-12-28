@@ -2,6 +2,7 @@
 // Manages session state, transcript arrays, context windows, and the rolling meeting recap.
 // Extracted from IntelligenceManager to decouple state management from LLM orchestration.
 
+import { answerForRecord, isLocalRepoAnswer } from './context-intelligence/question/local-repo-text';
 import { RecapLLM } from './llm';
 import { isVerboseLogging } from './verboseLog';
 import { makeUsagePreviews } from './services/meeting/usagePreviews';
@@ -158,6 +159,8 @@ export class SessionTracker {
 
     // Last assistant message for follow-up mode
     private lastAssistantMessage: string | null = null;
+    /** That message whole, when only a note about it is kept (answerForRecord). In memory, for a rewording of it. */
+    private lastAnswerFromCode: string | null = null;
     // Per-surface last assistant message (Phase 9 surface isolation,
     // 2026-07-14) — populated ADDITIVELY alongside the shared
     // `lastAssistantMessage` above, never replacing it (existing meeting/WTA
@@ -478,6 +481,7 @@ export class SessionTracker {
         this.statementHoldsProblem = false;
         this.statementsAfterProblem = [];
         this.lastAssistantMessage = null;
+        this.lastAnswerFromCode = null;
         this.assistantResponseHistory = [];
         this.lastInterimInterviewer = null;
         this.contextEpoch++;
@@ -702,16 +706,18 @@ export class SessionTracker {
             return false;
         }
 
+        // One that quotes code from the user's own folders is kept as a note.
+        const keptText = answerForRecord(cleanText);
         this.contextItems.push({
             role: 'assistant',
-            text: cleanText,
+            text: keptText,
             timestamp: Date.now()
         });
 
         // Also add to the transcript so it persists in the session history (and summaries)
         const assistantSegment: TranscriptSegment = {
             speaker: 'assistant',
-            text: cleanText,
+            text: keptText,
             timestamp: Date.now(),
             final: true,
             confidence: 1.0,
@@ -722,12 +728,14 @@ export class SessionTracker {
         };
         this.keepForPersistence(assistantSegment);
 
-        this.lastAssistantMessage = cleanText;
+        this.lastAssistantMessage = keptText;
+        this.lastAnswerFromCode = keptText === cleanText ? null : cleanText;
         if (surface) {
-            this.lastAssistantMessageBySurface[surface] = cleanText;
+            this.lastAssistantMessageBySurface[surface] = keptText;
         }
         // A final answer carrying a valid diagram becomes (or updates) the
         // design on the table. An answer without one leaves it untouched.
+        // (Whole: a drawing of the user's code is marked where a prompt quotes it, see resolveDiagramTurn.)
         try { this.activeDesign.observeAnswer(cleanText); } catch { /* continuity only */ }
         if (identity) {
             this.lastCommittedAttemptBySurface[surface ?? 'unspecified'] = identity.attemptId;
@@ -735,7 +743,7 @@ export class SessionTracker {
 
         // Temporal RAG: Track response history for anti-repetition
         this.assistantResponseHistory.push({
-            text: cleanText,
+            text: keptText,
             timestamp: Date.now(),
             questionContext: this.getLastInterviewerTurn() || 'unknown',
             surface,
@@ -934,6 +942,17 @@ export class SessionTracker {
             return this.lastAssistantMessageBySurface[surface] ?? null;
         }
         return this.lastAssistantMessage;
+    }
+
+    /** The last answer when it quotes the user's local code. Into a prompt only between the marks of local-repo-text.ts. */
+    getLastAnswerFromCode(): string | null {
+        return this.lastAnswerFromCode;
+    }
+
+    /** The user took one of their folders away: nothing written from its code goes along with a later request. */
+    forgetAnswersFromCode(): void {
+        this.lastAnswerFromCode = null;
+        if (isLocalRepoAnswer(this.activeDesign.get()?.source)) this.activeDesign.clear();
     }
 
     getAssistantResponseHistory(surface?: ConversationSurface): AssistantResponse[] {
@@ -1273,6 +1292,7 @@ export class SessionTracker {
             return next;
         };
         this.lastAssistantMessage = swap(this.lastAssistantMessage) as string | null;
+        this.lastAnswerFromCode = swap(this.lastAnswerFromCode) as string | null;
         for (const key of Object.keys(this.lastAssistantMessageBySurface) as ConversationSurface[]) {
             this.lastAssistantMessageBySurface[key] = swap(this.lastAssistantMessageBySurface[key]) as string;
         }
@@ -1282,6 +1302,7 @@ export class SessionTracker {
         for (const entry of this.getPersistableUsage().slice(-6)) {
             if (!entry || typeof entry.answer !== 'string') continue;
             entry.answer = swap(entry.answer);
+            if (entry.fromCode) entry.fromCode = swap(entry.fromCode);
         }
         for (const item of this.contextItems.slice(-6)) {
             if (item.role === 'assistant') item.text = swap(item.text) as string;
@@ -1354,6 +1375,9 @@ export class SessionTracker {
         if (entry && typeof entry.answer === 'string' && this.lastRepairedAnswer && entry.answer === this.lastRepairedAnswer.before) {
             entry.answer = this.lastRepairedAnswer.after;
         }
+        // Everything that reads the log gets the note, and the meeting's own page the answer (usageMetadata.ts).
+        const kept = answerForRecord(entry?.answer);
+        if (kept !== entry?.answer) Object.assign(entry, { answer: kept, fromCode: entry.answer });
         this.fullUsage.push(entry);
         this.usagePushedTotal += 1;
         this.capUsageArray();
@@ -1409,6 +1433,7 @@ export class SessionTracker {
         this.recapCursor = this.assistantViewStart;
         this.recapFailedAt = 0;
         this.lastAssistantMessage = null;
+        this.lastAnswerFromCode = null;
         this.assistantResponseHistory = [];
         this.lastInterimInterviewer = null;
         this.detectedCodingQuestion = null;

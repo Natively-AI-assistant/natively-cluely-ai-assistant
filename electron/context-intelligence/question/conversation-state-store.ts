@@ -21,6 +21,7 @@
 // referent aid, never evidence (§12.3).
 
 import type { EvidenceScope } from '../contracts/types';
+import { answerForRecord } from './local-repo-text';
 import {
   advance, appendTurn, withTurnScreen, resolveReference, MAX_SUMMARY_CHARS, MAX_TURN_ANSWER_CHARS, SHARED_SESSION_BUCKET,
   type ConversationState, type HistoryTurn, type ResolvedReference,
@@ -28,6 +29,8 @@ import {
 
 const STORE_KEY = '__nativelyV3ConversationStateV1__';
 const MAX_SESSIONS = 32;
+/** Above MAX_TURN_ANSWER_CHARS: a follow-up can be about any line of such an answer, and its drawing is only here. */
+const MAX_FROM_CODE_CHARS = 6000;
 
 type Store = Map<string, ConversationState>;
 
@@ -259,7 +262,7 @@ export function recordAnswerSummary(
   // it passes no question because advance() has already set the right one for
   // this very turn.
   const turnQuestion = question?.trim() || cur.previousQuestion || '';
-  const text = String(answerText ?? '');
+  const text = answerForRecord(String(answerText ?? ''));
   const before = cur.turns ?? [];
   const turns = appendTurn(before, turnQuestion, text, screenContext, opts?.from, opts?.screenSource);
   s.set(sessionId, {
@@ -284,7 +287,15 @@ export function recordAnswerSummary(
   // The turn this call wrote, for a writer that completes it later (the screen
   // text). null when appendTurn refused it (no question, or no answer).
   const last = turns[turns.length - 1];
-  return last && !before.includes(last) ? last : null;
+  if (!last || before.includes(last)) return null;
+  if (text !== answerText) last.fromCode = String(answerText).slice(0, MAX_FROM_CODE_CHARS);
+  return last;
+}
+
+/** The user took one of their folders away: no later question is given what was written from it. */
+export function forgetAnswersFromCode(): void {
+  const s = store();
+  for (const [key, state] of s) s.set(key, { ...state, turns: state.turns.map((t) => (t.fromCode ? { ...t, fromCode: undefined } : t)) });
 }
 
 /**

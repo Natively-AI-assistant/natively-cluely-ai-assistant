@@ -34,6 +34,11 @@ export interface HistoryTurn {
   q: string;
   a: string;
   /**
+   * The answer itself, when `a` is only the note that stands in for one that quotes the user's local code
+   * (local-repo-text.ts). It goes into a prompt between the marks of that file or not at all.
+   */
+  fromCode?: string;
+  /**
    * What was ON SCREEN for this turn, as text.
    *
    * The image itself reaches the provider only on the turn it is attached to,
@@ -1017,9 +1022,11 @@ export function valueRecallReferent(question: string, turns: readonly HistoryTur
   const last = turns[turns.length - 1];
   // The immediately previous answer carries a value: the ordinary anchoring
   // below already points at it, and nothing here should second-guess that.
-  if (CARRIES_VALUE_RE.test(last.a)) return null;
+  // One that quotes the user's local code may as well, and only its note is here.
+  if (CARRIES_VALUE_RE.test(last.a) || last.fromCode) return null;
   for (let i = turns.length - 2; i >= 0; i--) {
     const a = turns[i].a;
+    if (turns[i].fromCode) return turns[i].q.slice(0, 200);
     if (!CARRIES_VALUE_RE.test(a)) continue;
     // The first sentence that carries the value, so the referent stays a
     // pointer rather than a second copy of the answer.

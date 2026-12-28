@@ -208,6 +208,8 @@ export interface ResumedChatEntry {
     timestamp: number;
     question: string;
     answer: string;
+    /** The answer to show, when `answer` is only a note about it (usageMetadata.ts). */
+    fromCode?: string;
     source?: string;
     synthetic?: boolean;
     hasImages?: boolean;
@@ -232,6 +234,7 @@ export function resumedChatFrom(usage: unknown): ResumedChatEntry[] {
             timestamp: Number((u as any).timestamp) || 0,
             question,
             answer,
+            ...(typeof (u as any).fromCode === 'string' ? { fromCode: (u as any).fromCode } : {}),
             ...(typeof (u as any).source === 'string' ? { source: (u as any).source } : {}),
             ...((u as any).synthetic === true ? { synthetic: true } : {}),
             ...(images ? { hasImages: true } : {}),

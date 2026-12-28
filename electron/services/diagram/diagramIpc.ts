@@ -27,6 +27,7 @@ import {
 import { checkDiagramSource, DIAGRAM_LIMITS } from '../../../src/lib/diagram/diagramPolicy.mjs';
 import { safeDiagramFileStem, uniqueDiagramFileName, diagramExportBytes, DIAGRAM_EXPORT_FILTERS, isDiagramExportFormat, saveDialogPlacement } from './diagramExport';
 import { isSystemDesignDiagramsEnabled, activeDesignShareable } from '../../llm/diagramPromptSignals';
+import { markLocalRepoAnswer, isLocalRepoAnswer } from '../../context-intelligence/question/local-repo-text';
 import { nativePromptsBlocked } from '../stealthPromptGate';
 import { PhoneMirrorService } from '../PhoneMirrorService';
 import { setPhoneDiagramProvider } from '../phoneMirrorMarkdown';
@@ -110,7 +111,9 @@ export function registerDiagramIpc(appState: AppState, safeHandle: SafeHandle): 
       // The user's currently selected provider and model: the same route that
       // wrote the diagram. No mode prompt, no knowledge injection, no
       // transcript, no screenshot — the diagram and the parser message only.
-      const stream = llmHelper.streamChat(request.user, undefined, undefined, request.system, true, true, ['transcript'], controller.signal);
+      // A drawing of the user's local code goes only to a provider they let have that code.
+      const ask = isLocalRepoAnswer(source) ? markLocalRepoAnswer(request.user) : request.user;
+      const stream = llmHelper.streamChat(ask, undefined, undefined, request.system, true, true, ['transcript'], controller.signal);
       let out = '';
       for await (const chunk of stream) {
         out += chunk;

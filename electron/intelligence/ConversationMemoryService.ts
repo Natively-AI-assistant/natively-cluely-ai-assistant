@@ -14,6 +14,8 @@
 // deterministic, bounded, and never throws. Cross-session recall is delegated to an
 // injected long-term provider (Noop by default — the app works with memory disabled).
 
+import { answerForRecord } from '../context-intelligence/question/local-repo-text';
+
 export interface ConversationTurn {
   sessionId: string;
   meetingId?: string;
@@ -68,6 +70,7 @@ export class ConversationMemoryService {
 
   /** Record a delivered turn. Bounded per session. */
   record(turn: ConversationTurn): StoredTurn {
+    turn = { ...turn, assistantAnswer: answerForRecord(turn.assistantAnswer) };
     const stored: StoredTurn = {
       ...turn,
       id: `turn_${this.seq++}`,

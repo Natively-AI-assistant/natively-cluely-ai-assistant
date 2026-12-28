@@ -1130,6 +1130,9 @@ export class ModesManager {
         try {
             require('./outputs/outputsIpc').forgetWritingStyleForMode(id);
         } catch { /* non-fatal: an orphan file is never read */ }
+        try {
+            require('./localRepos/consent').forgetLocalReposForMode(id);
+        } catch { /* non-fatal: a list no mode has is never read */ }
         this.invalidateActiveModeCache();
         // Deleting the active mode leaves none active: setting_changed mode, as setActiveMode tells.
         const after = this.storedModeForTelemetry();

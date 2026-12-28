@@ -3,6 +3,7 @@ export interface ResumedChatEntry {
   timestamp: number;
   question: string;
   answer: string;
+  fromCode?: string;
   source?: string;
   synthetic?: boolean;
   hasImages?: boolean;

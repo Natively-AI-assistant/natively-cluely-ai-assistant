@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import { describeProbeError } from './providers/probeError';
 import { VectorStore } from './VectorStore';
 
+import { hasLocalRepoText, LOCAL_REPO_REFUSED_MESSAGE } from '../context-intelligence/question/local-repo-text';
 import { EmbeddingProviderResolver, AppAPIConfig } from './EmbeddingProviderResolver';
 import { embeddingConfigChanged } from './embeddingConfigIdentity';
 import { describeEmbeddingProvider, type EmbeddingProviderDescription } from './embeddingStatus';
@@ -1363,6 +1364,8 @@ export class EmbeddingPipeline {
         text: string,
         opts?: { retryBudgetMs?: number },
     ): Promise<number[]> {
+        // The last boundary here, as LLMHelper.assertLocalReposAllowed is for an answer. The caller searches by words.
+        if (hasLocalRepoText(text)) throw new Error(LOCAL_REPO_REFUSED_MESSAGE);
         const space = this.provider?.space ?? this.provider?.name ?? 'none';
         // The retry BUDGET is part of the key (review finding, reproduced): a
         // promise carries its starter's budget. A live caller with a 1.2 s budget
