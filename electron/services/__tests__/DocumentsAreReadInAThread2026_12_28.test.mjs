@@ -127,7 +127,7 @@ test('a process that reads one PDF after another is still there', () => {
   assert.equal(run.status, 0, `ended with ${run.status === null ? run.signal : `0x${(run.status >>> 0).toString(16)}`} ${run.stderr.slice(-300)}`);
 });
 
-test('Windows keeps the drawing library of a PDF open in the app before the thread can end; macOS and Word files need none', async () => {
+test('Windows keeps the drawing library of a PDF open in the app from the start of the thread on; macOS and Word files need none', async () => {
   const { readInThread, holdDrawingLibrary } = require(path.join(built, 'documentTextReader.js'));
   const opened = [];
   const open = { '@napi-rs/canvas': () => opened.push('canvas') };
@@ -135,11 +135,22 @@ test('Windows keeps the drawing library of a PDF open in the app before the thre
   assert.deepEqual(opened, ['canvas'], 'once: a PDF on Windows');
   assert.doesNotThrow(() => holdDrawingLibrary('.pdf', 'win32', { '@napi-rs/canvas': () => { throw new Error('not there'); } }));
 
-  const order = [];
-  const script = path.join(dir, 'answers.js');
-  fs.writeFileSync(script, `const { parentPort } = require('node:worker_threads'); parentPort.postMessage({ type: 'ready' }); parentPort.postMessage({ type: 'done', text: { content: 'x' } });`);
-  await readInThread({ filePath: 'x.pdf', extension: '.pdf', binary: new Uint8Array(1), timeoutMs: 20_000 }, { script, hold: (extension) => order.push(`held for ${extension}`) }).then(() => order.push('read'));
-  assert.deepEqual(order, ['held for .pdf', 'read']);
+  const threads = {
+    // The thread says 'ready' and waits: it can only answer after the app has the library.
+    'answers.js': `parentPort.postMessage({ type: 'ready' }); const f = workerData.filePath; const t = setInterval(() => { if (require('node:fs').existsSync(f)) { clearInterval(t); parentPort.postMessage({ type: 'done', text: { content: 'x' } }); } }, 10);`,
+    'never ready.js': 'setInterval(() => {}, 1000);',
+    'dies.js': `parentPort.postMessage({ type: 'ready' }); setTimeout(() => { throw new Error('out of memory'); }, 50);`,
+  };
+  for (const [name, code] of Object.entries(threads)) {
+    const script = path.join(dir, name);
+    fs.writeFileSync(script, `const { parentPort, workerData } = require('node:worker_threads'); ${code}`);
+    const flag = path.join(dir, `${name}.held`);
+    const held = [];
+    const hold = (extension) => { held.push(extension); fs.writeFileSync(flag, ''); };
+    const read = readInThread({ filePath: flag, extension: '.pdf', binary: new Uint8Array(1), timeoutMs: name === 'never ready.js' ? 300 : 20_000 }, { script, hold });
+    if (name === 'answers.js') assert.equal((await read).content, 'x'); else await assert.rejects(() => read);
+    assert.deepEqual(held, ['.pdf'], `${name}: once`);
+  }
 });
 
 test('the thread\'s file ships, inside the package where the PDF library is', () => {

@@ -16,8 +16,8 @@
  * loads pdfjs-dist, pdf-parse and mammoth, which are only there. Worker threads
  * read from app.asar like the main thread does.
  *
- * Windows: see holdDrawingLibrary below. Without it the end of the thread ended
- * the app after about one PDF in five.
+ * Windows: see holdDrawingLibrary below. Without it the end of the thread could
+ * end the app.
  */
 import { Worker } from 'worker_threads';
 import { resolveBundledScript } from '../rag/resolveRagWorker';
@@ -57,6 +57,10 @@ export const isThreadUnavailable = (error: unknown): boolean =>
  * 64 with the library open here (GitHub's Windows machines, 2026-12-28). Until
  * 3.3.3 the app read PDFs on its main thread, so the library was open there anyway.
  *
+ * The thread calls this first, before 'ready', and the app at 'ready': reading 30 MB
+ * from the disk for the first time, with a virus scanner on it, is then the
+ * thread's wait. The app finds the library already in the process.
+ *
  * macOS does not unload it. A Word file does not load it.
  */
 export const holdDrawingLibrary = (
@@ -74,7 +78,6 @@ export const readInThread = (
   new Promise((resolve, reject) => {
     let worker: Worker;
     try {
-      (opts.hold ?? holdDrawingLibrary)(request.extension);
       const script = opts.script ?? resolveBundledScript(__dirname, ['services', 'documentTextThread.js']);
       worker = new Worker(script, { workerData: request });
     } catch (error: any) {
@@ -84,11 +87,18 @@ export const readInThread = (
 
     let started = false;
     let settled = false;
+    let held = false;
+    const hold = () => {
+      if (held) return;
+      held = true;
+      (opts.hold ?? holdDrawingLibrary)(request.extension);
+    };
     const settle = (finish: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       finish();
+      hold(); // a reader out of time may not have come to 'ready'
       void worker.terminate();
     };
     // Before 'ready' the fault is the thread's, after it the document's. A
@@ -101,8 +111,10 @@ export const readInThread = (
     }, request.timeoutMs);
 
     worker.on('message', (message: DocumentThreadMessage) => {
-      if (message?.type === 'ready') started = true;
-      else if (message?.type === 'done') settle(() => resolve(message.text));
+      if (message?.type === 'ready') {
+        started = true;
+        hold();
+      } else if (message?.type === 'done') settle(() => resolve(message.text));
       else if (message?.type === 'failed') fail(message.message);
     });
     worker.on('error', (error: Error) => fail(error?.message || 'the document reader failed'));
