@@ -8,8 +8,8 @@ import ModelSelectorWindow from "./components/ModelSelectorWindow"
 import { OverlayPillWindow, OverlayToggleWindow } from "./components/OverlayAuxWindows"
 import SettingsOverlay from "./components/SettingsOverlay"
 import StartupSequence from "./components/StartupSequence"
-import { EXIT_MS, SPLASH_LOGO_SET_MS, launcherLanding } from "./components/startup/splashTimeline"
-import { whenDrawn } from "./lib/whenDrawn"
+import { EXIT_MS, launcherLanding } from "./components/startup/splashTimeline"
+import { DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS, whenDrawn } from "./lib/whenDrawn"
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
 import MeetingOfferToast from "./components/MeetingOfferToast"
@@ -336,21 +336,14 @@ const App: React.FC = () => {
   // is drawn under the one before it, which stays, standing still, until then:
   // building what it is drawn with stops every movement on the screen, and used
   // to fall right into the entrance (lib/whenDrawn.ts).
-  // The first one is drawn once the splash's logo is set, while its last faint
-  // characters fade; the splash still hands over no earlier than it did.
-  const [logoSet, setLogoSet] = useState(false);
-  useEffect(() => {
-    const t = setTimeout(() => setLogoSet(true), SPLASH_LOGO_SET_MS);
-    return () => clearTimeout(t);
-  }, []);
-  const screen = (showStartup && !logoSet) || showWelcome === null ? 'splash' : showWelcome ? 'welcome' : 'main';
+  // The first one is drawn once nothing on the splash moves any more.
+  const screen = showStartup || showWelcome === null ? 'splash' : showWelcome ? 'welcome' : 'main';
   const [drawnScreen, setDrawnScreen] = useState<'splash' | 'welcome' | 'main'>('splash');
   useEffect(() => {
     if (screen === 'splash') return;
-    return whenDrawn(() => setDrawnScreen(screen));
+    return whenDrawn(() => setDrawnScreen(screen), DRAWN_CAP_MS, { busyCapMs: SCREEN_BUSY_CAP_MS });
   }, [screen]);
-
-  const shownScreen = showStartup ? 'splash' : drawnScreen;
+  const shownScreen = drawnScreen;
 
   const launcherLayerRef = useRef<HTMLDivElement>(null);
   // One object for the whole run: React must not write it back over the entrance.

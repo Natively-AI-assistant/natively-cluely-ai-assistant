@@ -10,8 +10,11 @@
 //   380 - 1180   the cells covering the logo churn, slow, then lock from the centre outwards,
 //                each pulling into focus as it locks
 //   980 - 1620   the field drains away, outer cells first
-//  1200          the logo is set: the launcher is mounted behind it and drawn there, unseen
-//  1560          the splash hands over, as soon as that is done
+//  1620          the splash hands over: the launcher is mounted behind it, drawn there unseen,
+//                and the exit starts as soon as that is done
+//
+// Its clock starts when the splash mounts, or as soon as its frames can be drawn
+// quickly (introStart): the first ones have their own programs built first, unseen.
 //
 // The exit, on the clock that starts when the splash is actually being removed
 // (App can hold it past the handover; until then the logo simply rests on black).
@@ -35,9 +38,8 @@ export const LOGO_SCALE = 2.3; // the character logo is 2.3 x the 96 px mark, so
 export const CAMERA_PUSH = 0.05; // the field ends 5 % larger
 const CAMERA_MS = 2660; // ...at the end of a drift this long; the field has drained long before it stops
 
-export const LOGO_SET_AT_MS = 1200; // the last logo cell has locked and focused: only the faint field still moves
-export const HANDOVER_AT_MS = 1560; // a beat after the last logo cell has locked and focused
 export const SETTLE_AT_MS = 1620; // the last of the field has drained: the frame no longer changes
+export const HANDOVER_AT_MS = SETTLE_AT_MS; // not before: building the next screen stops whatever still moves
 
 // The pace: the intro is played this many times slower than it is written above.
 // One number, so the character of the motion (what overlaps what) cannot drift.
@@ -47,8 +49,14 @@ export const animationTime = (realMs: number) => realMs / PACE;
 // In real time: when the resting frame is reached and when the splash hands over.
 export const SPLASH_SETTLE_MS = SETTLE_AT_MS * PACE;
 export const SPLASH_DISMISS_MS = HANDOVER_AT_MS * PACE;
-// From here the next screen is drawn behind the splash (App.tsx, lib/whenDrawn.ts).
-export const SPLASH_LOGO_SET_MS = LOGO_SET_AT_MS * PACE;
+// Until its first character the splash is black: the time to get its drawing ready in.
+const FIRST_CELL_AT_MS = 120;
+export const FIRST_CELL_MS = FIRST_CELL_AT_MS * PACE;
+export const INTRO_CALM_MS = 40; // three quick frames
+export const INTRO_CAP_MS = 400;
+export const INTRO_BUSY_CAP_MS = 2500; // the first start on a computer: about 0.6 s on an M4
+/** When the intro's clock starts, for a splash mounted at one time and ready to be drawn quickly at another. */
+export const introStart = (mountedAt: number, readyAt: number) => Math.max(mountedAt, readyAt - FIRST_CELL_MS);
 // No matter what, the splash never persists past this.
 export const SPLASH_HARD_CAP_MS = 5000;
 
@@ -80,7 +88,7 @@ export function cameraAt(t: number): number {
 
 /** When a cell appears, locks and drains. `h` and `h2` are the cell's own 0..1 noise. */
 export function cellTimes(dist: number, h: number, h2: number, field: boolean) {
-    const appear = 120 + Math.min(dist, 6) * 120 + h * 90; // ripple out from the centre
+    const appear = FIRST_CELL_AT_MS + Math.min(dist, 6) * 120 + h * 90; // ripple out from the centre
     return {
         appear,
         lockAt: field ? appear : 380 + dist * 260 + h2 * 240, // logo cells lock from the centre outwards

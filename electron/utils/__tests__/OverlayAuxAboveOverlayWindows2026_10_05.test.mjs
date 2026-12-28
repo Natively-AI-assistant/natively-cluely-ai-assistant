@@ -93,7 +93,7 @@ test('EVERY re-assert of the overlay level is followed by an aux raise', () => {
   // Enumerated, not listed: a re-assert added later must not be able to skip
   // this. The one at creation is exempt (no aux windows exist yet).
   const sites = [...helper.matchAll(/(?:this\.overlayWindow|overlay)\.setAlwaysOnTop\(true, 'screen-saver'\)/g)];
-  const creation = helper.indexOf("this.overlayWindow.loadURL(`${startUrl}?window=overlay`)");
+  const creation = helper.indexOf("overlay.loadURL(`${startUrl}?window=overlay`)");
   const live = sites.filter((m) => m.index > creation);
   assert.equal(sites.length - live.length, 1, 'exactly one re-assert belongs to window creation');
   assert.ok(live.length >= 5, `expected the blur, showOverlay, both switchToOverlay and the shield-flush sites, found ${live.length}`);
