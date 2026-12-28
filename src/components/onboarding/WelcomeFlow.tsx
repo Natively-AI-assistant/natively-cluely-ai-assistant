@@ -59,12 +59,14 @@ export const WelcomeFlow: React.FC<Props> = ({ onDone, drawOnly = false }) => {
             wait: the welcome leaves (150ms) while the tour comes in behind it
             (from 80ms), so the column is never empty. The tour's regions then
             arrive one after another (useCascade), travelling forward. */}
-        <AnimatePresence mode="popLayout" initial={false} custom={1}>
+        <AnimatePresence mode="popLayout" custom={1}>
           <motion.div
             key={step}
             custom={1}
             variants={stage}
-            initial="enter"
+            // Here, not on AnimatePresence: there it also stops everything inside, and
+            // the welcome has an entrance of its own (useRise).
+            initial={step === 'welcome' ? false : 'enter'}
             animate="center"
             exit="exit"
             className="h-full w-full flex"
