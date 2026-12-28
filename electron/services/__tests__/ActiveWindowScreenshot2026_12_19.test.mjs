@@ -301,7 +301,7 @@ describe('translations', () => {
   });
 
   test('merged into every language', () => {
-    const i18n = read('src/i18n.tsx');
+    const i18n = read('src/i18n.tables.ts');
     for (const l of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.ok(i18n.includes(`...ACTIVE_WINDOW_SCREENSHOT_${l},`), l);
   });
 });

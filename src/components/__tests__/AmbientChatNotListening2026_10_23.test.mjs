@@ -147,7 +147,7 @@ test('the mic banner has a row in every language, and no row is left over', asyn
       if (en.includes('Ambient AI Chat')) assert.ok(table[en].includes('Ambient AI Chat'), `${lang} renamed the setting`);
     }
   }
-  const i18n = read('i18n.tsx');
+  const i18n = read('i18n.tables.ts');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     assert.ok(i18n.includes(`...AMBIENT_CHAT_${lang},`), `the ${lang} dictionary does not include the table`);
   }

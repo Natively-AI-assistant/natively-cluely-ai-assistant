@@ -45,7 +45,7 @@ test('the copy carries no long dashes', () => {
 });
 
 test('both strings are translated in every language Debug logging is', () => {
-  for (const file of ['../../i18n.tsx', '../../i18n.es.generated.ts', '../../i18n.zh.generated.ts', '../../i18n.ja.generated.ts']) {
+  for (const file of ['../../i18n.tables.ts', '../../i18n.es.generated.ts', '../../i18n.zh.generated.ts', '../../i18n.ja.generated.ts']) {
     const text = read(file);
     assert.ok(text.includes('Debug logging'), `${file}: precondition`);
     for (const key of [LABEL, DESC]) {

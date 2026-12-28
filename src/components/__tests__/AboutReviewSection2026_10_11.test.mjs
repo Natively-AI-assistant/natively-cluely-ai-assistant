@@ -236,7 +236,7 @@ describe('About: the Reviews section is translated', () => {
         'Sent',
     ];
     const TABLES = {
-        ru: read('../../i18n.tsx'),
+        ru: read('../../i18n.tables.ts'),
         es: read('../../i18n.es.generated.ts'),
         ja: read('../../i18n.ja.generated.ts'),
         zh: read('../../i18n.zh.generated.ts'),
