@@ -460,11 +460,11 @@ function trimLeadingFiller(name: string): string {
 /**
  * Words before 's that name no person (2026-12-24). "There's also the import job", "Monday's interview, how long is it?"
  * and "Kafka's retention" each took the place of the person being talked about, so after "Who is Sarah Chen?" the next
- * "What did she say about the deadline?" went out as "(referring to: There)". "April" and "June" stay out of the list,
- * and so do tools that are first names: a colleague may be called that.
+ * "What did she say about the deadline?" went out as "(referring to: There)". "April", "May", "June" and "August" stay out
+ * of the list, and so do tools that are first names: a colleague may be called that.
  */
 const NOT_A_PERSON = new Set(('there here she they one another other each someone somebody anyone anybody everyone everybody nobody nothing something everything '
-  + 'today yesterday tomorrow tonight monday tuesday wednesday thursday friday saturday sunday january february march may july august september october november december '
+  + 'today yesterday tomorrow tonight monday tuesday wednesday thursday friday saturday sunday january february march july september october november december '
   + 'sales marketing legal finance engineering product support operations management procurement').split(' '));
 const NAMES_AN_ORGANISATION = new Set(('google amazon microsoft apple facebook meta netflix uber airbnb spotify tesla intel nvidia adobe samsung apache natively '
   + 'america europe china india germany france japan canada britain england').split(' '));

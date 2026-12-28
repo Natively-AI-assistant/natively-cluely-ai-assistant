@@ -629,11 +629,23 @@ export class SkillsManager {
   public listSkills(): SkillSummary[] {
     const skills = this.loadSkills();
     const sent = this.everyAnswerBlocks(skills);
+    this.keepOffWhatIsShownOff(skills.filter(s => s.alwaysOn && s.enabled && !sent.has(s.id)));
     return skills.map(({ instructions: _instructions, filePath: _filePath, ...summary }) => ({
       ...summary,
       // The switch shows what happens: off for a skill the size limit leaves out.
       alwaysOn: summary.alwaysOn && (!summary.enabled || sent.has(summary.id)),
     }));
+  }
+
+  /**
+   * A skill the size limit leaves out is shown off, and off is saved: left in the file, it came back into every
+   * answer as soon as another skill made room, with nobody switching it on (2026-12-29).
+   */
+  private keepOffWhatIsShownOff(leftOut: SkillDetails[]): void {
+    const state = leftOut.length > 0 ? this.savedSkillsState(false) : null;
+    if (!state) return;
+    const folders = new Set(leftOut.map(s => path.basename(path.dirname(s.filePath ?? ''))));
+    this.writeSkillsState({ ...state, alwaysOnFolders: state.alwaysOnFolders.filter(f => !folders.has(f)) });
   }
 
   public getSkill(id: string): SkillDetails | null {

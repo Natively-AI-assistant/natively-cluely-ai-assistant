@@ -40,5 +40,12 @@ describe('a person before \'s is still found', () => {
   for (const [q, want] of [
     ["What is Priya's strongest signal?", ['Priya']], ["Today Sarah's team said it is done, right?", ['Sarah']], ["There's candidate Leena, what do we ask?", ['Leena']],
     ["How is Julia's project going?", ['Julia']], ["Is Travis's estimate realistic?", ['Travis']], ["What is June's role on the team?", ['June']],
+    ["What did May's report say?", ['May']], ["Who is on August's team?", ['August']],
   ]) test(q, () => assert.deepEqual(extractPersonEntities(q), want));
+});
+
+// "What did May's report say?" left Sarah in place, and "she" went out as "(referring to: Sarah)" (2026-12-29).
+test('a colleague called May takes the place of the one before', () => {
+  const r = resolveReference('When did she send it?', after(["What did Sarah's report say?", "What did May's report say?"]));
+  assert.equal(r.resolved, 'When did she send it? (referring to: May)');
 });

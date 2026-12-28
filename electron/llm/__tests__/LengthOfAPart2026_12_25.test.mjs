@@ -22,3 +22,17 @@ for (const [text, expected] of [
   ['First, keep your answers under 100 words. Then use my resume.', 'at most 100 words'], ['Under 50 words for each answer.', 'at most 50 words'], ['Answers: under 50 words each.', 'at most 50 words'],
   ['Answer in one sentence.', '1 sentence'], ['Keep the answer to 2 sentences, then stop.', '2 sentences'], ['max. 50 words', 'at most 50 words'], ['Answer in under 2 minutes', 'at most 120 seconds of speech'],
 ]) test(`the answer's length: ${text}`, () => assert.equal(length(text), expected));
+
+// "Start with one sentence. Expand only if they ask." asks for one sentence: what follows comes on request, or not at all (2026-12-29).
+for (const [text, expected] of [
+  ['Start with a one-sentence answer. Expand only if they ask.', '1 sentence'], ['Lead with one sentence. End there.', '1 sentence'],
+  ['Start with a one-sentence answer. Then stop.', '1 sentence'], ['Start with a one-sentence answer. Give more detail when asked.', '1 sentence'],
+  ['Start with a one-sentence answer. Finish there unless they ask for more.', '1 sentence'],
+  ['Start with a one-sentence answer. Add detail only on request.', '1 sentence'], ['Start with a one-sentence answer. Expand only when needed.', '1 sentence'],
+]) test(`the answer's length, with more on request: ${text}`, () => assert.equal(length(text), expected));
+
+for (const text of [
+  'Start with a one-sentence answer. Then give an example if one fits.', 'Start with a one-sentence answer. Give an example when they ask about my experience.',
+  'Start with a one-sentence answer. End with a question for the interviewer.',
+  'Start with a one-sentence answer. Then add detail only if the question is technical.', 'Start with a one-sentence answer. Give examples only after that.',
+]) test(`still only the opening: ${text}`, () => assert.equal(length(text), null));

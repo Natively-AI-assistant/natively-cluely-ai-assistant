@@ -78,6 +78,36 @@ describe('"Use in every answer"', () => {
     assert.equal(manager.setSkillAlwaysOn('a-second', true).success, true);
     assert.match(manager.getAlwaysOnPromptBlock(), /id="a-second"/);
   });
+
+  // It was shown off and came back into every answer when another skill made room (2026-12-29).
+  test('one shown off because its file grew stays off until it is switched on again', () => {
+    assert.equal(manager.setSkillAlwaysOn('a-second', false).success, true);
+    add('c-large', 9_000);
+    add('d-grows', 3_000);
+    assert.equal(manager.setSkillAlwaysOn('c-large', true).success, true);
+    assert.equal(manager.setSkillAlwaysOn('d-grows', true).success, true);
+    add('d-grows', 9_000);
+    assert.equal(listed('d-grows').alwaysOn, false);
+    assert.equal(listed('c-large').alwaysOn, true);
+    assert.equal(manager.setSkillAlwaysOn('c-large', false).success, true);
+    assert.equal(manager.getAlwaysOnPromptBlock(), '');
+    assert.equal(listed('d-grows').alwaysOn, false);
+    assert.equal(manager.setSkillAlwaysOn('d-grows', true).success, true);
+    assert.match(manager.getAlwaysOnPromptBlock(), /id="d-grows"/);
+    assert.equal(manager.setSkillAlwaysOn('d-grows', false).success, true);
+  });
+
+  test('a disabled skill keeps its switch, also while there is no room for it', () => {
+    add('e-disabled', 9_000);
+    assert.equal(manager.setSkillAlwaysOn('e-disabled', true).success, true);
+    assert.equal(manager.setSkillEnabled('e-disabled', false).success, true);
+    assert.equal(manager.setSkillAlwaysOn('c-large', true).success, true);
+    assert.equal(listed('e-disabled').alwaysOn, true);
+    assert.equal(manager.setSkillAlwaysOn('c-large', false).success, true);
+    assert.equal(manager.setSkillEnabled('e-disabled', true).success, true);
+    assert.match(manager.getAlwaysOnPromptBlock(), /id="e-disabled"/);
+    assert.equal(manager.setSkillAlwaysOn('e-disabled', false).success, true);
+  });
 });
 
 describe('a skill inside a larger folder', () => {

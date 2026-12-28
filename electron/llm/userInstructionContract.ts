@@ -773,10 +773,15 @@ const OF_THE_WHOLE_RE = new RegExp(String.raw`\b(?:keep|make|hold)\s+(?:it|this|
 const OPENING_STEP_RE = /^(?:first(?:ly)?|start|begin|open|lead)\b/i;
 const ONE_OR_TWO_RE = /\b(?:a|an|one|two|1|2|1-2|one\s+or\s+two)[\s-]+(?:short\s+|quick\s+|single\s+)?(?:sentences?|lines?)\b/i;
 const NEXT_STEP_RE = /^(?:and\s+)?(?:then|next|after\s+that|afterwards|followed?|finish|end|close|add|give|explain|expand)\b/i;
+/** "Expand only if they ask", "End there": nothing follows the opening by itself, so the opening is the answer. */
+const NOTHING_FOLLOWS_RE = /\bon\s+request\b|\b(?:if|when|unless|until)\b[^.;]*\b(?:asks?|asked|requests?|requested|prompted|needed|necessary)(?:\s+(?:me|you|to|for\s+(?:it|more|that|details?)))?\s*[.!]*$|\b(?:then\s+stop|(?:end|finish|close)\s+(?:there|here))\b/i;
 const NAMED_PART_RE = new RegExp(String.raw`^(?:limit|keep|make|cap|write)\s+${LENGTH_PART_NOUN_SRC}\s+(?:to|under|at|within|below|in|no|max(?:imum)?|short)\b`, 'i');
 const isLengthOfAPart = (clause: string, whole: string, followedBy: string | undefined, spokenOf: string): boolean => {
   if (NAMED_PART_RE.test(clause)) return true;
-  if (OPENING_STEP_RE.test(clause)) return ONE_OR_TWO_RE.test(clause) && (NEXT_STEP_RE.test(followedBy ?? '') || /(?:,|\band)\s+then\b/i.test(clause));
+  if (OPENING_STEP_RE.test(clause)) {
+    const next = followedBy ?? '';
+    return ONE_OR_TWO_RE.test(clause) && ((NEXT_STEP_RE.test(next) && !NOTHING_FOLLOWS_RE.test(next)) || (/(?:,|\band)\s+then\b/i.test(clause) && !NOTHING_FOLLOWS_RE.test(clause)));
+  }
   if (/\b(?:answers?|responses?|repl(?:y|ies)|total|overall)\b/i.test(clause)) return false;
   // "Use short sentences, keep them under 15 words".
   if (EACH_RE.test(clause) || /\b(?:them|these|those)\b/i.test(clause)) return !/\b(?:answers|responses|replies)\b/i.test(spokenOf) && PART_NAMED_RE.test(spokenOf.replace(COUNTED_BY_EACH_RE, ' '));
