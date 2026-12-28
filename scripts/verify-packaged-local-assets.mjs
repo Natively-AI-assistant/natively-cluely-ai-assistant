@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 import { isEntryScript } from './lib/is-entry-script.mjs';
 import disguiseNames from './disguise-name.cjs';
 import runtimeFiles from './lib/runtime-files.cjs';
+import installedPatches from './lib/installed-patches.cjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -380,6 +381,9 @@ function verifySource() {
   }
 
   // Assert the asarUnpack/extraResources config still lists what runtime needs.
+  for (const { patch, file } of installedPatches.missingPatches(repoRoot)) {
+    errors.push(`patches/${patch} is not installed in ${file} (run npm install)`);
+  }
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
   const asarUnpack = pkg?.build?.asarUnpack || [];
   for (const glob of REQUIRED_ASARUNPACK_GLOBS) {
