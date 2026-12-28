@@ -4493,6 +4493,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                             <GenieModal
                                 open={followUpOpen}
                                 label="Follow-up email"
+                                answersClick
                                 keepPictures={false}
                                 zIndex={FOLLOW_UP_DIALOG_LAYER}
                                 backdropClassName={isLight ? 'bg-black/[0.16]' : 'bg-black/55'}
