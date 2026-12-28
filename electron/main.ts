@@ -2871,10 +2871,9 @@ export class AppState {
     sendOnce(this.windowHelper.getLauncherWindow());
   }
 
-  /** Push a transcript payload to the launcher + overlay rolling-transcript bar. */
+  /** Push a transcript payload to the overlay's rolling-transcript bar. The launcher shows none and is sent none. */
   private emitTranscriptToSurfaces(payload: { speaker: string; text: string; timestamp: number; final: boolean; confidence: number }): void {
     const helper = this.getWindowHelper();
-    this.sendToWindow(helper.getLauncherWindow(), 'native-audio-transcript', payload);
     this.sendToWindow(helper.getOverlayWindow(), 'native-audio-transcript', payload);
     // The notes window's transcript panel (its ^ button), only while it is open.
     if (this.notesWindowHelper?.isVisible()) {

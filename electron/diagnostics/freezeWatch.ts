@@ -7,8 +7,8 @@
  * and many people end it from the Dock, Task Manager or a restart. Those runs
  * then look like silent deaths (how: 'vanished') with nothing to say why.
  *
- * A worker thread watches a heartbeat the main thread writes four times a
- * second into shared memory. When the beat stops for FREEZE_REPORT_MS while
+ * A worker thread watches a heartbeat the main thread writes twice a second
+ * into shared memory. When the beat stops for FREEZE_REPORT_MS while
  * the worker's own timer keeps time (so the machine was not asleep, nor the
  * app napped), that is a freeze:
  *   - from FREEZE_MARKER_MS on, the worker keeps freeze-marker.json in
@@ -29,8 +29,11 @@ import path from 'node:path';
 export const FREEZE_MARKER_FILE = 'freeze-marker.json';
 export const FREEZE_REPORT_MS = 6_000;
 export const FREEZE_MARKER_MS = 10_000;
-export const FREEZE_BEAT_MS = 250;
-export const FREEZE_TICK_MS = 500;
+// Both threads wake for this as long as the app runs, so no oftener than the 6 s above need.
+export const FREEZE_BEAT_MS = 500;
+export const FREEZE_TICK_MS = 1_000;
+/** The watching thread itself held up for longer than this: it slept with the computer, nothing before counts. */
+export const FREEZE_STALL_MS = 3_000;
 export const MAX_FREEZE_REPORTS_PER_RUN = 10;
 
 export interface FreezeState {
@@ -92,7 +95,7 @@ const timer = setInterval(() => {
   const now = mono();
   const gap = now - lastTick;
   lastTick = now;
-  if (gap > w.tickMs * 6 || Atomics.load(beats, 1) !== 0n) { reset(now); return; }
+  if (gap > w.stallMs || Atomics.load(beats, 1) !== 0n) { reset(now); return; }
   const last = Math.max(Number(Atomics.load(beats, 0)), floor);
   const silent = now - last;
   if (silent >= w.reportMs) {
@@ -216,6 +219,7 @@ export function startFreezeWatch(opts: FreezeWatchOptions): boolean {
         // How often a freeze in progress refreshes the marker's lastSeenAt.
         rewriteMs: Math.min(5_000, t.markerMs ?? FREEZE_MARKER_MS),
         tickMs: t.tickMs ?? FREEZE_TICK_MS,
+        stallMs: t.tickMs ? t.tickMs * 6 : FREEZE_STALL_MS,
       },
     });
     worker = w;
