@@ -4,6 +4,7 @@ import path from "node:path"
 import { attachNoActivate } from "./utils/windowsFocusPolicy"
 import { setVisibleOnAllWorkspacesKeepingDock } from "./utils/macDockPolicy"
 import { WindowReadiness } from "./utils/windowReadiness"
+import { revivePages } from "./utils/rendererLiveness"
 import { DEV_SERVER_URL } from './devServerUrl';
 
 // Force production mode if running as packaged app — matches WindowHelper.ts's
@@ -137,6 +138,7 @@ export class SettingsWindowHelper {
     }
 
     public showWindow(x?: number, y?: number, options: WindowActivationOptions = {}): void {
+        revivePages([this.settingsWindow])
         if (!this.settingsWindow || this.settingsWindow.isDestroyed()) this.createWindow(x, y)
         // Still loading: shown as soon as it is painted and sized.
         if (this.readiness && !this.readiness.isReady) {
