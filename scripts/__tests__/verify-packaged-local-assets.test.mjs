@@ -73,6 +73,7 @@ const PACKED = [
   'package.json', 'dist/index.html', 'dist-electron/build-info.json', 'dist-electron/electron/launch.js',
   'dist-electron/electron/main.js', 'dist-electron/electron/preload.js', 'dist-electron/electron/audio/riva_asr.proto',
   'dist-electron/electron/audio/fallback/capture.html', 'dist-electron/electron/audio/fallback/captureWindowPreload.js',
+  'dist-electron/electron/services/documentTextThread.js',
 ];
 
 // The libraries themselves, written out by hand from the published packages (the Windows ones: onnxruntime-node 1.22 and

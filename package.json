@@ -157,6 +157,7 @@
       "dist-electron/electron/audio/riva_asr.proto",
       "dist-electron/electron/audio/fallback/capture.html",
       "dist-electron/electron/audio/fallback/captureWindowPreload.js",
+      "dist-electron/electron/services/documentTextThread.js",
       "dist-electron/electron/main.${platform}-${arch}.v8cache",
       "dist-electron/electron/audio/whisper/whisperWorker.js",
       "dist-electron/electron/llm/routing/routerWorker.js",
