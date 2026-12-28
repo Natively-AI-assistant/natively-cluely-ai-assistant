@@ -40,7 +40,7 @@ const app = read('../../App.tsx');
 const FARTHEST_LOGO_CELL = Math.SQRT2 + 0.1;
 // App's layer around the splash, and the launcher's layer
 const splashWrapper = app.slice(app.indexOf('key="startup"'), app.indexOf('<StartupSequence'));
-const launcherWrapper = app.slice(app.indexOf('<div key="main"'), app.indexOf('<QueryClientProvider', app.indexOf('<div key="main"')));
+const launcherWrapper = app.slice(app.indexOf('<div key="main"'), app.indexOf('<ToastProvider', app.indexOf('<div key="main"')));
 // How long App takes to drop the splash once the exit has ended, read from the source
 const [, fadeS] = splashWrapper.match(/transition: \{ opacity: \{ delay: EXIT_MS \/ 1000, duration: ([\d.]+) \} \}/) ?? [];
 const appFadeMs = Number(fadeS) * 1000;

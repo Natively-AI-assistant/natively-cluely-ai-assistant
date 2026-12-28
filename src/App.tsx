@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from "react" // forcing refresh
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { ToastProvider, ToastViewport } from "./components/ui/toast"
 import HindsightStatusBanner from "./components/HindsightStatusBanner"
 import Launcher, { type LauncherRequest } from "./components/Launcher"
@@ -66,9 +65,6 @@ import { shouldShowWelcome, hasOnboardingHistory, WELCOME_SEEN_KEY, LEGACY_PERMS
 // How often the launcher may re-read the card inputs when it regains focus
 // (main caches /usage for 60 s; toaster policy §6 row 18).
 const CARD_INPUTS_FOCUS_REFRESH_MS = 5 * 60_000;
-
-
-const queryClient = new QueryClient()
 
 // The launcher is seen at rest for this long before the first card may open over it.
 const HOME_REST_MS = 900;
@@ -1386,103 +1382,101 @@ const App: React.FC = () => {
           // (another size is drawn anew, with other programs). The entrance is
           // the layout effect on shownScreen, and takes both styles off again.
           <div key="main" ref={launcherLayerRef} className="h-full w-full" style={launcherPose.current}>
-            <QueryClientProvider client={queryClient}>
-              <ToastProvider>
-                <div id="launcher-container" className="h-full w-full relative">
-                  <Launcher
-                    request={launcherRequest}
-                    onStartMeeting={handleStartMeeting}
-                    onOpenSettings={(tab = 'general') => openSettingsExclusive(tab)}
-                    onOpenProfile={() => openProfileExclusive()}
-                    onOpenModes={() => openModesExclusive()}
-                    onPageChange={setIsLauncherMainView}
-                    ollamaPullStatus={ollamaPullStatus}
-                    ollamaPullPercent={ollamaPullPercent}
-                    ollamaPullMessage={ollamaPullMessage}
-                  />
-                </div>
-                <SettingsOverlay
-                  isOpen={isSettingsOpen}
-                  onClose={() => {
-                    setIsSettingsOpen(false);
-                  }}
-                  initialTab={settingsNav.tab}
-                  initialTabSeq={settingsNav.seq}
-                  initialIsPremium={hasLoadedLicense ? isPremiumActive : null}
-                  initialHasNativelyKey={hasNativelyApi}
-                  closeInstantly={isManagerOpen}
-                  onOpenModes={openModesExclusive}
-                  onOpenProfile={openProfileExclusive}
-                  onOpenSearch={openLauncherSearch}
-                  onOpenMeeting={openLauncherMeeting}
+            <ToastProvider>
+              <div id="launcher-container" className="h-full w-full relative">
+                <Launcher
+                  request={launcherRequest}
+                  onStartMeeting={handleStartMeeting}
+                  onOpenSettings={(tab = 'general') => openSettingsExclusive(tab)}
+                  onOpenProfile={() => openProfileExclusive()}
+                  onOpenModes={() => openModesExclusive()}
+                  onPageChange={setIsLauncherMainView}
+                  ollamaPullStatus={ollamaPullStatus}
+                  ollamaPullPercent={ollamaPullPercent}
+                  ollamaPullMessage={ollamaPullMessage}
                 />
-                {/* Modes and Profile Intelligence share one card, which pours out
-                    of and back into the bottom of the window like every other
-                    popup (GenieModal). The genie is keyed on the manager being
-                    open, not on which panel it shows, so switching panels keeps
-                    its crossfade. Handing over to Settings skips the close: only
-                    the incoming card pours. */}
-                <GenieModal
-                  open={activeManagerPanel !== null}
-                  label="ManagerPanel"
-                  answersClick
-                  // One picture set per panel. On close the panel is already
-                  // null, so the last one shown names it.
-                  snapshotKey={`manager:${activeManagerPanel ?? lastManagerPanelRef.current}`}
-                  // Profile Intelligence always opens on Identity; Modes opens
-                  // on whichever mode it restores, which the genie remembers.
-                  openingView={(activeManagerPanel ?? lastManagerPanelRef.current) === 'profile' ? 'identity' : undefined}
-                  closeInstantly={isSettingsOpen}
-                  onBackdropClick={closeManagerPanel}
-                  onOpened={() => managerDialogRef.current?.focus()}
-                  backdropClassName={isLight ? 'bg-black/[0.06]' : 'bg-black/60'}
-                  wrapClassName="w-[820px] h-[600px] max-w-[95vw] max-h-[90vh]"
-                  cardRef={managerDialogRef}
-                  cardClassName={`manager-panel-shell rounded-2xl border border-border-muted bg-bg-elevated ${isLight ? 'shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_24px_48px_-12px_rgba(0,0,0,0.16),0_8px_16px_-6px_rgba(0,0,0,0.06)]' : 'shadow-2xl'}`}
-                  cardProps={{
-                    'data-testid': 'manager-panel-host',
-                    role: 'dialog',
-                    'aria-modal': true,
-                    'aria-label': activeManagerPanel === 'modes' ? 'Modes Manager' : 'Profile Intelligence',
-                    tabIndex: -1,
-                    onKeyDown: handleManagerKeyDown,
-                  }}
-                  shadow={isLight ? MANAGER_SHADOW_LIGHT : MANAGER_SHADOW_DARK}
-                  radius={16}
-                >
-                  {activeManagerPanel && (
-                    <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                      key={activeManagerPanel}
-                      data-testid={`manager-panel-${activeManagerPanel}`}
-                      variants={managerContentVariants}
-                      initial="initial"
-                      animate="animate"
-                      exit="exit"
-                      className="h-full w-full"
-                    >
-                      {activeManagerPanel === 'modes' ? (
-                        <ModesSettings
-                          onClose={closeManagerPanel}
-                          isPremium={isPremiumActive}
-                          isLoaded={hasLoadedLicense}
-                          isTrialActive={!!activeTrial}
-                          onOpenNativelyAPI={() => openSettingsExclusive('plans')}
-                        />
-                      ) : (
-                        <ProfileIntelligenceSettings
-                          onClose={closeManagerPanel}
-                          isTrialActive={!!activeTrial}
-                          onOpenNativelyAPI={() => openSettingsExclusive('plans')}
-                        />
-                      )}
-                    </motion.div>
-                    </AnimatePresence>
-                  )}
-                </GenieModal>
-                <ToastViewport />
-              </ToastProvider>
-            </QueryClientProvider>
+              </div>
+              <SettingsOverlay
+                isOpen={isSettingsOpen}
+                onClose={() => {
+                  setIsSettingsOpen(false);
+                }}
+                initialTab={settingsNav.tab}
+                initialTabSeq={settingsNav.seq}
+                initialIsPremium={hasLoadedLicense ? isPremiumActive : null}
+                initialHasNativelyKey={hasNativelyApi}
+                closeInstantly={isManagerOpen}
+                onOpenModes={openModesExclusive}
+                onOpenProfile={openProfileExclusive}
+                onOpenSearch={openLauncherSearch}
+                onOpenMeeting={openLauncherMeeting}
+              />
+              {/* Modes and Profile Intelligence share one card, which pours out
+                  of and back into the bottom of the window like every other
+                  popup (GenieModal). The genie is keyed on the manager being
+                  open, not on which panel it shows, so switching panels keeps
+                  its crossfade. Handing over to Settings skips the close: only
+                  the incoming card pours. */}
+              <GenieModal
+                open={activeManagerPanel !== null}
+                label="ManagerPanel"
+                answersClick
+                // One picture set per panel. On close the panel is already
+                // null, so the last one shown names it.
+                snapshotKey={`manager:${activeManagerPanel ?? lastManagerPanelRef.current}`}
+                // Profile Intelligence always opens on Identity; Modes opens
+                // on whichever mode it restores, which the genie remembers.
+                openingView={(activeManagerPanel ?? lastManagerPanelRef.current) === 'profile' ? 'identity' : undefined}
+                closeInstantly={isSettingsOpen}
+                onBackdropClick={closeManagerPanel}
+                onOpened={() => managerDialogRef.current?.focus()}
+                backdropClassName={isLight ? 'bg-black/[0.06]' : 'bg-black/60'}
+                wrapClassName="w-[820px] h-[600px] max-w-[95vw] max-h-[90vh]"
+                cardRef={managerDialogRef}
+                cardClassName={`manager-panel-shell rounded-2xl border border-border-muted bg-bg-elevated ${isLight ? 'shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_24px_48px_-12px_rgba(0,0,0,0.16),0_8px_16px_-6px_rgba(0,0,0,0.06)]' : 'shadow-2xl'}`}
+                cardProps={{
+                  'data-testid': 'manager-panel-host',
+                  role: 'dialog',
+                  'aria-modal': true,
+                  'aria-label': activeManagerPanel === 'modes' ? 'Modes Manager' : 'Profile Intelligence',
+                  tabIndex: -1,
+                  onKeyDown: handleManagerKeyDown,
+                }}
+                shadow={isLight ? MANAGER_SHADOW_LIGHT : MANAGER_SHADOW_DARK}
+                radius={16}
+              >
+                {activeManagerPanel && (
+                  <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={activeManagerPanel}
+                    data-testid={`manager-panel-${activeManagerPanel}`}
+                    variants={managerContentVariants}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className="h-full w-full"
+                  >
+                    {activeManagerPanel === 'modes' ? (
+                      <ModesSettings
+                        onClose={closeManagerPanel}
+                        isPremium={isPremiumActive}
+                        isLoaded={hasLoadedLicense}
+                        isTrialActive={!!activeTrial}
+                        onOpenNativelyAPI={() => openSettingsExclusive('plans')}
+                      />
+                    ) : (
+                      <ProfileIntelligenceSettings
+                        onClose={closeManagerPanel}
+                        isTrialActive={!!activeTrial}
+                        onOpenNativelyAPI={() => openSettingsExclusive('plans')}
+                      />
+                    )}
+                  </motion.div>
+                  </AnimatePresence>
+                )}
+              </GenieModal>
+              <ToastViewport />
+            </ToastProvider>
           </div>
         )}
       </AnimatePresence>

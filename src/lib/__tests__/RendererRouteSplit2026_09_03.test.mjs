@@ -104,10 +104,10 @@ test('the light-route list in main.tsx matches AuxRoot capabilities', () => {
 });
 
 test('the split panels keep the provider stack App gave them', () => {
-    // They render inside QueryClientProvider + ToastProvider + ErrorBoundary in
+    // They render inside ToastProvider + ErrorBoundary in
     // App, and the components rely on that. Splitting them out without the
     // providers would compile and then fail at runtime.
-    for (const needed of ['QueryClientProvider', 'ToastProvider', 'ToastViewport', 'ErrorBoundary']) {
+    for (const needed of ['ToastProvider', 'ToastViewport', 'ErrorBoundary']) {
         assert.match(
             auxSource,
             new RegExp(`\\b${needed}\\b`),

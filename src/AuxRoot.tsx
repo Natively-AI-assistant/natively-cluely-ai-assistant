@@ -29,7 +29,6 @@
  */
 
 import React from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ToastProvider, ToastViewport } from './components/ui/toast';
 import { OverlayPillWindow, OverlayToggleWindow } from './components/OverlayAuxWindows';
@@ -48,9 +47,6 @@ export type AuxRoute =
   | 'settings'
   | 'model-selector'
   | 'notes';
-
-/** One client for this renderer, mirroring App's module-level instance. */
-const queryClient = new QueryClient();
 
 /**
  * The panel routes need App's provider stack but none of its state, so it is
@@ -71,14 +67,12 @@ const PanelShell: React.FC<{ context: string; className: string; children: React
   return (
     <ErrorBoundary context={context}>
       <div className={className} data-interface-theme={painted === 'default' ? undefined : painted}>
-        <QueryClientProvider client={queryClient}>
-          <ToastProvider>
-            <React.Suspense fallback={<div className="h-full w-full" />}>
-              {children}
-            </React.Suspense>
-            <ToastViewport />
-          </ToastProvider>
-        </QueryClientProvider>
+        <ToastProvider>
+          <React.Suspense fallback={<div className="h-full w-full" />}>
+            {children}
+          </React.Suspense>
+          <ToastViewport />
+        </ToastProvider>
       </div>
     </ErrorBoundary>
   );
