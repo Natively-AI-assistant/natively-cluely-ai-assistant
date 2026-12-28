@@ -1385,6 +1385,7 @@ import { IntelligenceManager } from "./IntelligenceManager"
 import { SystemAudioCapture } from "./audio/SystemAudioCapture"
 import { MicrophoneCapture } from "./audio/MicrophoneCapture"
 import { AudioDevices } from "./audio/AudioDevices"
+import { isBuiltInMicrophoneName } from './audio/builtInMicrophone'
 import { isInternalCaptureDevice, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
 import { loadNativeModule } from "./audio/nativeModuleLoader"
 import { pickActiveWindow, activeWindowCaptureArea } from "./activeWindowCapture"
@@ -6802,9 +6803,7 @@ export class AppState {
   /** Find the built-in mic among current input devices, if present. */
   private findBuiltInInputDevice(): { id: string; name: string } | undefined {
     try {
-      const builtIn = AudioDevices.getInputDevices().find(d =>
-        /macbook|built[- ]?in|imac|mac\s+studio|mac\s+mini|internal/i.test(d.name),
-      );
+      const builtIn = AudioDevices.getInputDevices().find(d => isBuiltInMicrophoneName(d.name, process.platform));
       return builtIn ? { id: builtIn.id, name: builtIn.name } : undefined;
     } catch {
       return undefined;
