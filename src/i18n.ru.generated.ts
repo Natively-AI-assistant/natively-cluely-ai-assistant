@@ -1,6 +1,6 @@
 // Auto-generated RU translations produced by parallel translation agents
 // (HelpSettings, NativelyInterface, MeetingDetails, SettingsOverlay).
-// Merged via spread in i18n.tsx; the hand-authored RU map there overrides any
+// Merged via spread in i18n.tables.ts; the hand-authored RU map there overrides any
 // key that also appears here. HTML entities (&amp;, &gt;) are decoded so the
 // English fallback renders correctly too. Cross-agent duplicate keys are kept
 // once here.

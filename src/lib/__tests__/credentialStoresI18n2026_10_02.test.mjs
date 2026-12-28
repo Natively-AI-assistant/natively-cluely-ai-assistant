@@ -57,7 +57,7 @@ test('a translation keeps exactly the slots of its sentence', () => {
 });
 
 test('the app dictionaries carry the rows', () => {
-  const src = fs.readFileSync(path.join(root, 'src/i18n.tsx'), 'utf8');
+  const src = fs.readFileSync(path.join(root, 'src/i18n.tables.ts'), 'utf8');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.match(src, new RegExp(`\\.\\.\\.CREDENTIAL_STORES_${lang},`), `${lang} is spread into its dictionary`);
 });
 

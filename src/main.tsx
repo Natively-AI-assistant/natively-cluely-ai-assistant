@@ -141,7 +141,7 @@ try {
             <AuxRoot route={windowParam as import('./AuxRoot').AuxRoute} />
           </React.StrictMode>
         ))
-      : Promise.all([import('./App'), import('./i18n')]).then(
+      : Promise.all([import('./App'), import('./i18n').then(async (words) => { await words.loadStoredLanguage(); return words; })]).then(
           ([{ default: App }, { LanguageProvider }]) => (
             <React.StrictMode>
               <LanguageProvider>

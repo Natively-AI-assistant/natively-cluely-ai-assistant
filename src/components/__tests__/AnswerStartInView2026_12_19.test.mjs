@@ -45,7 +45,7 @@ test('every string in the row is translated, and the table has no leftover rows'
   const rows = new Set(table.ANSWER_START_IN_VIEW_EN);
   for (const s of used) assert.ok(rows.has(s), `no translation row for: ${s}`);
   for (const r of rows) assert.ok(used.includes(r), `leftover row: ${r}`);
-  const i18n = read('i18n.tsx');
+  const i18n = read('i18n.tables.ts');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     const column = table[`ANSWER_START_IN_VIEW_${lang}`];
     for (const s of used) assert.ok(column[s] && column[s] !== s, `${lang} missing: ${s}`);
