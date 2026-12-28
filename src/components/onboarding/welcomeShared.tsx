@@ -11,6 +11,7 @@ import { useT } from '../../i18n';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import { LiquidGlassButton } from '../../ui-components/LiquidGlassButton';
 import WindowControls from '../WindowControls';
+import { LIFT as SPLASH_LIFT } from '../startup/splashTimeline';
 import { DemoOverlay, DEMO_OVERLAY_WIDTH } from './DemoOverlay';
 import { WELCOME_BUTTON_TOKENS } from './welcomeButtonTokens';
 import './onboardingMotion.css';
@@ -40,12 +41,27 @@ export function useWelcomeTheme(): WelcomeTheme {
   return THEME[useResolvedTheme()];
 }
 
-/** Staggered entrance for the left column; a plain fade under reduced motion. */
+// The welcome is mounted as the splash begins to leave: it moves when the black lifts,
+// as the launcher does (LANDING). Before that nobody sees it.
+const LIFTED_S = SPLASH_LIFT.at / 1000;
+
+/**
+ * Staggered entrance for the left column; a plain fade under reduced motion.
+ * The transform is one string: that way the browser plays it by itself, however
+ * busy the page is with building the rest of the screen.
+ */
 export function useRise() {
   const reduced = useReducedMotion() ?? false;
-  return (delay: number) => (reduced
-    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.2, delay } }
-    : { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.5, delay, ease: [0.23, 1, 0.32, 1] as const } });
+  return (after: number) => {
+    const delay = LIFTED_S + after;
+    return reduced
+      ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.2, delay } }
+      : {
+        initial: { opacity: 0, transform: 'translateY(10px)' },
+        animate: { opacity: 1, transform: 'translateY(0px)' },
+        transition: { duration: 0.5, delay, ease: [0.23, 1, 0.32, 1] as const },
+      };
+  };
 }
 
 // transitions.dev #08 page side-by-side, with a cascade (transitions-polish: stagger).
@@ -364,9 +380,9 @@ export const MeetingDemo: React.FC<MeetingDemoProps> = ({ t, live, hiddenHint, b
     <div className="h-full flex" style={{ flex: '0 0 50%', padding: '12px 12px 12px 0', boxSizing: 'border-box' }}>
       <motion.div
         ref={plateRef}
-        initial={reduced ? { opacity: 0 } : { opacity: 0, x: 16 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ duration: 0.5, delay: 0.08, ease: EASE }}
+        initial={reduced ? { opacity: 0 } : { opacity: 0, transform: 'translateX(16px)' }}
+        animate={{ opacity: 1, transform: 'translateX(0px)' }}
+        transition={{ duration: 0.5, delay: LIFTED_S + 0.08, ease: EASE }}
         className="relative flex-1 overflow-hidden flex flex-col items-center justify-center"
         style={{
           // backgroundColor, not the `background` shorthand: the shorthand resets
