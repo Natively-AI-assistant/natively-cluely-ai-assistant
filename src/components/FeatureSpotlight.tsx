@@ -313,7 +313,7 @@ export const FeatureSpotlight: React.FC<{
                     className={`
                         absolute top-1/2 ${side} z-30 -translate-y-1/2
                         ${nearArrow === which ? 'opacity-100 translate-x-0 pointer-events-auto' : `opacity-0 ${rest} pointer-events-none`}
-                        group/arrow flex h-10 w-7 items-center justify-center
+                        near-pointer-only group/arrow flex h-10 w-7 items-center justify-center
                         focus-visible:opacity-100 focus-visible:translate-x-0 focus-visible:pointer-events-auto
                         active:scale-[0.92]
                         transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]

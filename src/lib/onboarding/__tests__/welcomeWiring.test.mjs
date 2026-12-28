@@ -41,6 +41,9 @@ test('the launcher is drawn under the finished tour, which lies over it and take
   const welcome = app.slice(app.indexOf("shownScreen === 'welcome' && ("), app.indexOf('<WelcomeFlow onDone={finishWelcome} />'));
   assert.match(welcome, /className="absolute inset-0 z-\[90\]"/);
   assert.match(welcome, /inert=\{screen === 'main'\}/);
+  // See-through and smaller, as it leaves, it is drawn by other programs than at rest: it
+  // waits in that state, or they are built as it goes (7 missed frames, twice).
+  assert.match(welcome, /animate=\{\{ \.\.\.\(screen === 'main' \? LOGO_READY : \{ opacity: 1, scale: 1 \}\), transition:/);
 });
 
 test('the welcome is marked seen in both stores only when the tour ends', () => {

@@ -147,5 +147,10 @@ export function launcherLanding(): { keyframes: { transform: string; easing: str
 
 /** Without the landing (after the welcome, and with reduced motion) the launcher fades up into place. */
 export const LAUNCHER_FADE_UP_MS = 600;
+/** The launcher's entrance, whichever it is. */
+export const launcherEntrance = (lands: boolean): { keyframes: Keyframe[]; delay: number; duration: number; easing?: string } => (lands ? launcherLanding() : {
+    keyframes: [{ opacity: 0, transform: 'translateY(8px) scale(0.99)' }, { opacity: 1, transform: 'none' }],
+    delay: 0, duration: LAUNCHER_FADE_UP_MS, easing: 'cubic-bezier(0.19, 1, 0.22, 1)', // expo-out
+});
 /** When the launcher stands, counted from the start of its entrance. */
 export const landingEndsMs = (lands: boolean) => (lands ? LANDING.at + LANDING_MS : LAUNCHER_FADE_UP_MS);

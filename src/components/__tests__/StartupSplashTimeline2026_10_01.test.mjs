@@ -174,7 +174,7 @@ describe('the exit', () => {
   test('App removes the splash as soon as the exit has ended', () => {
     assert.ok(Number.isFinite(appFadeMs), 'could not read how App removes the leaving splash');
     assert.ok(appFadeMs <= 100, 'an invisible splash must not linger over the launcher');
-    assert.match(app, /import \{ EXIT_MS, [^}]*launcherLanding \} from "\.\/components\/startup\/splashTimeline"/);
+    assert.match(app, /import \{ EXIT_MS, [^}]*launcherEntrance \} from "\.\/components\/startup\/splashTimeline"/);
   });
 
   test('the reveal is reported to main only after the splash has been removed', () => {
@@ -281,20 +281,24 @@ describe('splash wiring', () => {
     assert.match(land, /if \(shownScreen !== 'main' \|\| !el \|\| launcherLanded\.current\) return;\s*launcherLanded\.current = true;/);
     // fill backwards holds the starting size under the black; nothing after the end, so no
     // transform stays on the launcher (it would become the containing block of fixed children)
-    assert.match(land, /el\.animate\(keyframes, \{ delay, duration, fill: 'backwards' \}\)/);
+    assert.match(land, /const \{ keyframes, \.\.\.timing \} = launcherEntrance\(launcherLands\);\s*const entrance = el\.animate\(keyframes, \{ \.\.\.timing, fill: 'backwards' \}\);/);
     // the pose it was drawn in goes as the entrance takes over, its layer when that has ended
     assert.match(land, /const ended = \(\) => \{ el\.style\.willChange = ''; reportRevealComplete\(\); \};\s*el\.style\.transform = '';/);
     assert.match(land, /entrance\.finished\.then\(ended, ended\);/);
     assert.match(land, /if \(typeof el\.animate !== 'function'\) \{ ended\(\); return; \}/, 'main must still hear that the reveal is over');
     // after the welcome, or with reduced motion, the plain entrance still reports it
-    assert.match(land, /: el\.animate\(\[\{ opacity: 0, transform: LAUNCHER_FADE_UP_FROM \}, \{ opacity: 1, transform: 'none' \}\], \{ duration: LAUNCHER_FADE_UP_MS,/);
+    assert.deepEqual(tl.launcherEntrance(true), tl.launcherLanding());
+    assert.deepEqual(tl.launcherEntrance(false), {
+      keyframes: [{ opacity: 0, transform: 'translateY(8px) scale(0.99)' }, { opacity: 1, transform: 'none' }],
+      delay: 0, duration: tl.LAUNCHER_FADE_UP_MS, easing: 'cubic-bezier(0.19, 1, 0.22, 1)',
+    });
     assert.match(app, /if \(showWelcome\) cameFromWelcome\.current = true;/);
   });
 
   test('a screen drawn first stands in the pose its entrance starts from', () => {
     // At another size it is drawn anew with other programs, inside the entrance (45 of them, 361 ms).
     assert.match(launcherWrapper, /ref=\{launcherLayerRef\} className="h-full w-full" style=\{launcherPose\.current\}/);
-    assert.match(app, /launcherPose\.current = \{ willChange: 'transform', transform: launcherLands \? launcherLanding\(\)\.keyframes\[0\]\.transform : LAUNCHER_FADE_UP_FROM \};/);
+    assert.match(app, /launcherPose\.current = \{ willChange: 'transform', transform: launcherEntrance\(launcherLands\)\.keyframes\[0\]\.transform as string \};/);
     // Chromium draws nothing under an opaque layer; 0.999 of black over white is still black
     assert.match(splashWrapper, /style=\{\{ opacity: screen === 'splash' \? 1 : 0\.999 \}\}/);
     assert.equal(Math.round(255 * (1 - 0.999)), 0);
@@ -329,6 +333,18 @@ describe('splash wiring', () => {
     const rest = drawn.indexOf("el.style.willChange = el.style.transform = '';"), pose = drawn.indexOf('Object.assign(el.style, start);'), held = drawn.indexOf('held?.updatePlaybackRate(HELD_RATE);');
     assert.ok(rest > 0 && pose > rest && held > pose);
     assert.match(app, /const HELD_RATE = 0\.0\d+;/, 'a paused one is not drawn as a moving layer');
+    // what only comes with the pointer is shown in all of that (larger, as in the landing, its glass
+    // is drawn by other programs), and has faded before the black lifts
+    const shown = drawn.indexOf("el.setAttribute('data-all-shown', '');"), hidden = drawn.indexOf("el.removeAttribute('data-all-shown');");
+    assert.ok(shown > rest && shown < pose && hidden > held);
+    assert.ok(200 < tl.LIFT.at); assert.match(read('../FeatureSpotlight.tsx'), /near-pointer-only[^`]*transition-\[opacity,transform\] duration-200/);
+    assert.match(drawn, /return \(\) => \{ cancel\(\); el\.removeAttribute\('data-all-shown'\); \};/, 'nor may it stay when the drawing is called off');
+    assert.match(read('../../index.css'), /\[data-all-shown\] \.near-pointer-only,[^}]*\{\s*opacity: 1;\s*\}\s*\[data-all-shown\] \.group-hover\\:brightness-105 \{\s*filter: brightness\(1\.05\);/);
+    assert.match(read('../FeatureSpotlight.tsx'), /transition-all duration-300 group-hover:brightness-105/);
+    // whichever entrance it is; the one after the welcome starts at nothing, which is not drawn at all
+    assert.match(drawn, /const \{ keyframes, delay: _, \.\.\.timing \} = launcherEntrance\(launcherLands\);\s*const held = el\.animate\?\.\(keyframes, timing\);/);
+    assert.match(drawn, /if \(held\) held\.currentTime = HELD_AT_MS;/);
+    assert.ok(+app.match(/const HELD_AT_MS = (\d+);/)[1] * 5 * 255 / tl.LAUNCHER_FADE_UP_MS > 1, 'the curve starts five times as steep as a line: at least one step of 255');
     // the real one takes over in the same frame
     assert.match(app, /heldLanding\.current\?\.cancel\(\);[^\n]*\n\s*entrance\.finished\.then\(ended, ended\);/);
     // before the first frame of it is drawn, and only where it is kept from one start to the next

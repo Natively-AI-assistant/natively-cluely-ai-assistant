@@ -3634,6 +3634,19 @@ body {
   transition: none !important;
 }
 
+/* What the pointer over the big card brings, shown once while the launcher is drawn under the
+   splash (App.tsx): the words a little brighter, and the glass arrows, one of them as it is
+   with the pointer right on it. With the pointer there at the start all this came in during
+   the landing, and building it stopped that. Glass cannot be drawn too faint to be seen
+   instead: it is left out then. */
+[data-all-shown] .near-pointer-only,
+[data-all-shown] .near-pointer-only + .near-pointer-only > * {
+  opacity: 1;
+}
+[data-all-shown] .group-hover\:brightness-105 {
+  filter: brightness(1.05);
+}
+
 .natively-reveal-block-fade {
   animation: reveal-block-in 140ms ease forwards;
 }
