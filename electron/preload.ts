@@ -3911,6 +3911,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cropperReady: () => ipcRenderer.send('cropper-ready'),
   /** Launcher only: the boot reveal animation has fully landed. */
   notifyLauncherRevealComplete: () => ipcRenderer.send('launcher:reveal-complete'),
+  /** Overlay only: its listeners are there. */
+  notifyOverlayListens: () => ipcRenderer.send('overlay:listens'),
   onResetCropper: (callback: (data: { hudPosition: { x: number; y: number } }) => void) => {
     const subscription = (
       _: Electron.IpcRendererEvent,

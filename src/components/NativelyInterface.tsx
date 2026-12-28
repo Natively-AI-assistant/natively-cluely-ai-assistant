@@ -6041,6 +6041,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const clearParkedStreamsRef = useRef<() => void>(() => {});
   // Set below with the parked streams (endAllBoundChats).
   const endAllBoundChatsRef = useRef<() => void>(() => {});
+  // Every listener of this page is there once its first effects have run: the main process may speak.
+  useEffect(() => { window.electronAPI?.notifyOverlayListens?.(); }, []);
   useEffect(() => {
     if (!window.electronAPI?.onSessionReset) return;
     const unsubscribe = window.electronAPI.onSessionReset((payload) => {

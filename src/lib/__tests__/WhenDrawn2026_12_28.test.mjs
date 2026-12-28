@@ -55,6 +55,18 @@ test('no frames at all (a covered window), or only slow ones: it ends with the c
   assert.ok(DRAWN_CAP_MS <= 1500, 'the splash waits for this');
 });
 
+// A PC that needs 45 ms for every frame waited for the whole cap at each card, with the click answered by nothing but the dim.
+test('a PC that is slow all the time does not wait for quick frames that never come', () => {
+  let done = [], not = 0; whenDrawn((d) => done.push(d), 900, { evenlySlow: true, shown: () => false }); whenDrawn(() => not++, 900);
+  frame(16); for (let i = 0; i < 6; i++) { assert.deepEqual(done, []); frame(45 + (i % 2) * 5); }
+  assert.deepEqual(done, [false], 'and it does not count as drawn'); assert.equal(not, 0, 'only where it is asked for');
+});
+test('building is not a slow PC: it comes unevenly, or stands still', () => {
+  let done = 0; whenDrawn(() => done++, 5000, { evenlySlow: true });
+  for (const ms of [45, 110, 50, 45, 90, 45, 44, 16, 45, 46, 45, 47, 46, 150, 45, 46, 45, 44, 45]) frame(ms);
+  assert.equal(done, 0);
+});
+
 // On the first start on a computer everything is built from nothing: 2.5 s for the
 // launcher (M4). Going on at the cap put its landing right into that.
 const busy = { busyCapMs: 4500 };

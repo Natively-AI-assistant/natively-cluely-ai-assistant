@@ -8828,6 +8828,10 @@ export class AppState {
       }
     }
 
+    // Started in the second after the launcher landed, the overlay's page is only just loading
+    // (utils/overlayPageLoads.ts): a permission warning or the resumed chat sent to it was lost.
+    await this.windowHelper.overlayListens();
+
     // PR #173: Reset audio recovery state for fresh session
     this._systemAudioRecoveryInProgress = false;
     this._systemAudioRecoveryAttempts = 0;

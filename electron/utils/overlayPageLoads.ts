@@ -16,10 +16,15 @@ export const OVERLAY_PAGE_STEP_MS = 250;
 /** A launcher that never says it stands does not keep them back longer than this. */
 export const OVERLAY_PAGES_CAP_MS = 15_000;
 
+/** A meeting does not wait longer than this for the overlay's page. */
+export const OVERLAY_LISTENS_CAP_MS = 1500;
+
 export class OverlayPageLoads {
   private queue: Array<() => void> = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private state: 'waiting' | 'open' | 'over' = 'waiting';
+  private heard: () => void = () => {};
+  private readonly listening = new Promise<void>((done) => { this.heard = done; });
 
   constructor(
     private readonly stepMs: number = OVERLAY_PAGE_STEP_MS,
@@ -48,9 +53,23 @@ export class OverlayPageLoads {
     for (const load of this.queue.splice(0)) this.run(load);
   }
 
+  /** The overlay's page is there: what is sent to it arrives from now on. */
+  public listens(): void {
+    this.heard();
+  }
+
+  /** For a meeting: loads what is left and waits for the overlay's page. Over at once when it has been there all along. */
+  public async ready(capMs: number = OVERLAY_LISTENS_CAP_MS): Promise<void> {
+    this.now();
+    let cap: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.listening, new Promise<void>((done) => { cap = setTimeout(done, capMs); })]);
+    clearTimeout(cap);
+  }
+
   /** The windows are gone. */
   public dispose(): void {
     this.state = 'over';
+    this.heard();
     this.disarm();
     this.queue = [];
   }
