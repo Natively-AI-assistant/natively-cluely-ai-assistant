@@ -230,6 +230,10 @@ describe('capture errors', () => {
       [`[SystemAudioCapture] FATAL: stream() failed: ScreenCaptureKit add_stream_output failed: ${NAME}`, 'sck_output_failed'],
       [`[AudioFallback] Microphone capture failed: NotReadableError: Could not start ${NAME}`, 'chromium_mic_failed', 'NotReadableError'],
       [`[AudioFallback] System audio capture failed: ${NAME}`, 'chromium_loopback_failed'],
+      // 2026-12-28: a microphone that Windows or macOS did not open (4 installs of 3.3.3 said only "capture_error").
+      [`Failed: A backend-specific error has occurred: ${NAME} is in use (0x8889000A)`, 'mic_open_failed', '0x8889000A'],
+      [`Failed: A backend-specific error has occurred: ${NAME}`, 'mic_open_failed'],
+      ['Failed: Failed to get default input config: The requested device is no longer available. For example, it has been unplugged.', 'mic_config_failed', 'device_gone'],
       [`something new about ${NAME}`, 'capture_error'],
       // A sentence of ours with more in it than we wrote.
       [`Native audio engine unavailable — the audio capture module failed to load. Reinstall the app (dev: npm run build:native). ${NAME}`, 'capture_error'],
@@ -251,6 +255,9 @@ describe('capture errors', () => {
     for (const [message, code] of [
       ['Native audio engine unavailable — the audio capture module failed to load. Reinstall the app (dev: npm run build:native).', 'native_module_missing'],
       ['Failed: No input device found', 'no_input_device'],
+      ['Failed: The requested device is no longer available. For example, it has been unplugged.', 'mic_device_gone'],
+      ['Failed: The requested stream configuration is not supported by the device.', 'mic_config_unsupported'],
+      ['Failed: the audio backend failed while opening the microphone (device removed?)', 'mic_backend_failed'],
       ['Failed: Microphone exposes no supported format (need F32/I16/I32). Default was U8.', 'unsupported_format'],
       ['Capture already running', 'already_running'],
       ['[SystemAudioCapture] FATAL: stream() failed: WASAPI init failed: default render device unavailable (no console or communications default)', 'no_output_device'],
@@ -274,6 +281,9 @@ describe('capture errors', () => {
       '[MicrophoneCapture] CPAL error: ', '[MicrophoneCapture] Failed to recreate stream: ', 'no render device could be captured: ', 'WASAPI init failed: ', 'WASAPI init timed out after 5s (no default render device, or device busy in exclusive mode)', 'WASAPI loopback read failed ', 'WASAPI audio session disconnected ({:?})',
       'default render device unavailable (no console or communications default)', 'ScreenCaptureKit stopped the system-audio stream ({} code {}): {}', 'ScreenCaptureKit access denied: ', 'SCK start failed: ', 'ScreenCaptureKit add_stream_output failed: ', 'ScreenCaptureKit system-audio stream was stopped from the macOS screen-sharing menu',
       'ScreenCaptureKit content callback never fired (10s) — likely Screen Recording permission denied', '[SystemAudioCapture] Capture stream stopped by the system: ', '[SystemAudioCapture] FATAL: stream() failed: ', '[SystemAudioCapture] FATAL: All init attempts failed: ', 'Capture already running']) assert.ok(rust.includes(text), text)
+    const cpal = read('native-module/vendor/cpal/src/error.rs')
+    for (const text of ['A backend-specific error has occurred: {}', 'The requested device is no longer available. For example, it has been unplugged.', 'The requested stream type is not supported by the device.', 'The requested stream configuration is not supported by the device.']) assert.ok(cpal.includes(text), text)
+    assert.ok(rust.includes('the audio backend failed while opening the microphone (device removed?)'))
     for (const f of ['SystemAudioCapture.ts', 'MicrophoneCapture.ts']) assert.ok(read(`electron/audio/${f}`).includes('Native audio engine unavailable — the audio capture module failed to load. Reinstall the app (dev: npm run build:native).'))
     assert.ok(read('electron/audio/fallback/rendererCaptureMonitor.ts').includes("[AudioFallback] ${this.kind === 'mic' ? 'Microphone' : 'System audio'} capture failed: ${reason}"))
     assert.ok(read('electron/audio/fallback/capture.html').includes('no system audio track was granted'))
