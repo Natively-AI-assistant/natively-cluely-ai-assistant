@@ -10831,6 +10831,9 @@ export class AppState {
         if (!captureArea) {
           throw new Error("Selection cancelled");
         }
+        // The selection window was hidden this moment and is on the screen until the next
+        // frame. On Windows the copy starts at once (desktopCapturer took far longer to).
+        if (process.platform === 'win32') await new Promise(resolve => setTimeout(resolve, 40));
       }
 
       return this.screenshotHelper.takeSelectiveScreenshot(captureArea)
