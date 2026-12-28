@@ -1501,6 +1501,8 @@ export interface ElectronAPI {
   /** Launcher only: the boot reveal animation has fully landed, so main can
    *  restore this window's background throttling. */
   notifyLauncherRevealComplete: () => void;
+  /** Overlay only: its listeners are there. */
+  notifyOverlayListens: () => void;
   onResetCropper: (callback: (data: { hudPosition: { x: number; y: number } }) => void) => () => void;
 
   // Platform

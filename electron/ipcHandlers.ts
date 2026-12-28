@@ -10519,6 +10519,13 @@ export function initializeIpcHandlers(appState: AppState): void {
   // vector if any consumer ever switched from `setAttribute` to template
   // literals. Hardening the trust boundary at the broadcast point is cheap.
   const VALID_INTERFACE_THEMES = new Set(['default', 'liquid-glass', 'modern', 'lavender']);
+  // The overlay's page has its listeners: a meeting start waits for this (overlayPageLoads.ts).
+  safeOn('overlay:listens', (event) => {
+    const overlay = appState.getWindowHelper().getOverlayWindow();
+    if (!overlay || overlay.isDestroyed() || event.sender.id !== overlay.webContents.id) return;
+    appState.getWindowHelper().overlayPageListens();
+  });
+
   /**
    * The launcher's boot reveal has fully landed — restore background throttling.
    *

@@ -85,6 +85,27 @@ test('one page that cannot load does not keep the others back', (t) => {
   assert.deepEqual(seen, ['pill']);
 });
 
+// A start in the second after the landing: the permission warning went to a page that was not there, and was never said again.
+const settled = async (p) => { let done = false; p.then(() => { done = true; }); for (let i = 0; i < 5; i++) await Promise.resolve(); return done; };
+test('a meeting waits until the overlay listens, loads it at once, and never waits for ever', async (t) => {
+  const { loads, seen, tick } = pages(t, 200, 15_000);
+  const ready = loads.ready(1500);
+  assert.deepEqual(seen, ['overlay', 'pill', 'toggle']); assert.equal(await settled(ready), false);
+  loads.listens(); assert.equal(await settled(ready), true);
+  assert.equal(await settled(loads.ready(1500)), true, 'from then on it costs nothing');
+  const dead = new OverlayPageLoads(200, 15_000).ready(1500); tick(1499); assert.equal(await settled(dead), false); tick(1); assert.equal(await settled(dead), true);
+  const gone = new OverlayPageLoads(200, 15_000), wait = gone.ready(1500); gone.dispose(); assert.equal(await settled(wait), true);
+});
+test('the meeting start waits before the first thing it says to the overlay; only the overlay says that it listens', () => {
+  const main = src('main.ts'), at = main.indexOf('private async startMeetingTransition('), body = main.slice(at, main.indexOf('// PR #173: Reset audio recovery state', at) + 9000);
+  const wait = body.indexOf('await this.windowHelper.overlayListens();');
+  assert.ok(wait > 0 && wait < body.indexOf('this.sendSystemAudioPermissionDenied(') && wait < body.indexOf("setWindowMode('overlay'"));
+  const ipc = src('ipcHandlers.ts'), on = ipc.slice(ipc.indexOf("safeOn('overlay:listens'"), ipc.indexOf("safeOn('overlay:listens'") + 420);
+  assert.match(on, /event\.sender\.id !== overlay\.webContents\.id\) return;/);
+  assert.match(src('preload.ts'), /notifyOverlayListens: \(\) => ipcRenderer\.send\('overlay:listens'\)/);
+  assert.match(src('../src/components/NativelyInterface.tsx'), /useEffect\(\(\) => \{ window\.electronAPI\?\.notifyOverlayListens\?\.\(\); \}, \[\]\);/);
+});
+
 test('nothing loads into windows that were thrown away', (t) => {
   const { loads, seen, tick } = pages(t, 200, 15_000);
   loads.dispose();

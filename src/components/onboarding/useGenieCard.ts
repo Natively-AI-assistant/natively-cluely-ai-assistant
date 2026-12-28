@@ -639,7 +639,7 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
           shadow: motion === 'genie' ? shadowRef.current : null, holdPour: () => playTrack(true),
         });
         unshow = () => { pass.back(); if (!dimmed) scrim.set(0); };
-        cancel = whenDrawn(() => { drawnHere.add(key, pass.shown()); pour(); }, DRAW_CAP_MS, { busyCapMs: DRAW_BUSY_CAP_MS, shown: pass.shown });
+        cancel = whenDrawn(() => { drawnHere.add(key, pass.shown()); pour(); }, DRAW_CAP_MS, { busyCapMs: DRAW_BUSY_CAP_MS, evenlySlow: true, shown: pass.shown });
       };
       stop = stopDrawingRef.current = () => { stopDrawingRef.current = null; dim?.stop(); cancel(); unshow(); setDrawing(false); };
       if (drawPicture && cardRef.current && wrapRef.current) {
@@ -675,8 +675,18 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
 
   useEffect(() => {
     if (!closing) return;
-    // Closed before it was seen: it must not pour out after all.
-    if (stopDrawingRef.current) { stopDrawingRef.current?.(); renderGenie(1); }
+    // Closed before it was seen: it neither pours out nor away, only the dim goes. (The
+    // wait counted as movement played: the finished card came up, to pour away again.)
+    if (stopDrawingRef.current) {
+      stopDrawingRef.current();
+      renderGenie(1);
+      if (cardRef.current) cardRef.current.style.opacity = '0';
+      let live = true;
+      const dim = animate(scrim, 0, LIFT_DIM_CLOSE);
+      dim.then(() => { if (!live) return; setDone(true); finishClose(); });
+      const t = setTimeout(finishClose, CLOSE_FALLBACK_MS);
+      return () => { live = false; clearTimeout(t); dim.stop(); };
+    }
     // A card at rest closes the way the switch says now; one closed mid-open
     // carries on in the mode its open started in.
     const motion = runMotionRef.current = genie.get() <= 0.001 ? motionNowRef.current : runMotionRef.current;

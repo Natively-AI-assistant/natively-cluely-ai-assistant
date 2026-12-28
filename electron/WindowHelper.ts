@@ -2794,6 +2794,15 @@ export class WindowHelper {
     this.overlayPages?.release();
   }
 
+  /** The overlay's page has mounted and hears what it is sent. */
+  public overlayPageListens(): void {
+    this.overlayPages?.listens();
+  }
+  /** A meeting starts: its overlay loads now if it has not yet, and is waited for (1.5 s at most). */
+  public async overlayListens(): Promise<void> {
+    await this.overlayPages?.ready();
+  }
+
   public switchToOverlay(inactive?: boolean, opts?: { hidden?: boolean }): void {
     console.log(`[WindowHelper] Switching to OVERLAY (inactive: ${!!inactive}${opts?.hidden ? ', hidden' : ''})`);
     this.currentWindowMode = 'overlay';

@@ -208,6 +208,26 @@ test('closed before it was seen, it never pours out, and its picture is let go',
   assert.ok(bitmaps.every((b) => b.closed));
 });
 
+// The wait counted as movement already played: Escape after 0.7 s of it brought the finished
+// card up, to pour it away again.
+test('closed while it is still being prepared, however late: nobody ever sees the card, only the dim goes', async () => {
+  for (const [genie, wait] of [[true, 100], [true, 700], [false, 100], [false, 700]]) {
+    const { open, opened } = boot(); if (!genie) { localStorage.setItem('natively_genie_animation', 'off'); await app.act(() => app.window.dispatchEvent(Object.assign(new app.window.Event('storage'), { key: 'natively_genie_animation' }))); }
+    const { requestAnimationFrame: raf, cancelAnimationFrame: caf } = globalThis; let n = 0; // never calm, never even: it goes on preparing
+    globalThis.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), n++ % 2 ? 45 : 110); globalThis.cancelAnimationFrame = clearTimeout;
+    await open(); await app.pass(wait);
+    assert.deepEqual(opened, []);
+    let closed = 0; const t = performance.now(), seen = []; await app.act(() => globalThis.genieCard.closeThen(() => closed++)); Object.assign(globalThis, { requestAnimationFrame: raf, cancelAnimationFrame: caf });
+    while (!closed && performance.now() - t < 2500) {
+      const c = el('card'); if (c && !seenPassing() && +(c.style.opacity || 1) > 0.01) seen.push(Math.round(performance.now() - t));
+      await app.pass(16);
+    }
+    assert.deepEqual(seen, [], `genie ${genie}, closed after ${wait} ms`); assert.deepEqual(moves.filter((m) => m.at > t).map((m) => m.target?.className), [], 'nor does anything pour away');
+    assert.equal(closed, 1); assert.ok(performance.now() - t < 500, 'at once');
+    await app.close(); app = null; shelf = new Map();
+  }
+});
+
 test('the dim takes a second click while the card is unseen, and it closes nothing; a card nobody asked for leaves the app usable', async () => {
   for (const answersClick of [true, false]) {
     boot();

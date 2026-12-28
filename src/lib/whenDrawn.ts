@@ -37,6 +37,9 @@ export const SCREEN_POSE_CALM_MS = 120;
 /** For a screen as a whole: how long it may take while frames stand still. */
 export const SCREEN_BUSY_CAP_MS = 4500;
 
+/** This many late frames in a row, none half as late again as another: the PC is slow, nothing is being built. */
+const EVENLY_SLOW_FRAMES = 6;
+
 export interface WhenDrawnOptions {
   /** The cap while frames stand still. Default: `capMs`. */
   busyCapMs?: number;
@@ -45,6 +48,8 @@ export interface WhenDrawnOptions {
   settleMs?: number;
   /** Nothing on the page changes while it is drawn: the wait changes something itself (`heartbeat`). */
   still?: boolean;
+  /** Do not wait for quick frames on a PC that has none: somebody has clicked. */
+  evenlySlow?: boolean;
   /** Quiet frames count only once this is true: everything to be drawn has been put on the page. */
   shown?: () => boolean;
 }
@@ -63,9 +68,10 @@ function heartbeat() {
 }
 
 /** Calls `done` once, when the page has been drawn (true) or after `capMs` (false). Returns a cancel. */
-export function whenDrawn(done: (drawn: boolean) => void, capMs: number = DRAWN_CAP_MS, { busyCapMs = capMs, calmMs = CALM_MS, settleMs = 0, still = false, shown = () => true }: WhenDrawnOptions = {}): () => void {
+export function whenDrawn(done: (drawn: boolean) => void, capMs: number = DRAWN_CAP_MS, { busyCapMs = capMs, calmMs = CALM_MS, settleMs = 0, still = false, evenlySlow = false, shown = () => true }: WhenDrawnOptions = {}): () => void {
   const began = performance.now();
   let last = 0, calmSince = 0, stops = 0, raf = 0, over = false;
+  let late: number[] = [];
   const beat = still ? heartbeat() : null;
   const stop = () => { over = true; clearTimeout(cap); cancelAnimationFrame(raf); beat?.stop(); };
   const finish = (drawn: boolean) => { if (over) return; stop(); done(drawn); };
@@ -80,8 +86,11 @@ export function whenDrawn(done: (drawn: boolean) => void, capMs: number = DRAWN_
     if (over) return;
     beat?.next();
     if (!last || now - last > CALM_FRAME_MS || !shown()) calmSince = now;
+    const took = now - (last || now);
     if (now - (last || began) >= STOPPED_FRAME_MS) stops++;
     last = now;
+    late = took > CALM_FRAME_MS && took < STOPPED_FRAME_MS ? [...late, took].slice(-EVENLY_SLOW_FRAMES) : [];
+    if (evenlySlow && late.length === EVENLY_SLOW_FRAMES && Math.max(...late) < 1.5 * Math.min(...late)) { finish(false); return; }
     // Built from nothing it comes in several pieces, with quick frames in between.
     if (now - calmSince >= Math.max(stops > 1 ? 2 * calmMs : calmMs, stops > 0 ? settleMs : 0)) finish(true);
     else raf = requestAnimationFrame(frame);
