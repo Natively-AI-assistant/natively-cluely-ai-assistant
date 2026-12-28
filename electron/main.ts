@@ -4093,6 +4093,7 @@ export class AppState {
     saysWhenOpen: (source) => SAYS_WHEN_OPEN.has(this._sttGapProvider[source].effective),
     // Our relay (natively-api, lib/echoGate.js); with any other provider the echo comes as text.
     holdsEchoBack: () => this._sttGapProvider.mic.effective === 'natively',
+    micLineOpen: () => (this.googleSTT_User as { isLineOpen?: () => boolean } | null)?.isLineOpen?.() ?? true,
   });
 
   /**
