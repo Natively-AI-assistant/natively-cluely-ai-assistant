@@ -38,6 +38,8 @@ const PACKED_FILES = [
   'dist-electron/electron/audio/riva_asr.proto',
   'dist-electron/electron/audio/fallback/capture.html',
   'dist-electron/electron/audio/fallback/captureWindowPreload.js',
+  // A thread that needs pdfjs-dist, pdf-parse and mammoth, which are not unpacked.
+  'dist-electron/electron/services/documentTextThread.js',
 ];
 
 /** main.js compiled ahead of time, for the package's own system and CPU; a build may have none (scripts/build-electron.js). */
