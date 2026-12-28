@@ -234,8 +234,8 @@ const recordBuildInfo = async () => {
 // its own platform. The one for another CPU (the Intel Mac app, built on Apple
 // silicon) is made while packaging, by scripts/code-cache-for-target.cjs. Never a
 // reason to fail the build.
+const mainFile = path.resolve(outDir, 'electron/main.js');
 const writeMainCodeCache = () => {
-  const mainFile = path.resolve(outDir, 'electron/main.js');
   for (const name of fs.readdirSync(path.dirname(mainFile))) {
     if (name.endsWith('.v8cache')) fs.rmSync(path.join(path.dirname(mainFile), name));
   }
@@ -249,6 +249,19 @@ const writeMainCodeCache = () => {
     });
   } catch (err) {
     console.warn(`[build-electron] No code cache for main.js, so the app compiles it at launch: ${err.message}`);
+  }
+};
+
+// The main process keeps the text of main.js as long as it runs, at two bytes per
+// character because of a few thousand dashes in comments: 20 MB (ascii-source.cjs).
+// Before the code cache, which is made for exactly this text. Lines stay the same,
+// so the source map still fits. Never a reason to fail the build; the test is.
+const writeMainInAscii = () => {
+  try {
+    const smaller = require('./ascii-source.cjs').asciiSourceIfSmaller(fs.readFileSync(mainFile, 'utf8'));
+    if (smaller !== null) fs.writeFileSync(mainFile, smaller);
+  } catch (err) {
+    console.warn(`[build-electron] main.js keeps its characters beyond ASCII and takes twice the memory: ${err.message}`);
   }
 };
 
@@ -270,6 +283,7 @@ if (WATCH) {
   }).catch(onFailure);
 } else {
   build(buildOptions).then(async () => {
+    writeMainInAscii();
     writeMainCodeCache();
     copyAssets();
     await recordBuildInfo();
