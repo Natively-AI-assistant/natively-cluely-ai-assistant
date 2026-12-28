@@ -9,6 +9,7 @@ import type { CustomButtonAction } from './llm/promptSystem';
 import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap';
 import { CODE_HINT_STREAM_FAILED } from './llm/CodeHintLLM';
 import { BRAINSTORM_STREAM_FAILED } from './llm/BrainstormLLM';
+import { isQuestionShapedUserLine } from './llm/userSpokenQuestion';
 import { wasSpokenOverOtherParty, speechWindowWithoutUserLine, segmentsWithoutUserLine } from './llm/overlappingTurns';
 import { isTypedLineOnScreenPress, screenPressLookupAsk, spokenQuestionWasAnswered } from './llm/screenPressQuestion';
 import { finalCompletesPressedQuestion, type PressTranscriptSnapshot } from './llm/pressQuestionCompletion';
@@ -1816,6 +1817,11 @@ export class IntelligenceEngine extends EventEmitter {
             && this.speculativeGenerationId !== this.currentGenerationId;
     }
 
+    /** Number of the newest live answer started so far; numbers only grow. */
+    getLatestAnswerGeneration(): number {
+        return this.currentGenerationId;
+    }
+
     /** Auto Answer V3: any What-to-Answer stream is live (manual, automatic or speculative). */
     isAnswerStreaming(): boolean {
         return this.activeMode === 'what_to_say';
@@ -3164,13 +3170,7 @@ export class IntelligenceEngine extends EventEmitter {
                 const lastIdx = (role: 'user' | 'interviewer') => { for (let i = transcriptTurns.length - 1; i >= 0; i--) if (transcriptTurns[i].role === role && !isTypedLineOnScreenPress(transcriptTurns[i], _wtaHasVisualContext) && String(transcriptTurns[i].text || '').trim()) return i; return -1; };
                 const ui = lastIdx('user'), ii = lastIdx('interviewer');
                 const userText = ui >= 0 ? String(transcriptTurns[ui].text).trim() : '';
-                const userAskedLast = ui > ii && userText.length >= 12
-                    // Auxiliary-first questions too (2026-09-11, team-meet
-                    // simulation): "did anyone mention the elasticsearch window"
-                    // matched nothing here, so the extractor kept the other
-                    // party's "thanks, bye" and retrieval ran on THAT.
-                    && /\b(?:what|which|how (?:many|much|long|often)|who|whom|when|where|remind (?:me|us)|do we (?:know|have)|does (?:it|the \w+) say|what'?s|(?:did|does|do|has|have|had|is|are|was|were|will|can|could|should|would)\s+(?:anyone|anybody|someone|somebody|we|they|he|she|it|you|i|the\s+\w+|that|this|there))\b/i.test(userText)
-                    && !/\b(?:what do you mean|could you (?:repeat|clarify|rephrase)|say (?:that )?again|sorry,? (?:what|i (?:didn'?t|did not) (?:catch|get)))\b/i.test(userText)
+                const userAskedLast = ui > ii && isQuestionShapedUserLine(userText)
                     // The user saying the other party's question back while they think ("Like, how long is your
                     // sprint? We... Our sprint") is not a question of their own. Taken as one, it was labelled as
                     // said by the user and "your sprint" was answered as the interviewer's team (issue #777).

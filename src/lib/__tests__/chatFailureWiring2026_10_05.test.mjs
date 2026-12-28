@@ -67,7 +67,7 @@ test('a What to Answer failure is never silent, and is said once', () => {
   assert.ok(after.includes('return buildGracefulRetry(question);'), 'the other branch emits nothing');
   // When that sentence arrives, the notice posted a moment before goes: only
   // if it is still the last row, so an older one is never removed.
-  const answer = overlay.slice(overlay.indexOf('window.electronAPI.onIntelligenceSuggestedAnswer((data) => {'));
+  const answer = overlay.slice(overlay.indexOf('const showLiveAnswer = (data: SuggestedAnswerEvent) => {'));
   const head = answer.slice(0, 1800);
   assert.ok(head.includes('takeBackWhatToSayNotice(data.answer);'));
   assert.ok(head.indexOf('if (!decision.accept) return;') < head.indexOf('takeBackWhatToSayNotice(data.answer);'), 'a superseded answer removes nothing');

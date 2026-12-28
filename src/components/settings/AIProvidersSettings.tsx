@@ -5554,7 +5554,8 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                             <LiquidGlassBadge variant="sky">{t('Beta')}</LiquidGlassBadge>
                         </div>
                         <p className="text-xs aip-muted mt-0.5">
-                            {t('Sends your typed, spoken, screenshot, and page input straight to the model, unprocessed.')}
+                            {t('Sends your typed, spoken, screenshot, and page input straight to the model, unprocessed.')}{' '}
+                            {t('Not recommended for live interviews.')}
                         </p>
                         <AipRevealNote text={directAssistError} className="text-xs aip-danger-fg mt-1" role="alert" />
                     </div>

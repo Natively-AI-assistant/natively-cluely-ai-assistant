@@ -46,6 +46,8 @@ interface DirectAssistRequest {
   requestedLanguage?: string;
   requestedFormat?: string;
   maxContextChars?: number;
+  /** The What to Answer button: it answers the interviewer speech heard so far. */
+  answersHeardSpeech?: boolean;
 }
 
 interface DirectAssistError {
@@ -610,7 +612,7 @@ interface ElectronAPI {
   }>;
   startDirectAssist: (
     request: DirectAssistRequest,
-  ) => Promise<{ accepted: boolean; requestId: string; error?: DirectAssistError }>;
+  ) => Promise<{ accepted: boolean; requestId: string; error?: DirectAssistError; liveAnswerGeneration?: number }>;
   cancelDirectAssist: (
     requestId: string,
     source?: DirectAssistSource,
