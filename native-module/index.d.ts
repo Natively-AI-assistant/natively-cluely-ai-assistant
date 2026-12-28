@@ -348,6 +348,9 @@ export declare function getCalendarEvents(startMs: number, endMs: number): Promi
 
 export declare function getDisplayMirrorState(): DisplayMirrorState
 
+/** The monitor at this place, in physical pixels: BGRA, rows from the top. */
+export declare function grabMonitor(x: number, y: number, width: number, height: number): Promise<Buffer | null>
+
 /**
  * Name of the current default input device (cpal), the id get_input_devices
  * uses for it. Empty string when there is none. JS polls it during a meeting

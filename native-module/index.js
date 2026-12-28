@@ -601,6 +601,7 @@ module.exports.isAccessibilityGranted = nativeBinding.isAccessibilityGranted
 module.exports.isImeKeyboardActive = nativeBinding.isImeKeyboardActive
 module.exports.probeOutputRoutes = nativeBinding.probeOutputRoutes
 module.exports.getPlayingApps = nativeBinding.getPlayingApps
+module.exports.grabMonitor = nativeBinding.grabMonitor
 module.exports.listDevices = nativeBinding.listDevices
 module.exports.mainThreadStack = nativeBinding.mainThreadStack
 module.exports.noteMainThread = nativeBinding.noteMainThread

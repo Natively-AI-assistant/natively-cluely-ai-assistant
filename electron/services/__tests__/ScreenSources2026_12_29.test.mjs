@@ -1,0 +1,82 @@
+// A screenshot on Windows is a copy of the monitor made on a worker thread: desktopCapturer stood the
+// whole app still for 0.6-1.3 s per picture on a laptop with two graphics adapters. Everything the copy
+// cannot answer, and macOS always, goes to desktopCapturer as before.
+//
+// The compiled module with electron and the native copy replaced; both platforms run on any computer.
+//
+// Run: npm run build:electron && node --test electron/services/__tests__/ScreenSources2026_12_29.test.mjs
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import Module, { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const COMPILED = path.join(REPO, 'dist-electron/electron/screenSources.js');
+
+const image = (width, height, from) => ({
+  from, getSize: () => ({ width, height }), isEmpty: () => width === 0,
+  resize: (to) => image(to.width, to.height, from),
+});
+// The second screen has 150 %, and its place in physical pixels is not its place in points.
+const LEFT = { id: 11, scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } };
+const RIGHT = { id: 22, scaleFactor: 1.5, bounds: { x: 1920, y: 0, width: 1707, height: 960 } };
+const PHYSICAL = new Map([[LEFT.bounds, { x: 0, y: 0, width: 1920, height: 1080 }], [RIGHT.bounds, { x: 1920, y: 0, width: 2560, height: 1440 }]]);
+const FROM_ELECTRON = [{ id: 'screen:0:0', name: 'Entire screen', display_id: '11', thumbnail: image(1920, 1080, 'electron') }];
+
+let grabbed, asked, native, load, compiled;
+const getScreenSources = (displays, size, platform) => compiled(displays, size, platform, () => native?.grabMonitor);
+before(() => {
+  load = Module._load;
+  Module._load = function (request, parent) {
+    if (request === 'electron') {
+      return {
+        screen: { dipToScreenRect: (_w, bounds) => PHYSICAL.get(bounds) },
+        nativeImage: { createFromBitmap: (bgra, size) => image(size.width, size.height, bgra) },
+        desktopCapturer: { getSources: async (what) => { asked.push(what); return FROM_ELECTRON; } },
+      };
+    }
+    return load.apply(this, arguments);
+  };
+  compiled = createRequire(import.meta.url)(COMPILED).getScreenSources;
+});
+after(() => { Module._load = load; });
+beforeEach(() => {
+  grabbed = []; asked = [];
+  native = { grabMonitor: async (...rect) => { grabbed.push(rect); return `picture ${grabbed.length}`; } };
+});
+
+test('Windows: each screen is copied from its own place, and carries its own number', async () => {
+  const sources = await getScreenSources([LEFT, RIGHT], { width: 2560, height: 1440 }, 'win32');
+  assert.deepEqual(grabbed, [[0, 0, 1920, 1080], [1920, 0, 2560, 1440]]);
+  assert.deepEqual(sources.map((s) => [s.display_id, s.thumbnail.from]), [['11', 'picture 1'], ['22', 'picture 2']]);
+  assert.equal(asked.length, 0);
+});
+
+test('Windows: the picture has the size desktopCapturer would give, and is never enlarged', async () => {
+  const [scaled] = await getScreenSources([RIGHT], { width: 1707, height: 960 }, 'win32');
+  assert.deepEqual(scaled.thumbnail.getSize(), { width: 1707, height: 960 });
+  const [asIs] = await getScreenSources([LEFT], { width: 2560, height: 1440 }, 'win32');
+  assert.deepEqual(asIs.thumbnail.getSize(), { width: 1920, height: 1080 });
+});
+
+for (const [why, module] of [
+  ['one screen gives nothing', { grabMonitor: async (x) => (x === 0 ? 'picture' : null) }],
+  ['the copy fails', { grabMonitor: async () => { throw new Error('no'); } }],
+  ['the native module is an older one', {}],
+  ['there is no native module', null],
+]) {
+  test(`Windows: ${why}, so desktopCapturer answers for all of them`, async () => {
+    native = module;
+    const size = { width: 1920, height: 1080 };
+    assert.equal(await getScreenSources([LEFT, RIGHT], size, 'win32'), FROM_ELECTRON);
+    assert.deepEqual(asked, [{ types: ['screen'], thumbnailSize: size }]);
+  });
+}
+
+test('macOS: desktopCapturer as before, the copy is never asked', async () => {
+  const size = { width: 1512, height: 982 };
+  assert.equal(await getScreenSources([LEFT], size, 'darwin'), FROM_ELECTRON);
+  assert.deepEqual(asked, [{ types: ['screen'], thumbnailSize: size }]);
+  assert.equal(grabbed.length, 0);
+});
