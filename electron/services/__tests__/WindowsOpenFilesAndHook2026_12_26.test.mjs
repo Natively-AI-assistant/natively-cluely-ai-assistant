@@ -65,9 +65,9 @@ test('a picture is not kept open after it was read, on Windows', () => {
 
 test('a screenshot taken off the tray is no longer sent, whether its file can be deleted or not', async () => {
   const userData = fs.mkdtempSync(path.join(box, 'user-'));
-  const electron = { app: { getPath: () => userData }, desktopCapturer: {}, screen: {}, systemPreferences: {} };
+  const electron = { app: { getPath: () => userData }, desktopCapturer: {}, nativeImage: {}, screen: {}, systemPreferences: {} };
   for (const platform of ['win32', 'darwin']) {
-    const { ScreenshotHelper } = load('electron/ScreenshotHelper.ts', platform, { electron });
+    const { ScreenshotHelper } = load('electron/ScreenshotHelper.ts', platform, { electron, nativeModuleLoader: { loadNativeModule: () => null } });
     const { unlink } = fs.promises;
     const locked = async (times) => {
       const helper = new ScreenshotHelper();
