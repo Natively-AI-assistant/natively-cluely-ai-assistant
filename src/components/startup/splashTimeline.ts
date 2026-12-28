@@ -10,7 +10,8 @@
 //   380 - 1180   the cells covering the logo churn, slow, then lock from the centre outwards,
 //                each pulling into focus as it locks
 //   980 - 1620   the field drains away, outer cells first
-//  1560          the splash hands over: the launcher is mounted behind it
+//  1200          the logo is set: the launcher is mounted behind it and drawn there, unseen
+//  1560          the splash hands over, as soon as that is done
 //
 // The exit, on the clock that starts when the splash is actually being removed
 // (App can hold it past the handover; until then the logo simply rests on black).
@@ -34,6 +35,7 @@ export const LOGO_SCALE = 2.3; // the character logo is 2.3 x the 96 px mark, so
 export const CAMERA_PUSH = 0.05; // the field ends 5 % larger
 const CAMERA_MS = 2660; // ...at the end of a drift this long; the field has drained long before it stops
 
+export const LOGO_SET_AT_MS = 1200; // the last logo cell has locked and focused: only the faint field still moves
 export const HANDOVER_AT_MS = 1560; // a beat after the last logo cell has locked and focused
 export const SETTLE_AT_MS = 1620; // the last of the field has drained: the frame no longer changes
 
@@ -45,6 +47,8 @@ export const animationTime = (realMs: number) => realMs / PACE;
 // In real time: when the resting frame is reached and when the splash hands over.
 export const SPLASH_SETTLE_MS = SETTLE_AT_MS * PACE;
 export const SPLASH_DISMISS_MS = HANDOVER_AT_MS * PACE;
+// From here the next screen is drawn behind the splash (App.tsx, lib/whenDrawn.ts).
+export const SPLASH_LOGO_SET_MS = LOGO_SET_AT_MS * PACE;
 // No matter what, the splash never persists past this.
 export const SPLASH_HARD_CAP_MS = 5000;
 

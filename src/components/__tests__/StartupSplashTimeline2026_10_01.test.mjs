@@ -39,7 +39,7 @@ const app = read('../../App.tsx');
 const FARTHEST_LOGO_CELL = Math.SQRT2 + 0.1;
 // App's layer around the splash, and the launcher's layer
 const splashWrapper = app.slice(app.indexOf('key="startup"'), app.indexOf('<StartupSequence'));
-const launcherWrapper = app.slice(app.indexOf('key="main"'), app.indexOf('<QueryClientProvider', app.indexOf('key="main"')));
+const launcherWrapper = app.slice(app.indexOf('<div key="main"'), app.indexOf('<QueryClientProvider', app.indexOf('<div key="main"')));
 // How long App takes to drop the splash once the exit has ended, read from the source
 const [, fadeS] = splashWrapper.match(/transition: \{ opacity: \{ delay: EXIT_MS \/ 1000, duration: ([\d.]+) \} \}/) ?? [];
 const appFadeMs = Number(fadeS) * 1000;
@@ -57,6 +57,16 @@ describe('the intro', () => {
         assert.ok(field.drainAt + 260 <= tl.SETTLE_AT_MS, `a field cell is still draining at ${field.drainAt + 260}`);
       }
     }
+  });
+
+  test('the next screen is drawn behind the splash only once every logo cell is set', () => {
+    // Drawing it stops every movement for a while: from here on only the faint field still moves.
+    for (const h of [0, 1]) for (const h2 of [0, 1]) {
+      const { lockAt } = tl.cellTimes(FARTHEST_LOGO_CELL, h, h2, false);
+      assert.ok(lockAt + tl.FOCUS_MS <= tl.LOGO_SET_AT_MS, `a logo cell is still settling at ${lockAt + tl.FOCUS_MS}`);
+    }
+    assert.ok(tl.LOGO_SET_AT_MS < tl.HANDOVER_AT_MS);
+    assert.equal(tl.animationTime(tl.SPLASH_LOGO_SET_MS), tl.LOGO_SET_AT_MS);
   });
 
   test('the pace slows the intro by one factor and leaves the safety net well clear', () => {
@@ -155,7 +165,7 @@ describe('the exit', () => {
   test('App removes the splash as soon as the exit has ended', () => {
     assert.ok(Number.isFinite(appFadeMs), 'could not read how App removes the leaving splash');
     assert.ok(appFadeMs <= 100, 'an invisible splash must not linger over the launcher');
-    assert.match(app, /import \{ EXIT_MS, launcherLanding \} from "\.\/components\/startup\/splashTimeline"/);
+    assert.match(app, /import \{ EXIT_MS, SPLASH_LOGO_SET_MS, launcherLanding \} from "\.\/components\/startup\/splashTimeline"/);
   });
 
   test('the reveal is reported to main only after the splash has been removed', () => {
@@ -251,18 +261,35 @@ describe('splash wiring', () => {
   });
 
   test('after the splash the launcher lands as a Web Animation that leaves nothing behind', () => {
-    assert.match(launcherWrapper, /ref=\{launcherLands \? landLauncher : undefined\}/);
-    assert.match(launcherWrapper, /initial=\{launcherLands \? false : \{ opacity: 0, scale: 0\.99, y: 8 \}\}/, 'a second entrance would run under the landing');
-    assert.match(launcherWrapper, /animate=\{launcherLands \? undefined : \{ opacity: 1, scale: 1, y: 0 \}\}/);
-    const land = app.slice(app.indexOf('const landLauncher = useCallback'), app.indexOf('}, [reportRevealComplete]);'));
-    assert.match(land, /if \(!el \|\| launcherLanded\.current\) return;\s*launcherLanded\.current = true;/, 'once: a second ref call must not restart it');
+    assert.doesNotMatch(launcherWrapper, /motion\.|initial=|animate=/, 'a second entrance would run under the landing');
+    const land = app.slice(app.indexOf('const launcherLanded = useRef(false);'), app.indexOf('}, [shownScreen, launcherLands, reportRevealComplete]);'));
+    assert.ok(land.length > 0);
+    // it waits until the splash hands over, and runs once
+    assert.match(land, /if \(shownScreen !== 'main' \|\| !el \|\| launcherLanded\.current\) return;\s*launcherLanded\.current = true;/);
     // fill backwards holds the starting size under the black; nothing after the end, so no
     // transform stays on the launcher (it would become the containing block of fixed children)
-    assert.match(land, /el\.animate\(keyframes, \{ delay, duration, fill: 'backwards' \}\)\.finished\.then\(reportRevealComplete, reportRevealComplete\);/);
-    assert.match(land, /if \(typeof el\.animate !== 'function'\) \{\s*reportRevealComplete\(\);\s*return;/, 'main must still hear that the reveal is over');
+    assert.match(land, /el\.animate\(keyframes, \{ delay, duration, fill: 'backwards' \}\)/);
+    // the pose it was drawn in goes as the entrance takes over, its layer when that has ended
+    assert.match(land, /const ended = \(\) => \{ el\.style\.willChange = ''; reportRevealComplete\(\); \};\s*el\.style\.transform = '';/);
+    assert.match(land, /entrance\.finished\.then\(ended, ended\);/);
+    assert.match(land, /if \(typeof el\.animate !== 'function'\) \{ ended\(\); return; \}/, 'main must still hear that the reveal is over');
     // after the welcome, or with reduced motion, the plain entrance still reports it
-    assert.match(launcherWrapper, /onAnimationComplete=\{reportRevealComplete\}/);
+    assert.match(land, /: el\.animate\(\[\{ opacity: 0, transform: LAUNCHER_FADE_UP_FROM \}, \{ opacity: 1, transform: 'none' \}\], \{ duration: 600,/);
     assert.match(app, /if \(showWelcome\) cameFromWelcome\.current = true;/);
+  });
+
+  test('an ordinary start is not held up: only a first launch draws the next screen first', () => {
+    assert.match(app, /const drawsFirst = cameFromWelcome\.current;/);
+    assert.match(app, /const shownScreen = showStartup \? 'splash' : drawsFirst \? drawnScreen : screen;/);
+  });
+
+  test('a screen drawn first stands in the pose its entrance starts from', () => {
+    // At another size it is drawn anew with other programs, inside the entrance (45 of them, 361 ms).
+    assert.match(launcherWrapper, /ref=\{launcherLayerRef\} className="h-full w-full" style=\{launcherPose\.current\}/);
+    assert.match(app, /launcherPose\.current = \{ willChange: 'transform', transform: launcherLands \? launcherLanding\(\)\.keyframes\[0\]\.transform : LAUNCHER_FADE_UP_FROM \};/);
+    // Chromium draws nothing under an opaque layer; 0.999 of black over white is still black
+    assert.match(splashWrapper, /style=\{\{ opacity: screen === 'splash' \? 1 : 0\.999 \}\}/);
+    assert.equal(Math.round(255 * (1 - 0.999)), 0);
   });
 
   // The splash is frozen on the mark it was designed with: every stroke 68 wide. On 2026-10-03 the
