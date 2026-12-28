@@ -276,7 +276,7 @@ test('GenieModal: onClosed reports after the genie, or at once on a hand-over', 
 test('GenieModal: the card sits in a measured, untransformed wrap, with the bands beside it', () => {
   assert.ok(/<div\s+ref=\{wrapRef\}/.test(modal));
   assert.ok(/ref=\{bandsRef\}\s*aria-hidden\s*inert/.test(modal));
-  assert.ok(modal.includes("...(closing ? { pointerEvents: 'none' } : null)"),
+  assert.ok(modal.includes("...(closing || drawing ? { pointerEvents: 'none' } : null)"),
     'clicks pass through while it closes; otherwise the host class decides (Settings\' opacity preview)');
   assert.ok(!/boxShadow: shadow,\s*\.\.\.cardStyle/.test(modal),
     'the card\'s resting shadow is the host\'s: an inline one is wiped by Settings\' opacity preview');
@@ -422,6 +422,42 @@ test('pictures: no picture means the outline genie on the real card, never live 
   assert.ok(hook.includes('if (snapshotsRef.current && !imageRef.current) bandsFailedRef.current = true;'));
   assert.ok(hook.includes('run(!snap);'), 'a close whose capture did not arrive pours away as the outline');
   assert.ok(hook.includes('bandsFailedRef.current = outlineOnly;'));
+});
+
+test('first open: the card goes through its poses unseen, then pours out; later opens start at once', () => {
+  assert.ok(/if \(motion === 'fade' \|\| answersClickRef\.current \|\| drawnCards\.has\(label\)\) open\(\);/.test(hook));
+  assert.ok(/const unshow = drawUnseen\(motion\);\s*const cancel = whenDrawn\(\(\) => \{\s*drawnCards\.add\(label\);\s*stop\(\);\s*renderGenie\(1\);[\s\S]{0,250}open\(\);/.test(hook));
+  const [, unseen] = hook.match(/const UNSEEN = '([\d.]+)';/);
+  assert.ok(Number(unseen) > 0 && Math.round(255 * Number(unseen)) === 0, 'drawn, and not one step out of 255 on the screen');
+  const poses = JSON.parse(hook.match(/const DRAWN_POSES = (\[[^\]]+\]);/)[1]);
+  assert.ok(poses.at(-1) === 0 && poses.every((p, i) => i === 0 || p < poses[i - 1]), 'from the slot to where it lands');
+});
+
+test('first open: while the card is drawn unseen, clicks reach the app, not the card or its dim', () => {
+  // The card stands at its resting place for a moment, invisible: its buttons took clicks there.
+  assert.ok(/setDrawing\(true\);\s*const unshow = drawUnseen\(motion\);/.test(hook));
+  assert.ok(/\(closing \|\| drawing \? \{ pointerEvents: 'none' \} : null\)/.test(modal), 'the dim: a click on it would close a card nobody has seen');
+  assert.ok(/pointerEvents: closing \|\| drawing \? 'none' : 'auto'/.test(modal), 'the card');
+});
+
+test('first open: a card closed before it was seen never pours out', () => {
+  assert.ok(/stop = stopDrawingRef\.current = \(\) => \{ stopDrawingRef\.current = null; cancel\(\); unshow\(\); setDrawing\(false\); \};/.test(hook));
+  assert.ok(/if \(!closing\) return;[\s\S]{0,200}stopDrawingRef\.current\?\.\(\);[\s\S]*?genie\.get\(\) <= 0\.001/.test(hook));
+});
+
+test('first open: a card opened by a click never waits', () => {
+  assert.ok(/^\s*answersClick,$/m.test(modal) && /answersClick = false,/.test(modal));
+  for (const [file, label] of [['App.tsx', 'ManagerPanel'], ['components/SettingsOverlay.tsx', 'SettingsOverlay'], ['components/MeetingDetails.tsx', 'Follow-up email']]) {
+    assert.ok(new RegExp(`label="${label}"\\s*answersClick`).test(read(file)), label);
+  }
+});
+
+test('first open: what fades or moves has a layer of its own, and the card gives its back', () => {
+  // Without one the page behind was drawn anew on every frame of the first open.
+  assert.ok(/if \(!reduced && !imageRef\.current && cardRef\.current\) cardRef\.current\.style\.willChange = 'transform, opacity';/.test(hook));
+  assert.ok(/card\.style\.visibility = '';\s*card\.style\.willChange = '';/.test(hook));
+  assert.ok(/opacity: scrim,\s*willChange: 'opacity',/.test(read('components/ui/GenieModal.tsx')));
+  assert.ok(/boxShadow: shadow, willChange: 'transform, opacity',/.test(modal));
 });
 
 test('pictures: an unchanged card closes at once on its last picture', () => {
