@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: December 26th 2026_
+_Last updated: December 28th 2026_
 
 This policy describes how **Natively** — the desktop application, the **Natively Pro** licensed features, and the **Natively API** managed service — handles your data. We've tried to write it like a person, not a lawyer.
 
@@ -26,7 +26,7 @@ We've designed Natively to keep as much of your data on your device as possible.
 
 - **Audio you capture, screen content, transcripts, notes, and meeting history are stored locally on your device** in a SQLite database. They are **not** uploaded to a Natively-operated server, unless you choose to share meeting transcripts to improve Auto Answer (§3.7). When you use Natively speech-to-text (the Natively API or the Free Trial), our server's own log keeps short excerpts of the transcript for up to 30 days (§4.4).
 - When **Apple Speech** is selected, microphone and system audio are transcribed by Apple's on-device speech framework. The audio is not sent to Natively or a cloud speech provider. macOS may contact Apple to download the selected language's speech asset.
-- When you use a cloud AI, speech-to-text, or search feature, **the relevant text or audio leaves your device only to be processed by the provider you've chosen** (e.g., OpenAI, Anthropic, Google, Groq, Deepgram, ElevenLabs, Azure, IBM, Soniox, Alibaba Cloud (Qwen ASR), Tavily). The result comes back to your device.
+- When you use a cloud AI, speech-to-text, or search feature, **the relevant text or audio leaves your device only to be processed by the provider you've chosen** (e.g., OpenAI, Anthropic, Google, Groq, DeepSeek, Deepgram, ElevenLabs, Azure, IBM, Soniox, Alibaba Cloud (Qwen ASR), Tavily). The result comes back to your device.
 - For **paid products** (Natively Pro, Natively API), we **do** store a small amount of operational data on our servers — your license key, hardware identifier, plan, billing email, and quota counters. We need this to make billing and licensing actually work. We do not store the content you generate, apart from the short transcript excerpts in our server log described in §4.4.
 - For the **Free Trial**, we additionally store anti-abuse signals (rate-limited IP, trial tokens, basic usage counters). The trial **starts by itself** the first time you start a meeting with no AI of your own set up, and the meeting overlay tells you when it does. It then runs for 30 minutes on the clock, across meetings. While it runs, your meetings' audio and your questions are processed through the Natively API (§4.4).
 - **Every installation**, paid or not, reports **product-usage events** to our own servers: that the app was opened on a given day, that a meeting was held, which features were used, that a trial was started, that a plan page was opened, and the like. They are **linked to your device and, if you have one, your trial, Natively key or Pro licence**. They cannot contain anything you say, see or type. They are on by default, and you can turn them off. See §3.2.1.
@@ -378,7 +378,8 @@ Each of these providers has its own privacy policy and data-retention behaviour.
 
 Depending on your settings, prompts and transcripts may be sent to one of:
 
-- **Natively AI** (operated by us, billed via the Natively API; routes to one or more underlying models)
+- **Natively AI** (operated by us, billed via the Natively API; routes to one or more underlying models, mainly DeepSeek, and also Google Gemini)
+- **DeepSeek** (the main model behind Natively AI) — processes and stores data in China; see DeepSeek's terms
 - **OpenAI** (GPT family) — does not train on API data by default
 - **Anthropic** (Claude family) — does not train on API data by default
 - **Google** (Gemini family) — different defaults for free-tier vs paid; see Google's terms
@@ -401,7 +402,7 @@ The **free trial** uses the Natively API in the same way. It starts by itself wh
 
 ## 5. International transfers
 
-The third-party providers listed above operate globally. Depending on the provider and your location, your data may be processed in jurisdictions outside your country of residence — most commonly in the **United States** (OpenAI, Anthropic, Google, Groq, Deepgram, ElevenLabs, IBM, Tavily), the **European Economic Area** (Azure where you've selected an EU region), and **India** (Natively-operated services).
+The third-party providers listed above operate globally. Depending on the provider and your location, your data may be processed in jurisdictions outside your country of residence — most commonly in the **United States** (OpenAI, Anthropic, Google, Groq, Deepgram, ElevenLabs, IBM, Tavily), the **European Economic Area** (Azure where you've selected an EU region), **China** (DeepSeek, and Alibaba Cloud's Qwen ASR), and **India** (Natively-operated services).
 
 By using the Service you acknowledge that your data may be transferred to and processed in these jurisdictions. Where a transfer is from the EEA / UK to a country without an adequacy decision, the receiving provider's standard contractual safeguards apply.
 
