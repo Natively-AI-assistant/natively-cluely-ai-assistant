@@ -154,8 +154,9 @@ export class LiveRAGIndexer {
         // R-03(1a): register ONLY a tick that actually reached the body, so
         // stop() awaits the parked work rather than an already-settled no-op.
         const running = this.runTick(meetingId, sessionToken).finally(() => {
-            this.isProcessing = false;
             if (this.inFlightTick === running) this.inFlightTick = null;
+            // Left behind by a session that ended without it: the round running now is not its own.
+            if (this.sessionToken === sessionToken) this.isProcessing = false;
         });
         this.inFlightTick = running;
         return running;
@@ -254,6 +255,7 @@ export class LiveRAGIndexer {
             let embeddedCount = 0;
             try {
                 await ForegroundGate.waitUntilIdle();
+                if (!this.stillOwns(sessionToken)) return;  // the meeting ended meanwhile: nobody will ask for these
                 // E2E-only fault injection (NATIVELY_E2E=1, set by __e2e__:fail-live-embeds):
                 // lets the live harness prove the retry path on real meeting traffic.
                 if (process.env.NATIVELY_E2E === '1') {
@@ -322,9 +324,11 @@ export class LiveRAGIndexer {
     }
 
     /**
-     * Stop live indexing. Flushes any remaining segments.
+     * Stop live indexing. Flushes any remaining segments, unless the caller is
+     * about to delete them (`flush: false`): then nothing more is embedded, and a
+     * request on its way is not waited for (its answer is dropped, stillOwns).
      */
-    async stop(): Promise<void> {
+    async stop({ flush = true }: { flush?: boolean } = {}): Promise<void> {
         if (!this.isActive) return;
 
         // R-03: start() calls stop() WITHOUT awaiting it, and stop() can now park
@@ -345,10 +349,10 @@ export class LiveRAGIndexer {
         // isProcessing guard turns this flush into a silent no-op and the
         // trailing transcript is dropped by the reset below. Then force the
         // flush past MIN_NEW_SEGMENTS so a 1-2 segment tail is still indexed.
-        if (this.inFlightTick) {
+        if (flush && this.inFlightTick) {
             try { await this.inFlightTick; } catch { /* the tick logs its own errors */ }
         }
-        if (this.sessionToken === stopping) {
+        if (flush && this.sessionToken === stopping) {
             await this.tick(true);
         }
 
@@ -371,6 +375,8 @@ export class LiveRAGIndexer {
         this.pendingEmbeds = [];
         this.embeddedChunks = [];
         this.questionCarry = [];
+        this.inFlightTick = null;
+        this.isProcessing = false;
 
         console.log(`[LiveRAGIndexer] Stopped for meeting ${meetingId}`);
     }

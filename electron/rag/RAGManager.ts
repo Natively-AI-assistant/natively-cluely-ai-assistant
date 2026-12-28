@@ -567,14 +567,16 @@ export class RAGManager {
     }
 
     /**
-     * Stop JIT indexing (flushes remaining segments).
-     * Call when the meeting session ends.
-     * NOTE: The post-meeting processMeeting() will later replace JIT chunks
-     * with the complete, properly indexed version.
+     * Stop JIT indexing. Call when the meeting session ends.
+     * NOTE: The post-meeting processMeeting() replaces the JIT chunks with the
+     * complete, properly indexed version and every caller deletes them, so what
+     * was not indexed yet is not embedded any more: that was one paid request
+     * per meeting, and with a slow provider the next meeting's start waited for
+     * it, up to a minute (2026-12-29).
      */
     async stopLiveIndexing(): Promise<void> {
         this._meetingLive = false;
-        await this.liveIndexer.stop();
+        await this.liveIndexer.stop({ flush: false });
     }
 
     // Process-wide, like _jobGuards: a manager constructed while a meeting is
