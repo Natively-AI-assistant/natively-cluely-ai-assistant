@@ -53,6 +53,10 @@ pub mod front_windows;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub mod front_window_rules;
 
+// A screenshot's picture on Windows, without stopping the app for a second.
+// Null everywhere else, with the same export.
+pub mod screen_grab;
+
 // Who speaks in a desktop call: the meeting app's (Zoom, Teams) accessibility
 // tree, flattened for the JS solvers. macOS AX and Windows UI Automation side
 // by side; read on a worker thread.

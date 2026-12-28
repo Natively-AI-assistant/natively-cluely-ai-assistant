@@ -102,6 +102,8 @@ windows = { version = "0.52.0", features = [
     #                                       (front_windows.rs, the active-window screenshot).
     "Win32_Graphics",
     "Win32_Graphics_Dwm",
+    #   Win32_Graphics_Gdi                — BitBlt: one monitor's picture (screen_grab.rs).
+    "Win32_Graphics_Gdi",
 ] }
 tracing = "0.1.44"
 
