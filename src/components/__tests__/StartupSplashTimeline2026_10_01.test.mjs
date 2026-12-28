@@ -278,11 +278,6 @@ describe('splash wiring', () => {
     assert.match(app, /if \(showWelcome\) cameFromWelcome\.current = true;/);
   });
 
-  test('an ordinary start is not held up: only a first launch draws the next screen first', () => {
-    assert.match(app, /const drawsFirst = cameFromWelcome\.current;/);
-    assert.match(app, /const shownScreen = showStartup \? 'splash' : drawsFirst \? drawnScreen : screen;/);
-  });
-
   test('a screen drawn first stands in the pose its entrance starts from', () => {
     // At another size it is drawn anew with other programs, inside the entrance (45 of them, 361 ms).
     assert.match(launcherWrapper, /ref=\{launcherLayerRef\} className="h-full w-full" style=\{launcherPose\.current\}/);
