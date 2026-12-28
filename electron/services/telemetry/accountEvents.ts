@@ -41,6 +41,7 @@ import {
   keyEnteredFallback,
   licenceCheckProps,
   quotaResource,
+  UPDATE_CHECK_RESULTS,
   usageVerdict,
   versionValue,
   type CheckAt,
@@ -203,7 +204,7 @@ export function reportQuotaExhausted(code: string, onTrial: boolean): void {
 
 export function reportUpdateCheck(result: UpdateCheckResult): void {
   try {
-    if (result !== 'available' && result !== 'none' && result !== 'error') return;
+    if (!UPDATE_CHECK_RESULTS.includes(result)) return;
     telemetryService.track({ name: 'update_check', properties: { result } });
   } catch { /* never into the updater */ }
 }

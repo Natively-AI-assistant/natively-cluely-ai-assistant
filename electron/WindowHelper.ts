@@ -23,6 +23,7 @@ import { raiseAboveOverlay } from './utils/overlayStackOrder';
 import { HOVER_PROBE_INTERVAL_MS, hoverProbePoint, shouldProbeHover } from './utils/overlayHoverProbe';
 import { setVisibleOnAllWorkspacesKeepingDock } from './utils/macDockPolicy';
 import { clearStaleHover } from './utils/overlayAuxHover';
+import { revivePages } from './utils/rendererLiveness';
 import { resizeEnvelopeFor, OVERLAY_PANEL_INSET } from '../src/lib/overlayCustomSize.mjs';
 import { decideLauncherClose } from '../src/lib/launcherCloseDecision.mjs';
 import { SettingsManager } from './services/SettingsManager';
@@ -2594,7 +2595,14 @@ export class WindowHelper {
     this.launcherOpacityPreviewActive = active;
   }
 
+  /** The user opens or shows the app: pages ended from outside are loaded again (utils/rendererLiveness.ts). */
+  public reviveDeadPages(): void {
+    const revived = revivePages([this.launcherWindow, this.overlayWindow, this.pillWindow, this.toggleWindow]);
+    if (revived) console.warn(`[WindowHelper] ${revived} window(s) had lost their page, loading them again`);
+  }
+
   public showMainWindow(inactive?: boolean): void {
+    this.reviveDeadPages();
     // Show the window corresponding to the current mode
     if (this.currentWindowMode === 'overlay') {
       this.switchToOverlay(inactive);
@@ -2723,6 +2731,7 @@ export class WindowHelper {
   }
 
   public centerAndShowWindow(): void {
+    this.reviveDeadPages();
     // If a meeting is active (overlay mode), bring the overlay up instead of the
     // launcher — switching to the launcher during a meeting would expose it in the
     // taskbar/dock and break stealth.

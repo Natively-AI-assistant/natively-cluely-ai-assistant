@@ -34,6 +34,7 @@ import { captureQuietSinceMs, createOutputRouteProbe, type OutputRouteProbe, typ
 import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
 import { APPLE_SILICON_NOTICE_DELAY_MS, maybeShowAppleSiliconNotice } from "./utils/appleSiliconNotice"
 import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, GpuCrashLoopDetector, isProcessCrashReason, recordGpuFallback, type GpuFallbackReason, type GpuRecordOutcome } from "./utils/gpuFallback"
+import { noteStartedFrom, repairInstallDirAccess, type InstallDirInput } from "./utils/installDirAccess"
 import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
 import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate } from "./diagnostics/crashReportsCore.mjs"
 import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
@@ -3750,6 +3751,13 @@ export class AppState {
         // Stealth: no automatic egress (GitHub releases check). The manual
         // "check for updates" button stays user-initiated and untouched.
         console.log("[AutoUpdater] Undetectable mode: Skipping auto check (manual button still works)");
+      } else if (app.isPackaged && !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) {
+        // Every release has this file (electron-builder writes it for the
+        // installer, zip and dmg targets); a copy packed with the "dir" target
+        // has not, and the check could only fail (28 errors of 3 copies in two
+        // days, 2026-12-28). The manual button still says so.
+        console.log("[AutoUpdater] No app-update.yml, so not a release: Skipping auto check");
+        accountEvents.reportUpdateCheck('no_update_file');
       } else {
         autoUpdater.checkForUpdatesAndNotify().catch(err => {
           console.error("[AutoUpdater] Failed to check for updates:", err);
@@ -12471,6 +12479,18 @@ if (!gotSingleInstanceLock) {
   process.exit(0);
 }
 
+// Windows: Electron ends the app before its first window when the sandbox may
+// not read the install folder; the missing permission is added first
+// (utils/installDirAccess.ts). After the lock: a second instance never gets ready.
+const installDirInput = (): InstallDirInput => ({
+  platform: process.platform,
+  packaged: app.isPackaged,
+  installDir: path.dirname(process.execPath),
+  userDataDir: app.getPath('userData'),
+  version: app.getVersion(),
+});
+repairInstallDirAccess({ ...installDirInput(), log: (line) => console.warn(line) });
+
 // Native crashes write a minidump from here on, in every process; the app reads
 // each one at its next scan and reports a content-free summary
 // (diagnostics/crashReports.ts). After the lock, so a second instance that
@@ -12756,6 +12776,7 @@ async function initializeApp() {
     electron: process.versions.electron,
   })
   logStartupPhase('after-app-whenReady', { userData: app.getPath('userData') });
+  noteStartedFrom(installDirInput());
 
   // 2a-verify. Context OS flag-parity assertion (2026-07-14 real-app
   // source-switch repair): no-op unless NATIVELY_VERIFICATION_MODE=1 is
@@ -14165,6 +14186,9 @@ if (process.env.THINKING_MATRIX === '1') {
         if (app.dock) app.dock.show();  // app.dock is macOS-only (undefined elsewhere); darwin gated at 8080
       }
     }
+
+    // A window whose page was ended from outside is up and empty, and counts as visible.
+    appState.getWindowHelper().reviveDeadPages()
 
     // If no window exists, create it
     if (appState.getMainWindow() === null) {

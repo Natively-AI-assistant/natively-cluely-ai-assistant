@@ -3914,11 +3914,12 @@
       "fields": {
         "result": {
           "type": "string",
-          "meaning": "'available' (a newer version was found; update_downloaded follows when it is downloaded), 'none' (up to date, or the feed offered an older or equal version), 'error'.",
+          "meaning": "'available' (a newer version was found; update_downloaded follows when it is downloaded), 'none' (up to date, or the feed offered an older or equal version), 'error', 'no_update_file' (a copy built by hand, without app-update.yml: no check was made at launch).",
           "values": [
             "available",
             "none",
-            "error"
+            "error",
+            "no_update_file"
           ]
         }
       }

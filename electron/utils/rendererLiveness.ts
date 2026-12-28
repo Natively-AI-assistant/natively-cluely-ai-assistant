@@ -69,6 +69,30 @@ export function onRendererGone(
   });
 }
 
+type RevivableWindow = Pick<RendererBackedWindowLike, 'isDestroyed'> & {
+  webContents: Pick<RendererBackedWindowLike['webContents'], 'isDestroyed' | 'isCrashed'> & { reloadIgnoringCache(): void };
+};
+
+/**
+ * Loads the page again in every window whose renderer is gone. Returns how many.
+ *
+ * For the moment the USER opens or shows the app. A renderer that crashed is
+ * reloaded by main.ts at once; one that was ended from outside (Task Manager,
+ * `kill`) is not, on purpose, and its window stayed empty however often the
+ * app was opened again (three 3.3.3 installs, 2026-12-27).
+ */
+export function revivePages(wins: readonly (RevivableWindow | null | undefined)[]): number {
+  let revived = 0;
+  for (const win of wins) {
+    try {
+      if (!win || win.isDestroyed() || win.webContents.isDestroyed() || !win.webContents.isCrashed()) continue;
+      win.webContents.reloadIgnoringCache();
+      revived++;
+    } catch { /* torn down between the reads: nothing to bring back */ }
+  }
+  return revived;
+}
+
 /** Replacements allowed inside the rolling window: main.ts's reload limits. */
 export const RESPAWN_MAX = 3;
 export const RESPAWN_WINDOW_MS = 60_000;

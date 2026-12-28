@@ -30,7 +30,8 @@ export const LICENCE_PROVIDERS = ['dodo', 'gumroad', 'none']
 export const LICENCE_RESULTS = ['valid', 'invalid', 'expired', 'hwid_mismatch', 'network_error', 'not_found', 'unreadable', 'unavailable']
 export const NETWORK_CAUSES = ['dns', 'timeout', 'tls', 'refused', 'reset', 'proxy', 'http_429', 'http_5xx', 'other']
 export const QUOTA_RESOURCES = ['ai', 'voice', 'knowledge', 'research', 'other']
-export const UPDATE_CHECK_RESULTS = ['available', 'none', 'error']
+// 'no_update_file': a copy built by hand, without the file that says where updates come from. No check was made.
+export const UPDATE_CHECK_RESULTS = ['available', 'none', 'error', 'no_update_file']
 /** quota_exhausted: at most one per resource in this long. */
 export const QUOTA_GAP_MS = 60 * 60 * 1000
 
