@@ -566,7 +566,8 @@
 /* A banner that is waiting on something (transcription reconnecting): the
    caller puts this on its refresh icon. */
 .ov-banner-spin {
-  animation: ov-banner-spin 1400ms linear infinite;       /* --ease-linear: spinner */
+  /* 12 steps: a smooth turn redraws the see-through overlay 60 times a second (34 % of a core on Windows, 7 % so). */
+  animation: ov-banner-spin 1400ms steps(12) infinite;
 }
 @keyframes ov-banner-spin {
   to { transform: rotate(360deg); }
