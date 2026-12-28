@@ -19,6 +19,7 @@ walk(path.join(ROOT, 'src')); if (fs.existsSync(path.join(ROOT, 'premium/src')))
 const ui = files.map((f) => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')).join('\n');
 const all = (re) => new Set([...ui.matchAll(re)].map((m) => m[1]));
 const markup = paletteMarkup({ photo: 'photo.jpg', picture: 'picture.png' });
+const source = fs.readFileSync(path.resolve(import.meta.dirname, '../effectPalette.ts'), 'utf8');
 
 test('every blend mode of the interface is in the palette', () => {
   const used = all(/mix-?[bB]lend-?[mM]ode:\s*['"]?([a-z-]+)/g); used.delete('normal'); used.delete('var');
@@ -113,6 +114,38 @@ test('a masked band with noise on it, between two pixels and turned', () => {
 // The glow under the pointer in every glass button (.lg-lens): eight frames at the first one touched.
 test('a glow that fades inside a pill of glass', () => {
   assert.match(markup, /overflow:hidden;backdrop-filter:blur\([^"]*"><i style="will-change:opacity;opacity:\.5;border-radius:inherit;background:radial-gradient/);
+});
+
+// Every card, guide step, the notepad, a past meeting and the light theme, each opened once on an empty store: 87 frames.
+test('refracting glass: three bent channels put together again, with its map set once it is on the page', () => {
+  assert.match(markup, /<filter id="fx-bend"[^>]*><feImage[^>]*result="map"[^>]*><\/feImage>(<feDisplacementMap [^>]*><\/feDisplacementMap><feColorMatrix [^>]*><\/feColorMatrix>){3}<feBlend [^>]*><\/feBlend><feBlend [^>]*><\/feBlend><feGaussianBlur /);
+  assert.match(markup, /backdrop-filter:url\(#fx-bend\) saturate/);
+  assert.match(markup, /<svg style="position:absolute;inset:0;width:100%;height:100%;opacity:0"><filter id="fx-bend"/, 'the map takes its size from this drawing: at no size it is empty and nothing is bent');
+  assert.equal(markup.match(/backdrop-filter:url\(#fx-bend\)/g).length, 2, 'at rest, and a little smaller as a page comes in');
+  assert.match(source, /querySelector\('feImage'\)\?\.setAttribute\('href', BEND_MAP\)/, 'a map that is there from the start is never drawn');
+});
+
+test('small blurs and shadows in a box that is squeezed one way, as a card is while it pours', () => {
+  assert.match(markup, /transform:scale\(1,\.6\);filter:blur\(\.25px\)/);
+  assert.match(markup, /transform:scale\(1,\.6\)"><i style="border-radius:50%;box-shadow:0 1px \.5px/);
+});
+
+test('hairline inner shadows of a tiny box, a light layer, a filter in a filter, a photo between two pixels', () => {
+  for (const part of ['inset 0 0 .5px #000', 'inset 0 0 .15px #000', 'mix-blend-mode:plus-lighter', 'filter:brightness(1.1) blur(3px)', 'width="16" height="8" style="transform:translate(.3px,.4px)"']) assert.ok(markup.includes(part), part);
+});
+
+test('drawn over what is there: a faint spot in a round clip, a photo in round corners, a drawing in gradients, text in a round clip', () => {
+  const twice = markup.slice(markup.indexOf('fx-touch'), markup.indexOf('contain:strict', markup.indexOf('fx-touch')));
+  assert.match(twice, /overflow:hidden"><i style="inset:3px -6px -6px 3px;border-radius:50%;opacity:\.5;background:radial-gradient/);
+  assert.match(twice, /border-radius:5px;background:url\(photo\.jpg\)/);
+  assert.match(twice, /<path d="M2 2L18 3L12 10Z" fill="url\(#fx-l\)"\/><path [^>]*stroke="url\(#fx-l\)"/);
+  assert.match(twice, /overflow:hidden"><b style="color:#89a;position:absolute;left:-3px/);
+});
+
+test('on a canvas: light added to light in a spot, in a circle and along a line, and a photo in a round clip', () => {
+  const light = source.slice(source.indexOf("x.globalCompositeOperation = 'lighter'"), source.indexOf("x.globalCompositeOperation = 'source-over'"));
+  for (const part of ['x.fillStyle = spot', 'x.fillRect(', 'x.stroke()']) assert.ok(light.includes(part), part);
+  assert.match(markup, /border-radius:6px;overflow:hidden"><b style="position:absolute;inset:3px -6px -6px 3px;border-radius:4px;background:url\(photo\.jpg\)/, 'cut by the frame on two sides only: a photo that covers its frame is drawn as the frame, by another program');
 });
 
 // The plans' backdrop is WebGL: its shader is built once per Mac as well, 187 ms at the click on Unlock Pro.
