@@ -35,7 +35,6 @@ import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
 import { APPLE_SILICON_NOTICE_DELAY_MS, maybeShowAppleSiliconNotice } from "./utils/appleSiliconNotice"
 import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, GpuCrashLoopDetector, isProcessCrashReason, recordGpuFallback, type GpuFallbackReason, type GpuRecordOutcome } from "./utils/gpuFallback"
 import { noteStartedFrom, repairInstallDirAccess, type InstallDirInput } from "./utils/installDirAccess"
-import { hasLiveRenderer } from "./utils/rendererLiveness"
 import { createWindowlessMeetingWatch } from "./utils/windowlessMeeting"
 import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
 import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate } from "./diagnostics/crashReportsCore.mjs"
@@ -14286,9 +14285,9 @@ if (process.env.THINKING_MATRIX === '1') {
     console.warn('[main] render-process-gone:', details);
     // renderer_gone: the window's ?window= name, the reason, the exit code. Never throws.
     tellRendererGone(urlNow, details);
-    appState.windowlessMeeting.pageGone();
     // A crash left a dump: read it once it is written (diagnostics/crashReports.ts).
     if (isProcessCrashReason(details?.reason)) scheduleCrashScan(20_000);
+    appState.windowlessMeeting.pageGone();
 
     // RECOVERY (2026-07-10): a renderer crash (e.g. the Fontations font trap on
     // macOS 26/27 — see the disable-features mitigation at top-of-module) kills
