@@ -330,12 +330,14 @@ export const GenieModal: React.FC<GenieModalProps> = ({
             opacity: scrim,
             willChange: 'opacity', // its own layer: faded, not drawn anew with the page on every frame
             // While the card drains away the app behind it is already live again,
-            // and while the card is only being drawn, unseen, it still is.
+            // and while the card is only being drawn, unseen, it still is. Opened
+            // by a click it is not: the dim is the answer to that click, and takes
+            // a second one without closing a card nobody has seen.
             // Otherwise the host's own class decides (Settings' opacity preview
             // turns pointer events off on the scrim).
-            ...(closing || drawing ? { pointerEvents: 'none' } : null),
+            ...(closing || (drawing && !answersClick) ? { pointerEvents: 'none' } : null),
           } as MotionStyle}
-          onClick={e => { if (e.target === e.currentTarget && !closing) onBackdropClick?.(); }}
+          onClick={e => { if (e.target === e.currentTarget && !closing && !drawing) onBackdropClick?.(); }}
         />
       )}
       {/* The card's layer: clicks outside the card fall through to the dim,

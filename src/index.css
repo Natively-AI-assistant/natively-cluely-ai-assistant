@@ -3627,6 +3627,13 @@ body {
   to   { opacity: 1; }
 }
 
+/* A still copy of a popup card, drawn once for its picture (cardPicture.ts): what
+   fades or slides in on the card would start anew in the copy, from nothing. */
+.genie-still, .genie-still *, .genie-still *::before, .genie-still *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
 .natively-reveal-block-fade {
   animation: reveal-block-in 140ms ease forwards;
 }

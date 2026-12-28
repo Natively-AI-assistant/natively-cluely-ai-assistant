@@ -165,6 +165,16 @@ const ARROW_INSET = 24;
 
 // --- Component ---
 
+/** The gold light behind a premium slide. */
+const PREMIUM_GLOW = (
+    <div
+        className="w-[200px] h-[200px] rounded-full blur-[60px]"
+        style={{
+            background: 'radial-gradient(circle, rgba(255, 215, 0, 0.15) 0%, rgba(255, 215, 0, 0) 70%)',
+        }}
+    />
+);
+
 export const FeatureSpotlight: React.FC<{
     /** The launcher's Christmas theme: the card's artwork becomes the fir clearing. */
     festive?: boolean;
@@ -326,22 +336,25 @@ export const FeatureSpotlight: React.FC<{
                             transition={{ duration: 0.8 }}
                             className="absolute inset-0 z-[-1] flex items-center justify-center pointer-events-none"
                         >
-                            <div
-                                className="w-[200px] h-[200px] rounded-full blur-[60px]"
-                                style={{
-                                    background: 'radial-gradient(circle, rgba(255, 215, 0, 0.15) 0%, rgba(255, 215, 0, 0) 70%)',
-                                }}
-                            />
+                            {PREMIUM_GLOW}
                         </motion.div>
                     )}
                 </AnimatePresence>
+                {/* On the first slide it is there, too faint to see: the first blur on a
+                    computer takes the graphics process 130 ms to make ready, and that
+                    stood in the middle of the first change of slides. */}
+                {currentIndex === 0 && !isPremium && (
+                    <div aria-hidden className="absolute inset-0 z-[-1] flex items-center justify-center pointer-events-none" style={{ opacity: 0.001, willChange: 'opacity' }}>
+                        {PREMIUM_GLOW}
+                    </div>
+                )}
 
                 <AnimatePresence initial={false}>
                     <motion.div
                         key={currentFeature.id}
-                        initial={{ opacity: 0, scale: 0.95 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 1.05 }}
+                        initial={{ opacity: 0, transform: 'scale(0.95)' }}
+                        animate={{ opacity: 1, transform: 'scale(1)' }}
+                        exit={{ opacity: 0, transform: 'scale(1.05)' }}
                         transition={{
                             duration: 0.5,
                             ease: [0.16, 1, 0.3, 1] // Apple ease

@@ -111,6 +111,19 @@ test('a short calm can be asked for', () => {
   assert.equal(done, 1);
 });
 
+test('quiet frames count only once everything has been put on the page; the cap holds all the same', (t) => {
+  let shown = false, done = 0; whenDrawn(() => done++, 1200, { shown: () => shown });
+  for (let ms = 0; ms < 3 * CALM_MS; ms += 16) frame(16);
+  assert.equal(done, 0);
+  shown = true;
+  for (let ms = 0; ms < CALM_MS; ms += 16) { assert.equal(done, 0); frame(16); }
+  frame(16);
+  assert.equal(done, 1);
+  let never = 0; whenDrawn(() => never++, 1200, { shown: () => false });
+  t.mock.timers.tick(1200);
+  assert.equal(never, 1);
+});
+
 test('cancelled: never done, nothing left running', (t) => {
   let done = 0; const cancel = whenDrawn(() => done++);
   frame(16); cancel();
