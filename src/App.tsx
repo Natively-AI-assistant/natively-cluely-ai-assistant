@@ -11,6 +11,7 @@ import StartupSequence from "./components/StartupSequence"
 import { EXIT_MS, LAUNCHER_FADE_UP_MS, landingEndsMs, launcherLanding } from "./components/startup/splashTimeline"
 import { DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS, SCREEN_POSE_CALM_MS, SCREEN_SETTLE_MS, whenDrawn } from "./lib/whenDrawn"
 import { drawnHere } from "./lib/drawnHere"
+import { markJustLoaded } from "./lib/justLoaded"
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
 import MeetingOfferToast from "./components/MeetingOfferToast"
@@ -88,6 +89,7 @@ const CropperWindow = React.lazy(() => import('./components/Cropper'))
 const loadNativelyInterface = () => import('./components/NativelyInterface')
 const NativelyInterface = React.lazy(loadNativelyInterface)
 if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('window') === 'overlay') {
+  markJustLoaded(document.documentElement, window.electronAPI?.onSessionReset);
   void loadNativelyInterface().catch(() => { /* surfaced by the lazy boundary on render */ })
 }
 

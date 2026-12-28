@@ -550,6 +550,12 @@
   }
 }
 
+/* There from the beginning, in a window nobody sees yet: it does not come in, it is there
+   (lib/justLoaded.ts). */
+[data-just-loaded] :is(.ov-banner, .ov-banner *) {
+  transition: none !important;
+}
+
 .ov-banner-mark-icon {
   transition:
     transform var(--ovb-pop-dur) var(--ovb-pop-ease),
