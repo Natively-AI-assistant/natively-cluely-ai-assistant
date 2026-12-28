@@ -42,8 +42,10 @@ function idToken(claims) {
  * timer for anything within 24h, and that timer would hold the test process
  * open until it fired.
  */
+// One clock for all: the same meeting made twice, a millisecond apart, would be two meetings.
+const MADE_AT = Date.now();
 function gEvent(id, inMins, extra = {}) {
-    const start = new Date(Date.now() + (25 * 60 + inMins) * 60_000);
+    const start = new Date(MADE_AT + (25 * 60 + inMins) * 60_000);
     const end = new Date(start.getTime() + 30 * 60_000);
     return { id, summary: id, start: { dateTime: start.toISOString() }, end: { dateTime: end.toISOString() }, ...extra };
 }
