@@ -14,8 +14,8 @@ A smaller and steadier app: less than half the size on disk, live text that come
 ### Changed
 
 - **Installed size** — 722 MB instead of 1,949 MB on a Mac, 869 MB instead of 2,887 MB on Windows. The packages name the built files the app opens and leave out native libraries of other systems and processors, and on Windows the CUDA and Vulkan builds of llama.cpp that the app could not use.
-- **Start** — main.js ships with its V8 code cache, and the main process loads only what a start needs. On a GitHub Windows machine the launcher is ready in 2,502 ms instead of 3,346 (median of 6).
-- **First start** — the overlay's pages load once the launcher stands, or at once when a meeting starts, and the splash waits until the graphics process has built what the launcher is drawn with. On an M4 with nothing built yet the landing missed 81 screen ticks in 3.3.3 and none now. The logo rests about 4 seconds on that one start, and the splash leaves about 0.25 seconds later on the others. Measured on macOS only.
+- **Start** — main.js ships with its V8 code cache, and the main process loads only what a start needs. On a GitHub Windows machine the launcher is ready in 3,314 ms instead of 4,110 (median of 6).
+- **First start** — the overlay's pages load once the launcher stands, or at once when a meeting starts, and the splash waits until the graphics process has built what the launcher is drawn with. On an M4 with nothing built yet the landing missed 81 screen ticks in 3.3.3 and none now. The logo rests about 4 seconds on that one start; on the others this costs about 0.25 seconds of the quicker start above. Measured on macOS only.
 - **On-device models** — give their memory back after indexing and after the 15-minute unload; a reranker that is not used is unloaded.
 - **Apple Speech** — offered only on macOS 26 or later.
 
