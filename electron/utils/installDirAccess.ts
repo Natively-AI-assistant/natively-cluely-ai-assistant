@@ -17,9 +17,12 @@
  * and run for ALL APPLICATION PACKAGES, which Program Files has by default.
  *
  * Looking takes a run of icacls, so it is skipped after a start from the same
- * folder and version that got past Electron's check. The note of that is taken
- * away at every start and written again once Electron is ready: a start that
- * ended in between is looked into by the next one.
+ * folder and version that got past Electron's check, as long as the file has
+ * not changed since: Windows moves its change time with its permissions, also
+ * for an entry it inherits. Without that a folder that was fine yesterday cost
+ * the user one start that opened nothing. The note is also taken away at every
+ * start and written again once Electron is ready: a start that ended in
+ * between is looked into by the next one.
  *
  * Windows only. macOS has no such permissions, and a run from source uses the
  * Electron of node_modules.
@@ -55,6 +58,8 @@ export interface InstallDirInput {
   installDir: string;
   userDataDir: string;
   version: string;
+  /** When icudtl.dat, or its permissions, last changed; tests pass their own. */
+  changedAt?: () => number;
 }
 
 export interface RepairInput extends InstallDirInput {
@@ -71,7 +76,10 @@ function icacls(args: string[]): void {
 }
 
 const concerns = (i: InstallDirInput): boolean => i.platform === 'win32' && i.packaged;
-const noteOf = (i: InstallDirInput): string => JSON.stringify({ dir: i.installDir, version: i.version });
+const changeTime = (i: InstallDirInput): number => fs.statSync(path.join(i.installDir, 'icudtl.dat')).ctimeMs;
+/** What a good start leaves behind. Throws when the change time cannot be read: no note then, and none believed. */
+const noteOf = (i: InstallDirInput): string => JSON.stringify({ dir: i.installDir, version: i.version, changed: i.changedAt?.() ?? changeTime(i) });
+const noteOrNone = (i: InstallDirInput): string => { try { return noteOf(i); } catch { return ''; } };
 
 /** Before Electron's own check, so before app ready. Never throws. */
 export function repairInstallDirAccess(input: RepairInput): InstallDirOutcome {
@@ -83,7 +91,7 @@ export function repairInstallDirAccess(input: RepairInput): InstallDirOutcome {
     let before = '';
     try { before = fs.readFileSync(note, 'utf8'); } catch { /* the first start, or the last one ended early */ }
     if (before) fs.rmSync(note, { force: true });
-    if (before === noteOf(input)) return 'started_before';
+    if (before && before === noteOrNone(input)) return 'started_before';
 
     const refused = (): boolean => {
       run([path.win32.join(input.installDir, 'icudtl.dat'), '/save', saved, '/q']);
