@@ -233,10 +233,10 @@ test('shortcuts: waiting for the file never holds the app up, and it ends', (t) 
   next.notifyChordsChanged = () => { chords++; };
   const looks = fs.readFileSync; let asked = 0;
   fs.readFileSync = (file, ...rest) => { if (String(file).endsWith('keybinds.json')) asked++; return looks(file, ...rest); };
-  const t0 = performance.now();
+  const waits = t.mock.method(Atomics, 'wait').mock;
   try { for (let i = 0; i < 1000; i++) t.mock.timers.tick(5000); } finally { fs.readFileSync = looks; }
   assert.equal(asked, 60, 'one look each time, for half an hour');
-  assert.ok(performance.now() - t0 < 400, 'no waiting inside');
+  assert.equal(waits.callCount(), 0, 'no waiting inside'); // the clock also counts a busy disk
   assert.equal(chords, 0);
   next.setKeybind('chat:clarify', 'CommandOrControl+Shift+6');
   held.clear();
@@ -266,9 +266,9 @@ test('shortcuts: a file that may be read but not replaced does not hold the app 
   const now = shortcuts();
   hold('renameSync', 'keybinds.json', LONG);
   now.setKeybind('chat:clarify', 'CommandOrControl+Shift+7');
-  const t0 = performance.now();
+  const waits = t.mock.method(Atomics, 'wait').mock;
   for (let i = 0; i < 3; i++) { held.clear(); hold('renameSync', 'keybinds.json', LONG); t.mock.timers.tick(30_000); }
-  assert.ok(performance.now() - t0 < 400, 'no waiting inside');
+  assert.equal(waits.callCount(), 0, 'no waiting inside'); // the clock also counts a busy disk
   held.clear();
   t.mock.timers.tick(30_000);
   assert.equal(shortcuts().getKeybind('chat:clarify'), 'CommandOrControl+Shift+7');
