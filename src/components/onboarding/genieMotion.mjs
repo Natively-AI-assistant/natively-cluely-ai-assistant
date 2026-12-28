@@ -229,11 +229,14 @@ export function genieBands(p, geom, rows) {
   const { top, bottom } = genieEdges(p, geom);
   const span = Math.max(bottom - top, 0.5);
   const cx = width / 2;
+  // Neighbours share a row: its half-width is worked out once (it is a search).
+  let lastRow = -1, lastHalf = 0;
   return rows.map(([r0, r1]) => {
     const y0 = top + (r0 / height) * span;
     const y1 = top + (r1 / height) * span;
-    const h0 = genieHalfWidthAt(p, geom, y0);
+    const h0 = r0 === lastRow ? lastHalf : genieHalfWidthAt(p, geom, y0);
     const h1 = genieHalfWidthAt(p, geom, y1);
+    lastRow = r1; lastHalf = h1;
     // Corners in the band's own frame: x from the card's left edge, y from
     // where the band sits at rest.
     const t = y0 - (geom.top + r0);
