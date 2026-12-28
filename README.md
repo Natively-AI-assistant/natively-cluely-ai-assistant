@@ -637,14 +637,16 @@ While Natively is **free for personal, educational, research, and non-commercial
   </a>
 </p>
 
-### What's New in v3.3.3 (Latest Release)
+### What's New in v3.3.4 (Latest Release)
 
-**A holiday sale and a sharper Auto Answer.** Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen. Also new: earlier answers that stay, larger overlay text, your own AI first, active window screenshots, and fixes for crashes at start-up and in meetings.
+**Smaller and steadier.** The installed app is less than half the size, live text comes back sooner after a lost connection, and the crashes reported from 3.3.3 are fixed. Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen.
 
 #### New
 
 | Feature | What it does |
 | :------ | :----------- |
+| **Less than half the size** | About 720 MB installed instead of 1.9 GB on a Mac, and about 870 MB instead of 2.9 GB on Windows. New in v3.3.4. |
+| **"I have a key"** | The card at the end of the free trial has a place for a key you already have. New in v3.3.4. |
 | **Sharper Auto Answer model** | The on-device model that decides which questions are meant for you was retrained on about 2,400 more shared meetings, and catches 84% of the real questions in our tests, up from 75%. It decides before Auto Answer starts writing, so an answer never starts from half a question. In **Settings → Intelligence**. New in v3.3.3. |
 | **Earlier answers stay** | Ask a new question in the overlay, typed or spoken, while one is still being answered, and both answers keep going. New in v3.3.3. |
 | **Text size** | Make answers, code and the transcript larger or smaller, from 12 to 20 px, in **Settings → Overlay**. An open overlay follows at once. New in v3.3.3. |
@@ -676,6 +678,10 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 #### Fixed
 
+- **Overlay crash.** The window no longer crashes when an answer appears while text is selected or the cursor is in the question box. New in v3.3.4.
+- **Starting on Windows** when other software had changed the permissions of the install folder: Natively repairs them and starts. New in v3.3.4.
+- **Live text** is back about a second after a lost connection returns, and what was said meanwhile is kept. New in v3.3.4.
+- **Meetings** no longer end early when the browser tab that opened Zoom or Teams is closed. New in v3.3.4.
 - **macOS 14.4.1.** Natively no longer closes every time a meeting starts.
 - **Starting on Windows.** Opening Natively again while it was still starting could end it with no window. It now starts normally.
 - **Undetectable on Windows.** Switching back to Detectable no longer leaves a blank white window (#847).
@@ -737,7 +743,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 </details>
 
-> 📄 [v3.3.3 release notes](docs/releases/v3.3.3.md) · [v3.3.1 release notes](docs/releases/v3.3.1.md) · [v3.3.0 release notes](docs/releases/v3.3.0.md) · [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
+> 📄 [v3.3.4 release notes](docs/releases/v3.3.4.md) · [v3.3.3 release notes](docs/releases/v3.3.3.md) · [v3.3.1 release notes](docs/releases/v3.3.1.md) · [v3.3.0 release notes](docs/releases/v3.3.0.md) · [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
 
 ## Table of Contents
 
