@@ -787,9 +787,9 @@ test('main: the auto-stop passes quiet through, and a quiet stop enters the laun
     const fs = await import('node:fs');
     const main = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../main.ts'), 'utf8');
     assert.match(main, /stopMeeting: \(reason, _detail, opts\) => \{[\s\S]{0,300}this\.endMeeting\(\{ quiet: opts\?\.quiet === true \}\)/);
-    assert.match(main, /public endMeeting\(opts\?: \{ quiet\?: boolean \}\): Promise<void> \{\s*return this\._meetingLifecycle\.stop\(\(\) => this\.endMeetingTransition\(opts\)\);/);
+    assert.match(main, /public endMeeting\(opts\?: \{ quiet\?: boolean; windowless\?: boolean \}\): Promise<void> \{\s*return this\._meetingLifecycle\.stop\(\(\) => this\.endMeetingTransition\(opts\)\);/);
     assert.match(main, /let quietStop = opts\?\.quiet === true && this\.isUndetectable;\s*if \(quietStop && !this\.windowHelper\.canRestoreWithToggleShortcut\(\)\) \{\s*quietStop = false;/, 'no working Show/Hide shortcut: show the launcher as before (no tray or Dock under Undetectable)');
     const wh = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../WindowHelper.ts'), 'utf8');
     assert.match(wh, /public canRestoreWithToggleShortcut\(\): boolean \{[\s\S]{0,200}probeAccelerator\(toggle, \(acc\) => globalShortcut\.isRegistered\(acc\)\) === 'alive'/);
-    assert.match(main, /setWindowMode\('launcher', this\.isUndetectable \? true : undefined, \{ hidden: quietStop \|\| this\.notesWindowHelper\.isVisible\(\) \}\)/);
+    assert.match(main, /setWindowMode\('launcher', this\.isUndetectable \? true : undefined, \{ hidden: quietStop \|\| opts\?\.windowless === true \|\| this\.notesWindowHelper\.isVisible\(\) \}\)/);
 });
