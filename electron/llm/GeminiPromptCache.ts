@@ -2,231 +2,141 @@ import crypto from 'crypto';
 import type { GoogleGenAI } from '@google/genai';
 
 /**
- * Process-local manager for Gemini explicit context caches (caches.create).
+ * Paid caches of system prompts at Google (`caches.create`), for the prompts that are worth one.
  *
- * Why this exists:
- *   System prompts in this app are 1.7K-3.7K tokens and reused turn-after-turn
- *   for the same session. Passing them as `systemInstruction` on every request
- *   re-bills the input tokens. An explicit cache stores the prompt once
- *   server-side and bills cached-token rates (currently ~10× cheaper) for
- *   subsequent requests.
+ * What Google does by itself (docs read 2026-12-29): a request that begins like an earlier
+ * one (from 4,096 tokens on Gemini 3 and 4, from 2,048 on 2.5) pays a tenth for that part,
+ * at no charge and with no promise. A cache made here is a promise, and is paid for: the
+ * prompt once at full price, and storage, for an hour as much as sending it 1.33 times
+ * (Flash) or 2.25 times (3.1 Pro). So:
+ *   - a prompt gets one when it comes back within a quarter of an hour, not at first sight.
+ *     4 of 7 made in a recorded session of 20 questions were never read;
+ *   - it is kept for a quarter of an hour, and longer only while it is in use;
+ *   - Gemini 4 has none, and shorter prompts are refused: neither is asked for.
+ * The two recorded sessions cost 25 to 35 % less than with a cache for every prompt.
  *
- * Lifecycle:
- *   - Keyed by sha1(model + systemPrompt). Same prompt + same model → same cache.
- *   - TTL is `CACHE_TTL_SECONDS`. On near-expiry (< RENEWAL_WINDOW_MS remaining),
- *     transparently re-create on the next `getOrCreate` call.
- *   - In-flight creations are deduped: concurrent callers for the same key
- *     await the same Promise.
- *   - The Gemini SDK does not surface listCaches in a session-portable way,
- *     so caches we don't know about (from a previous process) are NOT reused —
- *     they expire on the server (1h default) and we create fresh ones. The
- *     storage-hour cost of that orphan window is < a single uncached request.
- *
- * Failure mode:
- *   getOrCreate() returns null on any error (too-small input, model
- *   incompatibility, transient API failure, missing client). The caller MUST
- *   fall back to passing `systemInstruction` directly. Never throw upward.
- *
- * Eviction:
- *   No explicit delete — server-side TTL handles it. The in-memory entry is
- *   cleared lazily when we detect a stale name (e.g. a `cachedContent` error
- *   from generateContent → call `invalidate(name)` from the catch site).
+ * No question ever waits for any of this: making and extending happen beside it, and it is
+ * sent with the prompt itself until the cache is there. When the server no longer knows a
+ * name, the caller drops it with `invalidate(name)` and sends the prompt.
  */
 
-interface CacheEntry {
-  /** Server-side resource name, e.g. "cachedContents/abc123". */
-  name: string;
-  /** Wall-clock ms at which we treat the cache as expired client-side. */
-  expiresAt: number;
+interface Entry {
+  /** e.g. "cachedContents/abc123"; null: only seen, or being made. */
+  name: string | null;
+  /** When the name stops being used. */
+  until: number;
+  /** From when on the next use asks for more time; Infinity while that is asked for, and after it failed. */
+  extendAt: number;
+  /** The last question with this prompt. */
+  seenAt: number;
+  /** Not before this moment is a cache asked for (it is being made, or was refused). */
+  makeAt: number;
 }
 
-/**
- * Minimum prompt size to attempt caching, in characters.
- *
- * Gemini explicit caching has a per-model minimum input token count:
- *   - gemini-2.0+ / 3.x: 1024 tokens
- *   - gemini-1.5: 32,768 tokens
- *
- * The codebase uses gemini-3.1 models exclusively; the 1024-token floor
- * applies. 4096 chars is a conservative proxy (≈1024 tokens at 4 chars/tok);
- * a tighter bound rejects prompts that would be borderline. Bumping to 4500
- * leaves a safety margin so we don't waste an API round-trip on
- * INVALID_ARGUMENT.
- */
-const MIN_PROMPT_CHARS = 4500;
+const KEPT_MS = 15 * 60_000;
+/** The server counts from its own moment of making it: a name is not used in its last seconds. */
+const MARGIN_MS = 30_000;
+/** With less than this left, a use asks for the full time again. */
+const EXTEND_BELOW_MS = 5 * 60_000;
+const REFUSED_MS = 5 * 60_000;
+const TTL = `${KEPT_MS / 1000}s`;
 
-/** Server-side TTL we request. 1 hour matches Gemini's default. */
-const CACHE_TTL_SECONDS = 3600;
-
-/** When < this many ms remain on a cache, treat it as expired and recreate. */
-const RENEWAL_WINDOW_MS = 5 * 60 * 1000;
+/** Characters below which a prompt may have fewer tokens than the model keeps (4.5 to a token); Infinity: no paid caches. */
+function minimumChars(model: string): number {
+  if (/^gemini-3(?:\.\d+)?(?:-|$)/.test(model)) return 4096 * 4.5;
+  if (/^gemini-2\.5(?:-|$)/.test(model)) return 2048 * 4.5;
+  return Infinity;
+}
 
 export class GeminiPromptCache {
-  private entries = new Map<string, CacheEntry>();
-  /** In-flight creation promises keyed by hash — for dedupe under concurrency. */
-  private inflight = new Map<string, Promise<string | null>>();
+  private entries = new Map<string, Entry>();
 
   /**
-   * Return the cache resource name for (model, systemPrompt), creating it if
-   * absent or near-expired. Returns null when caching is not viable —
-   * callers must fall back to passing `systemInstruction` directly.
+   * The name of a live cache for this prompt, at once, or null: then the caller sends the
+   * prompt itself. Whatever has to be made or extended is started beside the question.
    */
-  async getOrCreate(
-    client: GoogleGenAI,
-    model: string,
-    systemPrompt: string
-  ): Promise<string | null> {
-    if (!systemPrompt || systemPrompt.length < MIN_PROMPT_CHARS) return null;
+  getCachedOrWarmInBackground(client: GoogleGenAI, model: string, systemPrompt: string): string | null {
+    if (!systemPrompt || systemPrompt.length < minimumChars(model)) return null;
 
-    const key = this.hashKey(model, systemPrompt);
+    const key = crypto.createHash('sha1').update(model).update('\0').update(systemPrompt).digest('hex');
     const now = Date.now();
-
-    const existing = this.entries.get(key);
-    if (existing) {
-      // Sentinel from a previous failure — still in cooldown, skip retry.
-      if (!existing.name && existing.expiresAt > now) return null;
-      // Live cache, still far enough from expiry.
-      if (existing.name && existing.expiresAt - now > RENEWAL_WINDOW_MS) {
-        return existing.name;
-      }
+    const entry = this.entries.get(key);
+    if (!entry || now - entry.seenAt >= KEPT_MS) {
+      this.forgetUnused(now);
+      this.entries.set(key, { name: null, until: 0, extendAt: Infinity, seenAt: now, makeAt: 0 });
+      return null;
     }
-
-    // Dedupe concurrent creates for the same key.
-    const pending = this.inflight.get(key);
-    if (pending) return pending;
-
-    const creation = this.create(client, model, systemPrompt, key).finally(() => {
-      this.inflight.delete(key);
-    });
-    this.inflight.set(key, creation);
-    return creation;
-  }
-
-  /**
-   * NON-BLOCKING variant for the latency-critical streaming path.
-   *
-   * Returns an already-live cache name SYNCHRONOUSLY if one exists (cache hit).
-   * On a MISS it returns null immediately and kicks off `create()` in the
-   * BACKGROUND so the cache is warm for the NEXT request — the current request
-   * uses `systemInstruction` directly and is not blocked on the (multi-second)
-   * `caches.create` round-trip. This is the fix for "first token blocked 2.4s on
-   * cache create": the create cost moves off the hot path entirely.
-   *
-   * Use this on streaming/first-token paths. Use getOrCreate() only where you
-   * intend to PAY the create cost up front (e.g. an explicit prewarm).
-   */
-  getCachedOrWarmInBackground(
-    client: GoogleGenAI,
-    model: string,
-    systemPrompt: string
-  ): string | null {
-    if (!systemPrompt || systemPrompt.length < MIN_PROMPT_CHARS) return null;
-
-    const key = this.hashKey(model, systemPrompt);
-    const now = Date.now();
-    const existing = this.entries.get(key);
-
-    if (existing) {
-      // Failure sentinel still in cooldown — don't retry, don't warm.
-      if (!existing.name && existing.expiresAt > now) return null;
-      // Live cache, comfortably before expiry — synchronous hit.
-      if (existing.name && existing.expiresAt - now > RENEWAL_WINDOW_MS) {
-        return existing.name;
-      }
+    entry.seenAt = now;
+    if (entry.name && now < entry.until) {
+      if (now >= entry.extendAt) void this.extend(client, entry);
+      return entry.name;
     }
-
-    // Miss (or near-expiry): warm in the background, don't block this request.
-    if (!this.inflight.has(key)) {
-      const creation = this.create(client, model, systemPrompt, key).finally(() => {
-        this.inflight.delete(key);
-      });
-      this.inflight.set(key, creation);
-      // Swallow — this is fire-and-forget; the create() body logs on failure.
-      creation.catch(() => {});
-    }
+    if (now >= entry.makeAt) void this.make(client, model, systemPrompt, entry);
     return null;
   }
 
-  /**
-   * Drop a stale entry when the server reports the cache no longer exists
-   * (e.g. expired between our last use and now). Safe to call with any name.
-   */
+  /** Drops a name the server no longer knows. */
   invalidate(name: string): void {
-    for (const [k, v] of this.entries) {
-      if (v.name === name) {
-        this.entries.delete(k);
-        return;
-      }
+    for (const [key, entry] of this.entries) {
+      if (entry.name === name) this.entries.delete(key);
     }
   }
 
-  /**
-   * Drop every entry. Call this when the Gemini API key changes — cache
-   * resource names are scoped to the project/key that created them, so a
-   * key swap makes all in-memory names invalid (they'd fail with NOT_FOUND
-   * or PERMISSION_DENIED on reuse). Clearing forces a fresh create under the
-   * new key on the next request instead of one wasted failing round-trip.
-   */
+  /** Drops every name: they belong to the key (project) that made them. */
   clear(): void {
     this.entries.clear();
-    this.inflight.clear();
   }
 
-  /** For diagnostics. */
+  /** How many prompts are remembered. */
   size(): number {
     return this.entries.size;
   }
 
-  private async create(
-    client: GoogleGenAI,
-    model: string,
-    systemPrompt: string,
-    key: string
-  ): Promise<string | null> {
-    try {
-      // Gemini requires both `contents` AND `systemInstruction` to have non-empty
-      // bodies. We use a one-token placeholder for contents so the entire prompt
-      // sits in `systemInstruction` (which is what we want to cache).
-      const response: any = await (client as any).caches.create({
-        model,
-        config: {
-          contents: [{ role: 'user', parts: [{ text: '_' }] }],
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          ttl: `${CACHE_TTL_SECONDS}s`,
-          displayName: `natively-sys-${key.slice(0, 8)}`,
-        },
-      });
-      const name: string | undefined = response?.name;
-      if (!name) {
-        console.warn('[GeminiPromptCache] caches.create returned no name; skipping cache');
-        return null;
-      }
-      this.entries.set(key, {
-        name,
-        expiresAt: Date.now() + CACHE_TTL_SECONDS * 1000,
-      });
-      console.log(`[GeminiPromptCache] created ${name} for model=${model} (${systemPrompt.length} chars)`);
-      return name;
-    } catch (err: any) {
-      // Non-fatal. Common reasons: prompt below model minimum, model doesn't
-      // support caching, transient 5xx. We log once and fall back to
-      // systemInstruction on every subsequent call for this key until the
-      // process restarts — there's no value in retrying create on every turn
-      // when the underlying constraint is structural.
-      console.warn(
-        `[GeminiPromptCache] caches.create failed for model=${model}: ${err?.message || err}. ` +
-        `Falling back to systemInstruction.`
-      );
-      // Mark as failed for a short cooldown by stashing a sentinel entry.
-      this.entries.set(key, {
-        name: '',
-        expiresAt: Date.now() + 5 * 60 * 1000, // 5min cooldown before retrying create
-      });
-      return null;
+  private forgetUnused(now: number): void {
+    for (const [key, entry] of this.entries) {
+      if (now - entry.seenAt >= KEPT_MS) this.entries.delete(key);
     }
   }
 
-  private hashKey(model: string, systemPrompt: string): string {
-    return crypto.createHash('sha1').update(model).update('\0').update(systemPrompt).digest('hex');
+  private lasts(entry: Entry): void {
+    entry.until = Date.now() + KEPT_MS - MARGIN_MS;
+    entry.extendAt = Date.now() + KEPT_MS - EXTEND_BELOW_MS;
+  }
+
+  private async make(client: GoogleGenAI, model: string, systemPrompt: string, entry: Entry): Promise<void> {
+    entry.name = null;
+    entry.makeAt = Infinity;
+    try {
+      const response = await client.caches.create({
+        model,
+        config: {
+          // Google wants a non-empty body beside the prompt: one character.
+          contents: [{ role: 'user', parts: [{ text: '_' }] }],
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          ttl: TTL,
+          displayName: 'natively-sys',
+        },
+      });
+      if (!response?.name) throw new Error('no name in the answer');
+      entry.name = response.name;
+      entry.makeAt = 0;
+      this.lasts(entry);
+      console.log(`[GeminiPromptCache] created ${entry.name} for model=${model} (${systemPrompt.length} chars)`);
+    } catch (err: any) {
+      entry.makeAt = Date.now() + REFUSED_MS;
+      console.warn(`[GeminiPromptCache] caches.create failed for model=${model}: ${err?.message || err}. The prompt is sent with each question.`);
+    }
+  }
+
+  private async extend(client: GoogleGenAI, entry: Entry): Promise<void> {
+    const name = entry.name!;
+    entry.extendAt = Infinity;
+    try {
+      await client.caches.update({ name, config: { ttl: TTL } });
+      this.lasts(entry);
+    } catch (err: any) {
+      // It is used until its end, and made again if the prompt still comes back then.
+      console.warn(`[GeminiPromptCache] ${name} could not be extended: ${err?.message || err}`);
+    }
   }
 }
