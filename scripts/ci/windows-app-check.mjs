@@ -87,9 +87,9 @@ async function ownModel() {
   return { url: `http://127.0.0.1:${server.address().port}`, asked, close: () => server.close() };
 }
 
-async function startApp({ exe = EXE, profile } = {}) {
+async function startApp({ exe = EXE, profile, env } = {}) {
   const t0 = Date.now();
-  const app = spawn(exe, [`--remote-debugging-port=${PORT}`, ...(profile ? [`--user-data-dir=${profile}`] : [])], { stdio: 'ignore' });
+  const app = spawn(exe, [`--remote-debugging-port=${PORT}`, ...(profile ? [`--user-data-dir=${profile}`] : [])], { stdio: 'ignore', ...(env ? { env: { ...process.env, ...env } } : {}) });
   let ended = null;
   app.on('exit', (code, signal) => { ended = { code, signal }; });
   const pages = async () => { try { return (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).filter((t) => t.type === 'page'); } catch { return []; } };
@@ -357,6 +357,38 @@ async function earlyMeeting(name, folder) {
   return out;
 }
 
+/**
+ * PDFs added to a mode one after the other. Each is read in a thread of its own (electron/services/documentTextReader.ts):
+ * on 28 December 2026 the end of that thread ended the whole app on Windows after about one PDF in five. The test entrance
+ * (NATIVELY_E2E) takes the place of the file dialog and of Pro, which a mode needs; the reading is the app's own.
+ */
+async function documents(folder) {
+  const files = path.join(os.tmpdir(), 'natively check files');
+  fs.mkdirSync(files, { recursive: true });
+  const app = await startApp({ exe: path.join(folder, 'Natively.exe'), profile: `${folder}-documents`, env: { NATIVELY_E2E: '1', NATIVELY_E2E_REFERENCE_ROOT: files } });
+  const out = { ready: app.ready, read: 0 };
+  try {
+    await app.call('launcher', 'e2eInvoke', ['__e2e__:enable-pro', {}]);
+    const mode = await app.call('launcher', 'modesCreate', [{ name: 'Documents', templateType: 'sales' }]);
+    const modeId = mode?.mode?.id ?? mode?.id;
+    if (!modeId) throw new Error(`no mode: ${short(mode)}`);
+    for (let i = 1; i <= 20; i++) {
+      const filePath = path.join(files, `file ${i}.pdf`);
+      fs.copyFileSync(i === 1 ? 'tests/fixtures/modes/custom/seminar-presentation/seminar_real_thesis.pdf' : 'test-fixtures/profiles/p01/resume.pdf', filePath);
+      const r = await app.call('launcher', 'e2eInvoke', ['__e2e__:upload-reference-file-from-path', { modeId, filePath }], 90_000);
+      if (!r?.success || !r.file?.content?.trim()) throw new Error(`file ${i}: ${short(r)}`);
+      out.read = i;
+    }
+    await sleep(3000);
+    out.answers = await app.evaluate('launcher', 'document.body.innerText.trim().length > 5', 5000);
+  } catch (e) { out.error = String(e.message).slice(0, 200); }
+  out.ended = app.ended();
+  out.quit = out.ended ? null : (await app.quit().catch(() => null))?.code;
+  clear();
+  out.good = out.ready && out.read === 20 && out.answers === true && !out.ended && out.quit === 0;
+  return out;
+}
+
 const results = {};
 results.defender = ps('$d = Get-MpComputerStatus; "real-time protection: $($d.RealTimeProtectionEnabled), on access: $($d.OnAccessProtectionEnabled)"') || 'no answer';
 console.log(`Defender, ${results.defender}`);
@@ -373,6 +405,8 @@ results.fresh = await use('new, fresh', { expectKept: false });
 results.starts = await compareStarts(TIMED);
 results.early = { old: await earlyMeeting('old', TIMED.old), new: await earlyMeeting('new', TIMED.new) };
 console.log(`early meeting | ${JSON.stringify(results.early)}`);
+results.documents = { old: await documents(TIMED.old), new: await documents(TIMED.new) };
+console.log(`documents | ${JSON.stringify(results.documents)}`);
 results.badDays = { old: await badDays(TIMED.old), new: await badDays(TIMED.new) };
 console.log(`bad days | ${JSON.stringify(results.badDays, null, 1)}`);
 fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(results, null, 1));
@@ -392,6 +426,7 @@ const table = [
     .map(([name, of]) => `| ${name} | ${of(results.starts.old)} | ${of(results.starts.new)} |`),
   ...[['A meeting started the moment the launcher is there', (x) => `${x.good ? 'ok' : 'FAIL'}, overlay after ${x.overlayMs} ms`]]
     .map(([name, of]) => `| ${name} | ${of(results.early.old)} | ${of(results.early.new)} |`),
+  `| 20 PDFs added one after the other | ${[results.documents.old, results.documents.new].map((x) => `${x.good ? 'ok' : 'FAIL'}, ${x.read} read`).join(' | ')} |`,
   ...[['Starts from a folder with a strange permission', (x) => x.strangePermission.ready], ['Pages ended in the Task Manager are back when the app is opened again', (x) => x.endedPages.back], ['A meeting without any window ends by itself, and goes on when the app is opened in time', (x) => x.meeting?.good ?? 'no page to ask']]
     .map(([name, of]) => `| ${name} | ${of(results.badDays.old)} | ${of(results.badDays.new)} |`),
 ].join('\n');
@@ -402,6 +437,7 @@ if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_S
 const worse = names.flatMap((n) => [updated, fresh].filter((r) => r.steps[n] && !r.steps[n].ok && old.steps[n]?.ok !== false).map((r) => `${r.label}: ${n}: ${r.steps[n].value}`));
 if (!results.starts.new.allReady) worse.push('new: a start in turn did not get ready');
 if (!results.early.new.good) worse.push(`new: a meeting started the moment the launcher is there: ${JSON.stringify(results.early.new)}`);
+if (!results.documents.new.good) worse.push(`new: 20 PDFs added one after the other: ${JSON.stringify(results.documents.new)}`);
 if (!results.badDays.new.strangePermission.ready) worse.push('new: does not start from a folder with a strange permission');
 if (!results.badDays.new.meeting?.good) worse.push(`new: a meeting whose pages were ended: ${JSON.stringify(results.badDays.new.meeting)}`);
 if (!results.badDays.new.endedPages.back) worse.push('new: pages that were ended are not back when the app is opened again');
