@@ -267,8 +267,11 @@ const clear = () => { spawnSync('taskkill', ['/F', '/T', '/IM', 'Natively.exe'])
  * The install folder names one AppContainer package, as other software leaves it on %LOCALAPPDATA%: Electron ends the
  * app before its first window (electron/electron#54382). utils/installDirAccess.ts adds the permission that is missing.
  *
+ * The packaged app has one profile whatever --user-data-dir says, so good starts from the same folder come before this one.
+ *
  * All pages are ended from outside, as in the Task Manager (exit code 1, so not a crash): opening the app again has to
- * bring a page back (utils/rendererLiveness.ts, revivePages).
+ * bring a page back (utils/rendererLiveness.ts, revivePages). In a meeting, left alone, the meeting has to end by itself;
+ * with the app opened again within ten seconds it has to go on (utils/windowlessMeeting.ts, 30 s).
  */
 async function badDays(folder) {
   const exe = path.join(folder, 'Natively.exe');
@@ -286,17 +289,42 @@ async function badDays(folder) {
 
   const app = await startApp({ exe, profile });
   await sleep(5000);
-  const pageProcesses = ps("(Get-CimInstance Win32_Process -Filter \"Name='Natively.exe'\" | Where-Object { $_.CommandLine -match '--type=renderer' }).ProcessId -join ' '").split(/\s+/).filter(Boolean);
-  for (const pid of pageProcesses) spawnSync('taskkill', ['/F', '/PID', pid]);
-  await sleep(3000);
-  app.forget();
+  const endPages = async () => {
+    const pids = ps("(Get-CimInstance Win32_Process -Filter \"Name='Natively.exe'\" | Where-Object { $_.CommandLine -match '--type=renderer' }).ProcessId -join ' '").split(/\s+/).filter(Boolean);
+    for (const pid of pids) spawnSync('taskkill', ['/F', '/PID', pid]);
+    await sleep(3000);
+    app.forget();
+    return pids.length;
+  };
   const text = () => app.evaluate('launcher', 'document.body.innerText.trim().length', 4000).catch((e) => String(e.message).slice(0, 80));
+  const openAgain = async () => {
+    spawnSync(exe, [`--user-data-dir=${profile}`], { timeout: 60_000, stdio: 'ignore' }); // the running app answers this one
+    let answer;
+    for (let i = 0; i < 20; i++) { await sleep(1000); answer = await text(); if (answer > 5) break; app.forget(); }
+    return answer;
+  };
+  const pagesEnded = await endPages();
   const before = await text();
   app.forget();
-  spawnSync(exe, [`--user-data-dir=${profile}`], { timeout: 60_000, stdio: 'ignore' }); // the running app answers this one
-  let after;
-  for (let i = 0; i < 20; i++) { await sleep(1000); after = await text(); if (after > 5) break; app.forget(); }
-  out.endedPages = { ready: app.ready, pagesEnded: pageProcesses.length, stillRunning: !app.ended(), before, after, back: after > 5 };
+  const after = await openAgain();
+  out.endedPages = { ready: app.ready, pagesEnded, stillRunning: !app.ended(), before, after, back: after > 5 };
+
+  if (out.endedPages.back) { // 3.3.3 has no page left to ask
+    const inMeeting = () => app.call('launcher', 'getMeetingActive', [], 10_000).catch((e) => String(e.message).slice(0, 80));
+    await app.call('launcher', 'startMeeting', [{}]);
+    await sleep(3000);
+    const m = out.meeting = { started: await inMeeting() };
+    m.pagesEnded = await endPages();
+    await sleep(5000);
+    await openAgain();
+    await sleep(35_000);
+    m.openedInTime = await inMeeting();
+    await endPages();
+    await sleep(40_000);
+    await openAgain();
+    m.leftAlone = await inMeeting();
+    m.good = m.started === true && m.openedInTime === true && m.leftAlone === false;
+  }
   await app.quit().catch(() => {});
   clear();
   return out;
@@ -333,7 +361,7 @@ const table = [
   '', `Starts in turn, own profile each (Defender: ${results.defender})`, '', '| | 3.3.3 | new |', '|---|---|---|',
   ...[['Very first start', (x) => `${x.veryFirstMs} ms`], ['Later starts, median of 6', (x) => `${x.medianMs} ms (${x.fromMs} to ${x.toMs})`], ['Every start ready', (x) => x.allReady], ['Loading main.js', (x) => x.load || '-']]
     .map(([name, of]) => `| ${name} | ${of(results.starts.old)} | ${of(results.starts.new)} |`),
-  ...[['Starts from a folder with a strange permission', (x) => x.strangePermission.ready], ['Pages ended in the Task Manager are back when the app is opened again', (x) => x.endedPages.back]]
+  ...[['Starts from a folder with a strange permission', (x) => x.strangePermission.ready], ['Pages ended in the Task Manager are back when the app is opened again', (x) => x.endedPages.back], ['A meeting without any window ends by itself, and goes on when the app is opened in time', (x) => x.meeting?.good ?? 'no page to ask']]
     .map(([name, of]) => `| ${name} | ${of(results.badDays.old)} | ${of(results.badDays.new)} |`),
 ].join('\n');
 console.log(table);
@@ -343,6 +371,7 @@ if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_S
 const worse = names.flatMap((n) => [updated, fresh].filter((r) => r.steps[n] && !r.steps[n].ok && old.steps[n]?.ok !== false).map((r) => `${r.label}: ${n}: ${r.steps[n].value}`));
 if (!results.starts.new.allReady) worse.push('new: a start in turn did not get ready');
 if (!results.badDays.new.strangePermission.ready) worse.push('new: does not start from a folder with a strange permission');
+if (!results.badDays.new.meeting?.good) worse.push(`new: a meeting whose pages were ended: ${JSON.stringify(results.badDays.new.meeting)}`);
 if (!results.badDays.new.endedPages.back) worse.push('new: pages that were ended are not back when the app is opened again');
 if (worse.length) { console.error(`\nWorse than the released version:\n${worse.join('\n')}`); process.exit(1); }
 console.log('\nNothing that worked in the released version fails in this one.');
