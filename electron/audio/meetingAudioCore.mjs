@@ -145,6 +145,10 @@ const OURS = [
   [exactly('Capture already running'), 'already_running'],
   [exactly('Input missing', 'Failed to get consumer', 'SCK callback fired with neither content nor error', 'SCK content lock poisoned', 'SCK lock poisoned', 'SCK wait poisoned'), 'native_internal'],
   [exactly('No input device found'), 'no_input_device'],
+  // What cpal says when a microphone cannot be opened (native-module/vendor/cpal/src/error.rs), and what we say when it panics.
+  [exactly('The requested device is no longer available. For example, it has been unplugged.'), 'mic_device_gone'],
+  [exactly('The requested stream configuration is not supported by the device.', 'The requested stream type is not supported by the device.'), 'mic_config_unsupported'],
+  [exactly('the audio backend failed while opening the microphone (device removed?)'), 'mic_backend_failed'],
   [/^Microphone exposes no supported format \(need F32\/I16\/I32\)\. Default was [A-Z]\w{1,5}\.$|^Unsupported sample format: [A-Z]\w{1,5}$/, 'unsupported_format'],
   [exactly('default render device unavailable (no console or communications default)'), 'no_output_device'],
   [exactly('WASAPI init timed out after 5s (no default render device, or device busy in exclusive mode)'), 'wasapi_timeout'],
@@ -169,6 +173,7 @@ const THEIRS = [
   [/^WASAPI loopback read failed /, 'wasapi_read_failed', 'Windows stopped giving the sound of the output device'],
   [/^\[MicrophoneCapture\] CPAL error: /, 'mic_stream_error', 'the microphone stream broke'],
   [/^(?:Failed to get default input config|supported_input_configs failed): /, 'mic_config_failed', "the microphone's formats could not be read"],
+  [/^A backend-specific error has occurred: /, 'mic_open_failed', 'the system did not open the microphone'],
   [/^Failed to (?:start|pause) stream: /, 'mic_start_failed', 'the microphone did not start'],
   [/^ScreenCaptureKit stopped the system-audio stream /, 'sck_stopped', 'macOS stopped the system-audio stream'],
   [/^ScreenCaptureKit access denied: /, 'sck_access_denied', 'macOS refused access to the system audio'],
@@ -179,6 +184,8 @@ const THEIRS = [
 const HRESULT = /\b0x8[0-9A-Fa-f]{7}\b/
 const SCK_NUMBER = /^ScreenCaptureKit stopped the system-audio stream \([\w.]{1,80} code (-?\d{1,6})\)/
 const DOM_ERROR = /^\[AudioFallback\] (?:Microphone|System audio) capture failed: (NotAllowedError|NotFoundError|NotReadableError|OverconstrainedError|AbortError|SecurityError|InvalidStateError|NotSupportedError|TypeError): /
+/** cpal's fixed sentence at the end of one of ours: the microphone went away while it was being opened. */
+const DEVICE_GONE = /: The requested device is no longer available\. For example, it has been unplugged\.$/
 const LISTS_DEVICES = new Set(['input_device_not_found', 'output_device_failed'])
 
 function messageOf(err) {
@@ -200,7 +207,7 @@ export function captureErrorFields(err) {
       : /\bWASAPI init failed: /.test(whole) ? ['wasapi_init_failed', 'Windows could not open the output device']
       : ['capture_error', 'an error this version has no sentence for']
   }
-  const number = LISTS_DEVICES.has(code) || code === 'capture_error' ? undefined : DOM_ERROR.exec(whole)?.[1] ?? SCK_NUMBER.exec(said)?.[1] ?? HRESULT.exec(said)?.[0]
+  const number = LISTS_DEVICES.has(code) || code === 'capture_error' ? undefined : DOM_ERROR.exec(whole)?.[1] ?? SCK_NUMBER.exec(said)?.[1] ?? HRESULT.exec(said)?.[0] ?? (DEVICE_GONE.test(said) ? 'device_gone' : undefined)
   return {
     error_type: fields.error_type,
     error_code: code,
