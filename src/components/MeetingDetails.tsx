@@ -17,6 +17,7 @@ import { isMac } from '../utils/platformUtils';
 import EditableTextBlock from './EditableTextBlock';
 import { NativelyWordmark } from './NativelyWordmark';
 import ReactMarkdown from 'react-markdown';
+import { keepParsed } from '../lib/keptMarkdown.mjs';
 import remarkGfm from 'remark-gfm';
 import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light';
 import { vividDarkCodeTheme } from '../lib/codeTheme';
@@ -367,6 +368,8 @@ const mdComponents = {
 // surrounding text-primary body the way it does everywhere else.
 // The user's notes have no other overrides; only remote images are refused.
 const NOTES_MD_COMPONENTS = { img: MarkdownImage };
+// The page renders often; its longest text is taken apart once.
+const OVERVIEW_REMARK = [remarkGfm, keepParsed];
 
 const THESIS_MD_COMPONENTS = {
     img: MarkdownImage,
@@ -3356,7 +3359,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                 {meeting.detailedSummary?.overview && (() => { const g = revealGuard(); return (
                                 <div className={`pb-5 prose prose-sm max-w-none${g.cls}`} style={g.style} data-rw={g['data-rw']}>
                                     <ReactMarkdown
-                                        remarkPlugins={[remarkGfm]}
+                                        remarkPlugins={OVERVIEW_REMARK}
                                         components={{
                                             img: MarkdownImage,
                                             h1: ({ node, children, ...props }) => <h1 className="text-xl font-bold text-text-primary mt-4 mb-2" {...props}>{revealMarkdownChildren(children)}</h1>,
