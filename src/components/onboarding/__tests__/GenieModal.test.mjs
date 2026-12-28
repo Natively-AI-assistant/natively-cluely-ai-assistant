@@ -178,7 +178,8 @@ test('the compositor blends dense samples on one clock, eased along a gentle Bez
   // Held samples (steps) made a 60 Hz display advance one sample some frames
   // and three others; a strong ease-out crammed the pour into a few frames
   // (the top edge jumped 166 px in one frame).
-  assert.ok(hook.includes('values.map((v, i) => ({ ...key(v), offset: track.offsets[i] }));'));
+  // The keyframes themselves: genieTracks2026_12_28.test.mjs.
+  assert.ok(hook.includes('const effects = genieEffects(run, geom, rows);'));
   assert.ok(!hook.includes("easing: 'steps(1, end)'"));
   assert.ok(hook.includes('const GENIE_EASE = [0.33, 0, 0.67, 1]'));
   assert.ok(hook.includes('const GENIE_OPEN  = { duration: 0.65, ease: GENIE_EASE };'));
