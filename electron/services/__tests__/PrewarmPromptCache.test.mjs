@@ -23,7 +23,7 @@ function helper({ model = 'llama-3.3-70b-versatile', fail = false, clients = ['c
     getPromptTier: () => 'standard', resolveLocalSystemPrompt: (p) => p, injectLanguageInstruction: (p) => p,
     _claudeClient: clients.includes('claude') ? {} : null, _openaiClient: clients.includes('openai') ? {} : null,
     _client: clients.includes('gemini') ? {} : null, _groqClient: clients.includes('groq') ? {} : null,
-    geminiPromptCache: { getOrCreate: async () => { sent.push('gemini'); return null; } },
+    geminiPromptCache: { getCachedOrWarmInBackground: () => { sent.push('gemini'); return null; } },
     streamWithClaude: answer('claude'), streamWithOpenai: answer('openai'), streamWithGroq: answer('groq'), streamWithOllama: answer('ollama'),
     ...state,
   });

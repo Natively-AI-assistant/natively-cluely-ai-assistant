@@ -15307,12 +15307,10 @@ let isMultimodal = !!(imagePaths?.length);
     // CACHE BOUNDARY: static system content lives in `config.cachedContent`
     // (or `config.systemInstruction` on fallback); dynamic content stays in `contents`.
     //
-    // LATENCY (perf fix): use the NON-BLOCKING cache resolve. A cache HIT returns
-    // the name synchronously; a MISS returns null instantly and warms the cache
-    // in the BACKGROUND for the next request. This moves the multi-second
-    // `caches.create` round-trip OFF the first-token path — measured at 2.4s of
-    // dead time before any token when create ran inline. On a miss this request
-    // streams immediately with `systemInstruction` (implicit caching still helps).
+    // Never waits: a live cache is named at once, and without one the prompt itself is
+    // sent (Google keeps a repeated beginning by itself). GeminiPromptCache decides when a
+    // cache is worth its price and makes it beside the question; made in front of it, it
+    // cost 2.4 s before the first word.
     const cacheName = systemInstruction
       ? this.geminiPromptCache.getCachedOrWarmInBackground(this.client, model, systemInstruction)
       : null;
@@ -15366,7 +15364,7 @@ let isMultimodal = !!(imagePaths?.length);
       streamResult = await this.client.models.generateContentStream(request);
     } catch (err: any) {
       if (isAbortError(err)) return;
-      // The cache may have expired between getOrCreate() and this call. If we
+      // The cache may have ended between its name being given and this call. If we
       // see a cache-related error, drop the entry and retry with systemInstruction.
       const msg = String(err?.message || err);
       if (cacheName && /cached?[\s_]?content|not\s*found|expired/i.test(msg)) {
