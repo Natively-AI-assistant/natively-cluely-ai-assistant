@@ -6936,6 +6936,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // fullText.length, so this falls through to the reschedule below exactly
     // as intended — no special-casing needed for those states.)
     if (pacer.revealedLen >= fullText.length) {
+      // The silence until the next token is not time to show text in: counted, it
+      // paid for hundreds of characters, and they came up in one frame.
+      revealLastTsRef.current = null;
       // Synthetic-replay completion (see typeOutCompleteAnswer / the
       // pendingFinalizeRef block above): this stream was a
       // complete-block answer we're replaying as if it were typed, so
