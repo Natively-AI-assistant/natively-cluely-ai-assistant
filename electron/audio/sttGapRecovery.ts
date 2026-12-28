@@ -1349,26 +1349,30 @@ export class SttGapRecoveryCoordinator {
      * What the microphone's connection gets of `chunk`: silence for the other side's voice out of the
      * loudspeakers while the connection is new or still opening. It took that voice in for a moment, and a
      * reconnect in the middle of their sentence made up to 36 of 82 words the user's (2026-12-29).
+     * Only once it is known that the microphone hears them: on a headset it would be the user's own
+     * answer, and what is silenced here is gone. Their words taken for the user's are only a wrong line.
      */
     forMicConnection(chunk: Buffer): Buffer {
         if (!this.active || !this.deps.holdsEchoBack?.()) return chunk;
         const now = this.now();
         if (this.deps.micLineOpen?.() !== false && now - this.trackers.mic.openedAtMs >= this.opts.freshMs) return chunk;
-        if (this.trackers.system.heardAt(now, this.opts.freshTailMs) !== 'voice' || this.onHeadset(now)) return chunk;
+        if (this.trackers.system.heardAt(now, this.opts.freshTailMs) !== 'voice' || this.micHearsThem(now) !== true) return chunk;
         return Buffer.alloc(chunk.length);
     }
 
     /** The headset was taken off, or put on: from now on the microphone tells anew which it is. */
     outputChanged(): void {
         this.trackers.system.playsHereSinceMs = this.now();
-        this.headset = { atMs: -Infinity, is: false };
+        this.hearsThem = { atMs: -Infinity, is: null };
     }
 
     /** Looked at every 2 s, while the other side speaks. */
-    private headset = { atMs: -Infinity, is: false };
-    private onHeadset(now: number): boolean {
-        if (Math.abs(now - this.headset.atMs) >= 2_000) this.headset = { atMs: now, is: this.trackers.system.isHeardBy(this.trackers.mic, now) === false };
-        return this.headset.is;
+    private hearsThem: { atMs: number; is: boolean | null } = { atMs: -Infinity, is: null };
+    private onHeadset(now: number): boolean { return this.micHearsThem(now) === false; }
+    /** Loudspeakers (true), a headset (false), or too little was said to tell (null). */
+    private micHearsThem(now: number): boolean | null {
+        if (Math.abs(now - this.hearsThem.atMs) >= 2_000) this.hearsThem = { atMs: now, is: this.trackers.system.isHeardBy(this.trackers.mic, now) };
+        return this.hearsThem.is;
     }
 
     /**
@@ -1563,7 +1567,7 @@ export class SttGapRecoveryCoordinator {
         this.otherSideDue = 0;
         this.trackers.mic.reset();
         this.trackers.system.reset();
-        this.headset = { atMs: -Infinity, is: false };
+        this.hearsThem = { atMs: -Infinity, is: null };
     }
 
     private kick(): void {
