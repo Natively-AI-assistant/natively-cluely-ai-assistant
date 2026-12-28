@@ -131,6 +131,9 @@ async function startApp({ exe = EXE, profile } = {}) {
   return {
     ready, startMs: Date.now() - t0, call, evaluate,
     windows: async () => (await pages()).map(nameOf).sort(),
+    ended: () => ended,
+    /** The next call opens its windows anew: a page that was ended has taken its connection with it. */
+    forget() { for (const { ws } of sockets.values()) { try { ws.close(); } catch { /* gone with its page */ } } sockets.clear(); },
     picture: async (win, file) => fs.writeFileSync(path.join(outDir, file), Buffer.from((await cdp(win, 'Page.captureScreenshot', { format: 'png' })).data, 'base64')),
     async quit() {
       const q0 = Date.now();
@@ -256,6 +259,49 @@ async function compareStarts(folders, rounds = 6) {
   }));
 }
 
+const clear = () => { spawnSync('taskkill', ['/F', '/T', '/IM', 'Natively.exe']); };
+
+/**
+ * Two things that ended badly in 3.3.3 for real users (reports of 26 to 28 December 2026). Each version in its own folder.
+ *
+ * The install folder names one AppContainer package, as other software leaves it on %LOCALAPPDATA%: Electron ends the
+ * app before its first window (electron/electron#54382). utils/installDirAccess.ts adds the permission that is missing.
+ *
+ * All pages are ended from outside, as in the Task Manager (exit code 1, so not a crash): opening the app again has to
+ * bring a page back (utils/rendererLiveness.ts, revivePages).
+ */
+async function badDays(folder) {
+  const exe = path.join(folder, 'Natively.exe');
+  const profile = `${folder}-bad-days`;
+  const out = {};
+  const onePackage = 'S-1-15-2-1430448594-2639229838-973813799-439329657-1197984847-4069167804-1277922394';
+  const set = spawnSync('icacls', [folder, '/grant', `*${onePackage}:(OI)(CI)(RX)`, '/q'], { encoding: 'utf8' });
+  if (set.status !== 0) throw new Error(`the permission was not set: ${set.stdout} ${set.stderr}`);
+  const first = await startApp({ exe, profile });
+  out.strangePermission = { ready: first.ready, ms: first.startMs, ended: first.ended() };
+  if (first.ready) await first.quit();
+  clear();
+  spawnSync('icacls', [folder, '/remove', `*${onePackage}`, '/q']);
+  await sleep(2000);
+
+  const app = await startApp({ exe, profile });
+  await sleep(5000);
+  const pageProcesses = ps("(Get-CimInstance Win32_Process -Filter \"Name='Natively.exe'\" | Where-Object { $_.CommandLine -match '--type=renderer' }).ProcessId -join ' '").split(/\s+/).filter(Boolean);
+  for (const pid of pageProcesses) spawnSync('taskkill', ['/F', '/PID', pid]);
+  await sleep(3000);
+  app.forget();
+  const text = () => app.evaluate('launcher', 'document.body.innerText.trim().length', 4000).catch((e) => String(e.message).slice(0, 80));
+  const before = await text();
+  app.forget();
+  spawnSync(exe, [`--user-data-dir=${profile}`], { timeout: 60_000, stdio: 'ignore' }); // the running app answers this one
+  let after;
+  for (let i = 0; i < 20; i++) { await sleep(1000); after = await text(); if (after > 5) break; app.forget(); }
+  out.endedPages = { ready: app.ready, pagesEnded: pageProcesses.length, stillRunning: !app.ended(), before, after, back: after > 5 };
+  await app.quit().catch(() => {});
+  clear();
+  return out;
+}
+
 const results = {};
 results.defender = ps('$d = Get-MpComputerStatus; "real-time protection: $($d.RealTimeProtectionEnabled), on access: $($d.OnAccessProtectionEnabled)"') || 'no answer';
 console.log(`Defender, ${results.defender}`);
@@ -270,6 +316,8 @@ results.updated = await use('new, as an update', { expectKept: true });
 for (const dir of profileDirs()) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 results.fresh = await use('new, fresh', { expectKept: false });
 results.starts = await compareStarts(TIMED);
+results.badDays = { old: await badDays(TIMED.old), new: await badDays(TIMED.new) };
+console.log(`bad days | ${JSON.stringify(results.badDays, null, 1)}`);
 fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(results, null, 1));
 
 const { old, updated, fresh } = results;
@@ -285,6 +333,8 @@ const table = [
   '', `Starts in turn, own profile each (Defender: ${results.defender})`, '', '| | 3.3.3 | new |', '|---|---|---|',
   ...[['Very first start', (x) => `${x.veryFirstMs} ms`], ['Later starts, median of 6', (x) => `${x.medianMs} ms (${x.fromMs} to ${x.toMs})`], ['Every start ready', (x) => x.allReady], ['Loading main.js', (x) => x.load || '-']]
     .map(([name, of]) => `| ${name} | ${of(results.starts.old)} | ${of(results.starts.new)} |`),
+  ...[['Starts from a folder with a strange permission', (x) => x.strangePermission.ready], ['Pages ended in the Task Manager are back when the app is opened again', (x) => x.endedPages.back]]
+    .map(([name, of]) => `| ${name} | ${of(results.badDays.old)} | ${of(results.badDays.new)} |`),
 ].join('\n');
 console.log(table);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`);
@@ -292,5 +342,7 @@ if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_S
 // Worse than the release: a step that worked there and does not here, or one that only this version has and fails.
 const worse = names.flatMap((n) => [updated, fresh].filter((r) => r.steps[n] && !r.steps[n].ok && old.steps[n]?.ok !== false).map((r) => `${r.label}: ${n}: ${r.steps[n].value}`));
 if (!results.starts.new.allReady) worse.push('new: a start in turn did not get ready');
+if (!results.badDays.new.strangePermission.ready) worse.push('new: does not start from a folder with a strange permission');
+if (!results.badDays.new.endedPages.back) worse.push('new: pages that were ended are not back when the app is opened again');
 if (worse.length) { console.error(`\nWorse than the released version:\n${worse.join('\n')}`); process.exit(1); }
 console.log('\nNothing that worked in the released version fails in this one.');
