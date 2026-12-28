@@ -21,7 +21,9 @@ A smaller and steadier app: less than half the size on disk, live text that come
 ### Improved
 
 - **Live text after an outage** — 1.1 seconds after the network on average in 756 simulated outages, 4.2 at worst; before, 4.2 and 18.
-- **Large files** — no freeze at the end of a meeting or during an upload; a question over files without a search index takes a third less time.
+- **Documents** — PDF and Word files are read in a thread of their own. A 600-page PDF held the whole app for 3.3 seconds, and the first document of a run for up to a second; now the longest pause of the upload is 0.14 seconds.
+- **Large files** — no freeze at the end of a meeting; a question over files without a search index takes a third less time.
+- **Used-up search allowance** — is asked for once, not three times with waits of up to 30 seconds between.
 - **Job descriptions** — company research no longer holds up the other steps of an upload.
 - **Japanese, Chinese and Thai** — search, speaker names and echo handling work on text without spaces.
 - **Groq's free tier** — an answer refused for its size is sent again within the limit Groq names.
