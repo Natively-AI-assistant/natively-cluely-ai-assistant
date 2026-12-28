@@ -14,7 +14,7 @@ A smaller and steadier app: less than half the size on disk, live text that come
 ### Changed
 
 - **Installed size** — 722 MB instead of 1,949 MB on a Mac, 869 MB instead of 2,887 MB on Windows. The packages name the built files the app opens and leave out native libraries of other systems and processors, and on Windows the CUDA and Vulkan builds of llama.cpp that the app could not use.
-- **Start** — main.js ships with its V8 code cache, and the main process loads only what a start needs.
+- **Start** — main.js ships with its V8 code cache, and the main process loads only what a start needs. On a GitHub Windows machine the launcher is ready in 2,502 ms instead of 3,346 (median of 6).
 - **On-device models** — give their memory back after indexing and after the 15-minute unload; a reranker that is not used is unloaded.
 - **Apple Speech** — offered only on macOS 26 or later.
 
