@@ -34,7 +34,10 @@ async function copyMonitors(displays: Electron.Display[], box: Size, findGrab: (
     for (const display of displays) {
       const { x, y, width, height } = screen.dipToScreenRect(null, display.bounds)
       const bgra = await grab(x, y, width, height)
-      if (!bgra) return null
+      if (!bgra) {
+        console.warn(`[ScreenshotHelper] No copy of the ${width}x${height} monitor at ${x},${y}, using desktopCapturer`)
+        return null
+      }
       const picture = nativeImage.createFromBitmap(bgra, { width, height })
       // desktopCapturer fits the picture into the size asked for, and never enlarges it.
       const fit = Math.min(1, box.width / width, box.height / height)
