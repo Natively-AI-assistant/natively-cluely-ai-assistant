@@ -30,6 +30,23 @@ export function collectGarbageHere(): Promise<boolean> {
   });
 }
 
+/** How long a model may lie unused before its thread lets go of it. The next question loads it again. */
+export const MODEL_UNUSED_MS = 15 * 60 * 1000;
+
+/** Calls `unload` once nothing has been asked for `ms`. `used()`: something was asked, count again. */
+export function unloadWhenUnused(unload: () => unknown, ms = MODEL_UNUSED_MS): { used(): void; stop(): void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const stop = () => { if (timer) clearTimeout(timer); timer = null; };
+  return {
+    stop,
+    used() {
+      stop();
+      timer = setTimeout(() => { timer = null; void unload(); }, ms);
+      timer.unref?.();
+    },
+  };
+}
+
 export interface LeftoverCollector {
   /** Work begins: not now. */
   busy(): void;

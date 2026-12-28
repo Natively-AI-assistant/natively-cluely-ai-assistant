@@ -24,6 +24,7 @@ import {
   type SentenceTransformerHead,
 } from './sentenceTransformerHead';
 import { trustSystemCertificates } from '../utils/systemCertificates';
+import { collectGarbageHere, unloadWhenUnused } from '../utils/workerMemory';
 
 if (!parentPort) throw new Error('localRerankerWorker must be run as a Worker thread');
 
@@ -131,6 +132,19 @@ async function disposeAll(): Promise<void> {
  */
 let queue: Promise<void> = Promise.resolve();
 
+// Unused, it is let go like the search model (localEmbeddingWorker.ts); the next question
+// has it back in 0.1 to 0.3 s. Measured on macOS 27: 20 MB return at once, the other 100 stay
+// with the process as empty blocks for whatever it needs next. On the queue as well, so that
+// it cannot go from under a ranking.
+const unused = unloadWhenUnused(() => {
+  queue = queue.then(async () => {
+    if (!model) return;
+    console.log('[LocalRerankerWorker] Unused. Unloading the cross-encoder to free memory.');
+    await disposeAll();
+    await collectGarbageHere();
+  });
+}, Number(process.env.NATIVELY_RERANK_IDLE_UNLOAD_MS) || undefined);
+
 parentPort.on('message', (msg: any) => {
   if (msg?.type === 'shutdown') {
     // Cooperative stop — see electron/utils/onnxWorkerShutdown.ts. The host
@@ -152,11 +166,13 @@ async function handleMessage(msg: any): Promise<void> {
   try {
     if (msg.type === 'init') {
       await ensureLoaded(msg);
+      unused.used();
       parentPort!.postMessage({ type: 'ready', requestId: msg.requestId });
       return;
     }
 
     if (msg.type === 'rerank') {
+      unused.used();
       if (!model || !tokenizer) {
         await ensureLoaded(msg);
       }
@@ -194,6 +210,7 @@ async function handleMessage(msg: any): Promise<void> {
     }
 
     if (msg.type === 'dispose') {
+      unused.stop();
       await disposeAll();
       parentPort!.postMessage({ type: 'ready', requestId: msg.requestId });
       return;

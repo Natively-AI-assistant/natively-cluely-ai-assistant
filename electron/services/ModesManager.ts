@@ -1434,6 +1434,7 @@ export class ModesManager {
         // first LIVE transcript turn never pays the cold-load cost inside its
         // retrieval budget. Only when the reranker is actually enabled — never
         // load a model nobody will use. Fire-and-forget, best-effort.
+        // Nor for a pack that is handed over whole: nothing searches it (2026-12-29).
         //
         // Lazy download (2026-07-06): if the model isn't on disk yet, trigger
         // a background download via LocalModelDownloadService. The download is
@@ -1446,7 +1447,8 @@ export class ModesManager {
             const { isRagLocalRerankEnabled } = require('../intelligence/intelligenceFlags');
             // eslint-disable-next-line @typescript-eslint/no-var-requires
             const { isBuiltInRerankerUsed } = require('./reranking/rerankerConfig') as typeof import('./reranking/rerankerConfig');
-            if (files.length > 0 && isRagLocalRerankEnabled() && isBuiltInRerankerUsed()) {
+            const { isWholePackCorpus } = require('../context-intelligence/retrieval/mode-retrieval-port') as typeof import('../context-intelligence/retrieval/mode-retrieval-port');
+            if (files.length > 0 && !isWholePackCorpus(files) && isRagLocalRerankEnabled() && isBuiltInRerankerUsed()) {
                 // eslint-disable-next-line @typescript-eslint/no-var-requires
                 const { getLocalReranker } = require('../rag/LocalReranker');
                 const reranker = getLocalReranker();
