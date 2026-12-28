@@ -61,6 +61,8 @@ const GROUP_IN_TWO = clipped(box('inset:2px -4px', GROUP));
 /** A masked band with noise on it, the head of a price card: between two pixels, or turned, which makes it a drawing with four samples. */
 const band = (transform: string) => box(`transform:${transform};overflow:hidden;background:${LINE};mask-image:linear-gradient(180deg,#000 45%,transparent)`, box(`background:${NOISE};mix-blend-mode:overlay;opacity:.28`));
 
+const FAINT_SPOT = `${OVER}border-radius:50%;opacity:.5;background:${SPOT}`;
+
 /** A shadow beside its box. */
 const BESIDE = '<div style="position:absolute;width:20px;height:12px;box-shadow:24px 0 2px #000"></div>';
 
@@ -75,6 +77,11 @@ function flat({ photo, picture }: Pictures): Cell[] {
     [box(`background:${NOISE}`)], [clipped(box(`${noise}inset:-1px`))], [clipped(box(noise + OVER))],
     [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}opacity:.5`))], [clipped(box(`background:#456;${OVER}`))], [clipped(box(`${image}${OVER}opacity:.5`))],
     [text()], [clipped(text())], [clipped(`<img src="${picture}" width="20" height="12" style="opacity:.5">`)], [clipped(`<img src="${photo}" width="20" height="12" style="transform:rotate(3deg)">`)],
+    [`<img src="${photo}" width="16" height="8" style="transform:translate(.3px,.4px)">`], [clipped(box(FAINT_SPOT))], [box('filter:brightness(1.1) blur(3px)', box(image)), 60, 30],
+    // A card is squeezed one way while it pours: a small blur then spreads less in one direction than in the other.
+    [box('transform:scale(1,.6);filter:blur(.25px)', box('right:20px;background:#456') + box(`${image}left:22px`)), 40, 20], [box('transform:scale(1,.6)', box('border-radius:50%;box-shadow:0 1px .5px #000;background:#456')), 8, 8],
+    // Hairline shadows inside a tiny box: their masks fill their picture as well.
+    [box('border-radius:1.5px;box-shadow:inset 0 0 .5px #000'), 6, 6], [box('border-radius:1px;box-shadow:inset 0 0 .15px #000'), 4, 4],
     // Shadows: of a large even shape without a picture in between, of the others as a blurred mask. Under a box that can be seen through, the box is cut out of its shadow.
     ...PALETTE_BLURS.map((px): Cell => [box(`${ROUND}box-shadow:0 1px ${2 * px}px #000`)]),
     ...[0.5, 1, 1.75].map((px): Cell => [box(`${ROUND}box-shadow:0 0 ${2 * px}px #000`), 32 - 6 * px, 16 - 6 * px]), [box(`${ROUND}box-shadow:0 0 7px #000`), 43, 11],
@@ -98,6 +105,7 @@ function curved({ photo, picture }: Pictures): Cell[] {
   const image = `background:url(${picture}) 0/20px;`, tile = (g: string) => `background:${g} 0/${TILE};`;
   return [
     [band('rotate(3deg)'), 60, 30], [`<img src="${picture}" width="60" height="30" style="transform:translate(.3px,.4px)">`, 61, 31],
+    [clipped(box(`${ROUND}background:${LINE};${OVER}`)), 60, 30], [clipped(box(`${image}${OVER}mix-blend-mode:overlay;opacity:.3`)), 60, 30],
     [box(`${ROUND}box-shadow:inset 0 2px 60px #000`), 60, 30], [GROUP_IN_TWO], [box(`${ROUND}background:${svgUrl('<rect width="24" height="16" fill="#89a"/>')} center/cover;opacity:.5`)],
     [icon], [clipped(icon)], [text()], [clipped(text())],
     ...['background:#456;', `background:${LINE};`, image, `background:url(${photo}) 0/20px;`, tile(LINE)].flatMap((f): Cell[] => [[box(f)], [box(ROUND + f)]]),
@@ -122,12 +130,21 @@ const PATHS = drawing(`<defs><linearGradient id="fx-l">${STOPS}</linearGradient>
   + `<path d="${WAVE}" fill="#345"/><path d="${WAVE}" fill="url(#fx-l)"/><path d="${WAVE}" fill="url(#fx-m)"/>${HOLED}<path d="M200 10L390 290H10Z" fill="url(#fx-l)"/>`)
   + CLIPPED_WAVE;
 
+/** Refraction as GlassSurface.tsx does it: each colour is bent by a map, then the three are put together again. The map is as large as the drawing that holds the filter. */
+const BEND = '<svg style="position:absolute;inset:0;width:100%;height:100%;opacity:0"><filter id="fx-bend" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%"><feImage x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"></feImage>'
+  + ['1 0 0', '0 1 0', '0 0 1'].map((rgb, i) => { const [r, g, b] = rgb.split(' '); return `<feDisplacementMap in="SourceGraphic" in2="map" scale="-64" xChannelSelector="R" yChannelSelector="B" result="d${i}"></feDisplacementMap><feColorMatrix in="d${i}" type="matrix" values="${r} 0 0 0 0 0 ${g} 0 0 0 0 0 ${b} 0 0 0 0 0 1 0" result="c${i}"></feColorMatrix>`; }).join('')
+  + '<feBlend in="c0" in2="c1" mode="screen" result="two"></feBlend><feBlend in="two" in2="c2" mode="screen" result="all"></feBlend><feGaussianBlur in="all" stdDeviation="1"></feGaussianBlur></filter></svg>';
+/** Put in once the glass has been drawn without it: a map that comes before that is not there in time, and nothing asks for it again. */
+const BEND_MAP = `data:image/svg+xml,${encodeURIComponent('<svg viewBox="0 0 60 30" xmlns="http://www.w3.org/2000/svg"><rect width="60" height="30"/><rect width="60" height="30" rx="5" fill="#80f"/><rect x="4" y="4" width="52" height="22" rx="5" fill="#888"/></svg>')}`;
+
 /** What is drawn once more over what is there already: a hovered row, a counting clock. */
 function again({ photo, picture }: Pictures): Cell[] {
   const image = `background:url(${picture}) 0/20px;`;
   return [
     ['<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/></svg>'], [text()], [box('background:#456')], [box(`${ROUND}background:#456`)],
     [box(`background:${LINE}`)], [box(`${ROUND}background:${LINE}`)], [box(`${ROUND}background:${SPOT}`)], [box(`${ROUND}background:${SPOT};opacity:.5`)], [clipped(box(`background:${SPOT};${OVER}`))],
+    [clipped(box(FAINT_SPOT))], [box(`${ROUND}background:url(${photo}) 0/20px`)], [clipped(text('position:absolute;left:-3px;top:-3px'))],
+    ['<svg width="20" height="12"><path d="M2 2L18 3L12 10Z" fill="url(#fx-l)"/><path d="M2 10q5 -8 14 -1" fill="none" stroke="url(#fx-l)" stroke-width="2"/></svg>'],
     [box(`background:url(${photo}) 0/20px`)], [box(`background:${LINE} 0/${TILE}`)], [box(`${image}opacity:.5`)], [box(`${ROUND}${image}opacity:.5`)], [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(image + OVER))], [GROUP],
     [box('filter:brightness(1.1)', box(image))], [box(`${ROUND}border:1px solid rgba(255,255,255,.1);background:#345`)], [clipped(box(`${ROUND}inset:3px;box-shadow:0 1px 4px #000`))],
     [clipped(box('border-radius:2px;inset:3px;box-shadow:0 1px 2px #000')), 44, 24], [box('border-radius:2px;background:#456;box-shadow:0 1px 2px #000'), 44, 24], [BESIDE, 46],
@@ -166,6 +183,10 @@ function layers({ picture }: Pictures): Cell[] {
   out.push([clipped(layer('will-change:transform,opacity;opacity:.5;background:#345;filter:drop-shadow(0 1px 0 #000)', PICTURE + layer('inset:4px'))), 20, 12]);
   // The glow under the pointer in a glass button.
   out.push([`<div style="position:absolute;inset:0;border-radius:99px;overflow:hidden;backdrop-filter:blur(8px);background:rgba(60,70,90,.4)">${box(`will-change:opacity;opacity:.5;border-radius:inherit;background:${SPOT}`)}</div>`, 20, 12]);
+  out.push([layer('transform:scale(.97)') + layer('mix-blend-mode:plus-lighter;opacity:.5', layer('transform:scale(.97)')), 20, 12]);
+  // The refracting glass over notes and in the guide (GlassSurface.tsx).
+  const bend = (at = '') => `<div style="position:absolute;inset:0;${ROUND}overflow:hidden;backdrop-filter:url(#fx-bend) saturate(1.3);${at}"></div>`;
+  out.push([BEND + bend(), 20, 12], [bend('transform:scale(.97);will-change:transform'), 20, 12]);
   // The launcher as it starts to land: a little smaller, glass and all.
   for (const inside of [glass('blur(8px) saturate(1.6)'), glass('blur(12px) saturate(1.6) brightness(1.1)'), layer('opacity:.5;mix-blend-mode:soft-light')]) out.push([layer('transform:scale(.97);', PLAIN + inside), 41, 23]);
   return out;
@@ -206,7 +227,7 @@ export function paletteMarkup(pictures: Pictures): string {
     // Cards are drawn into a canvas as they lie on the page (cardPicture.ts), with a photo in round corners.
     // With a large curve in it all of a canvas is drawn with four samples, so there is one without.
     + canvas(`<img src="${pictures.photo}" width="40" height="24" style="border-radius:6px">${['exclude', 'intersect'].map((how) => `<b style="position:absolute;left:44px;top:0;width:20px;height:12px;${ROUND}background:#456;padding:1px;mask:${LINE},linear-gradient(#000 0 0) content-box;mask-composite:${how}"></b>`).join('')}`)
-    + canvas(`<b style="position:absolute;width:40px;height:24px;border-radius:6px;background:url(${pictures.photo}) center/cover"></b>${drawing(`<path d="${WAVE}" fill="#345"/>`)}`)
+    + canvas(`<b style="position:absolute;width:40px;height:24px;border-radius:6px;background:url(${pictures.photo}) center/cover"></b><b style="position:absolute;left:50px;width:40px;height:24px;border-radius:6px;overflow:hidden"><b style="position:absolute;${OVER}border-radius:4px;background:url(${pictures.photo}) center/cover"></b></b>${drawing(`<path d="${WAVE}" fill="#345"/>`)}`)
     + '</div>';
 }
 
@@ -217,10 +238,10 @@ function drawCanvas(palette: HTMLElement, afresh: boolean): void {
   const [plain, x] = [...palette.querySelectorAll('canvas')].map((c) => c.getContext('2d') as ElementContext | null);
   if (!plain || !x) return;
   const card = (on: ElementContext) => { try { if (on.canvas.firstElementChild) on.drawElementImage?.(on.canvas.firstElementChild, 0, 0); } catch { /* not laid out yet */ } };
-  if (afresh) { plain.clearRect(0, 0, SHEET_PX.width, SHEET_PX.height); card(plain); }
   const line = x.createLinearGradient(0, 0, 400, 0), spot = x.createRadialGradient(60, 60, 0, 60, 60, 50);
   for (const g of [line, spot]) { g.addColorStop(0, '#89a'); g.addColorStop(1, 'rgba(50,60,80,0)'); }
-  const circle = (cx: number) => { x.beginPath(); x.arc(cx, 60, 40, 0, 7); x.fill(); };
+  const circle = (cx: number, on: ElementContext = x) => { on.beginPath(); on.arc(cx, 60, 40, 0, 7); on.fill(); };
+  if (afresh) { plain.clearRect(0, 0, SHEET_PX.width, SHEET_PX.height); card(plain); plain.fillStyle = spot; circle(60, plain); }
   const leaf = () => { x.beginPath(); x.moveTo(200, 10); x.quadraticCurveTo(380, 90, 200, 180); x.quadraticCurveTo(20, 90, 200, 10); x.fill(); };
   // A cleared canvas is drawn by other programs than one that is added to.
   if (afresh) {
@@ -230,6 +251,8 @@ function drawCanvas(palette: HTMLElement, afresh: boolean): void {
     x.fillStyle = spot; circle(60);
     x.fillStyle = 'rgba(80,90,120,.5)'; circle(160); leaf();
     x.globalCompositeOperation = 'lighter'; circle(200); leaf();
+    x.fillStyle = spot; circle(60); x.fillRect(20, 20, 60, 60);
+    x.strokeStyle = '#89a'; x.beginPath(); x.moveTo(10, 10); x.quadraticCurveTo(60, 80, 120, 20); x.stroke();
     x.globalCompositeOperation = 'source-over';
   }
   leaf(); // with a curve in it, pictures are drawn with four samples as well
@@ -249,10 +272,10 @@ export function putUpPalette(pictures: Pictures, under: HTMLElement = document.b
   holder.innerHTML = paletteMarkup(pictures);
   const palette = holder.firstElementChild as HTMLElement;
   under.append(palette);
-  let turn = false;
+  let turn = false, bent = false;
   return {
     // The canvas waits for the first of these as well: by then its pictures are there.
-    touch() { turn = !turn; (palette.querySelector('.fx-touch') as HTMLElement).style.background = turn ? '#235' : '#234'; drawCanvas(palette, turn); },
+    touch() { turn = !turn; (palette.querySelector('.fx-touch') as HTMLElement).style.background = turn ? '#235' : '#234'; drawCanvas(palette, turn); if (!bent) { bent = true; palette.querySelector('feImage')?.setAttribute('href', BEND_MAP); } },
     remove: () => palette.remove(),
   };
 }
