@@ -760,26 +760,72 @@ impl SystemAudioCapture {
     /// run that is capturing gets STOP_JOIN_LIMIT to drop its stream.
     #[napi]
     pub fn stop(&mut self) {
+        self.stopping().wait();
+    }
+
+    /// stop(), with the wait on a worker thread: the promise settles when stop()
+    /// would have returned. The run is told to stop before this returns. On
+    /// Windows the stream takes 0.1-0.2 s to close, in which the main window
+    /// could not come up (2026-12-29).
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn stop_in_background(&mut self) -> napi::bindgen_prelude::AsyncTask<StoppingRun> {
+        napi::bindgen_prelude::AsyncTask::new(self.stopping())
+    }
+
+    /// Tells the current run to stop and hands out its thread; the slot is free.
+    fn stopping(&mut self) -> StoppingRun {
         self.stop_signal.store(true, Ordering::SeqCst);
-        let capturing = self.capturing.load(Ordering::SeqCst);
-        let limit = if capturing { STOP_JOIN_LIMIT } else { Duration::ZERO };
+        StoppingRun {
+            capturing: self.capturing.load(Ordering::SeqCst),
+            thread: std::mem::replace(&mut self.capture_thread, CaptureThread::new()),
+            log_id: self.log_id.clone(),
+            run: self.runs,
+        }
+    }
+}
+
+/// A run that was told to stop, and still has to be waited for.
+pub struct StoppingRun {
+    capturing: bool,
+    thread: CaptureThread,
+    log_id: String,
+    run: u32,
+}
+
+impl StoppingRun {
+    fn wait(&mut self) {
+        let limit = if self.capturing { STOP_JOIN_LIMIT } else { Duration::ZERO };
         let started = Instant::now();
-        match self.capture_thread.join_within(limit) {
+        match self.thread.join_within(limit) {
             JoinOutcome::Idle => {}
             JoinOutcome::Joined => capture_log::record(format!(
                 "[SystemAudioCapture] {} stop: run {} joined in {} ms",
                 self.log_id,
-                self.runs,
+                self.run,
                 started.elapsed().as_millis()
             )),
             JoinOutcome::Detached => capture_log::record(format!(
                 "[SystemAudioCapture] {} stop: run {} was still {} after {} ms; it finishes on its own",
                 self.log_id,
-                self.runs,
-                if capturing { "stopping its stream" } else { "setting up" },
+                self.run,
+                if self.capturing { "stopping its stream" } else { "setting up" },
                 started.elapsed().as_millis()
             )),
         }
+    }
+}
+
+impl napi::Task for StoppingRun {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> napi::Result<()> {
+        self.wait();
+        Ok(())
+    }
+
+    fn resolve(&mut self, _env: napi::Env, _output: ()) -> napi::Result<()> {
+        Ok(())
     }
 }
 
