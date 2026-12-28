@@ -6163,7 +6163,7 @@ export class AppState {
         // Paused from the notepad, the same: silence (transcriptionPause.ts).
         const heard = this.transcriptionPause.gate(meetingMuteSync.gate(chunk));
         this.audioLevelMeter.note('mic', this.transcriptionPause.isPaused() ? 0 : audioLevel(heard));
-        this.googleSTT_User?.write(heard);
+        this.googleSTT_User?.write(this.sttGap.forMicConnection(heard));
         // Gap recovery's ring buffer (sttGapRecovery.ts): a copy, nothing waits.
         if (this.sttGap.isActive()) {
           if (!gapRate) gapRate = capture.getSampleRate();
