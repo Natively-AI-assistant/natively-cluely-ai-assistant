@@ -123,6 +123,8 @@ export interface NativeModule {
     getSampleRate(): number;
     start(callback: (...args: any[]) => any, onSpeechEnded?: (...args: any[]) => any): void;
     stop(): void;
+    // The wait of stop() on a worker thread (SystemAudioCapture.ts, stopNative). Optional: an older binary has only stop().
+    stopInBackground?(): Promise<void>;
   };
   MicrophoneCapture: new (deviceId?: string | null) => {
     getSampleRate(): number;

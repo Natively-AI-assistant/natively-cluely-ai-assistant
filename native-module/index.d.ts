@@ -99,6 +99,11 @@ export declare class SystemAudioCapture {
   getNativeSampleRate(): number
   start(callback: ((err: Error | null, arg: Buffer) => any), onSpeechEnded?: (((err: Error | null, arg: boolean) => any)) | undefined | null, onSpeechEdge?: (((err: Error | null, arg: SpeechEdgeEvent) => any)) | undefined | null): void
   stop(): void
+  /**
+   * stop(), with the wait on a worker thread: the promise settles when stop()
+   * would have returned. The run is told to stop before this returns.
+   */
+  stopInBackground(): Promise<void>
 }
 
 /**
