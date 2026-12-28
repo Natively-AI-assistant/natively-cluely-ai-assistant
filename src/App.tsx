@@ -338,22 +338,19 @@ const App: React.FC = () => {
   // to fall right into the entrance (lib/whenDrawn.ts).
   // The first one is drawn once the splash's logo is set, while its last faint
   // characters fade; the splash still hands over no earlier than it did.
-  // Only on a first launch: there the splash stays 0.13 s longer for it. On an
-  // ordinary start it would be half a second and more, so that one moves at once.
-  const drawsFirst = cameFromWelcome.current; // set above from the moment the welcome is decided on
   const [logoSet, setLogoSet] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setLogoSet(true), SPLASH_LOGO_SET_MS);
     return () => clearTimeout(t);
   }, []);
-  const screen = (showStartup && !(logoSet && drawsFirst)) || showWelcome === null ? 'splash' : showWelcome ? 'welcome' : 'main';
+  const screen = (showStartup && !logoSet) || showWelcome === null ? 'splash' : showWelcome ? 'welcome' : 'main';
   const [drawnScreen, setDrawnScreen] = useState<'splash' | 'welcome' | 'main'>('splash');
   useEffect(() => {
     if (screen === 'splash') return;
     return whenDrawn(() => setDrawnScreen(screen));
   }, [screen]);
 
-  const shownScreen = showStartup ? 'splash' : drawsFirst ? drawnScreen : screen;
+  const shownScreen = showStartup ? 'splash' : drawnScreen;
 
   const launcherLayerRef = useRef<HTMLDivElement>(null);
   // One object for the whole run: React must not write it back over the entrance.
