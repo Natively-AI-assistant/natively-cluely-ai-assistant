@@ -330,6 +330,33 @@ async function badDays(folder) {
   return out;
 }
 
+/**
+ * A meeting started the moment the launcher is there. The overlay's page loads only once the launcher stands
+ * (electron/utils/overlayPageLoads.ts), so this start has to fetch it: the overlay must be drawn and answer.
+ */
+async function earlyMeeting(name, folder) {
+  const app = await startApp({ exe: path.join(folder, 'Natively.exe'), profile: `${folder}-profile` });
+  const out = { ready: app.ready };
+  if (app.ready) {
+    out.before = await app.windows();
+    const t0 = Date.now();
+    try { await app.call('launcher', 'startMeeting', [{}]); } catch (e) { out.error = String(e.message).slice(0, 160); }
+    out.startMs = Date.now() - t0;
+    while (!out.overlayMs && Date.now() - t0 < 20_000) {
+      const drawn = await app.evaluate('overlay', 'typeof window.electronAPI === "object" && document.body.innerText.trim().length > 5', 3000).catch(() => false);
+      if (drawn) out.overlayMs = Date.now() - t0; else await sleep(50);
+    }
+    await sleep(2000);
+    out.active = await app.call('overlay', 'getMeetingActive', [], 10_000).catch((e) => String(e.message).slice(0, 80));
+    await app.picture('overlay', `early-meeting-${name}.png`).catch(() => {});
+    await app.call('launcher', 'endMeeting').catch(() => {});
+  }
+  out.quit = (await app.quit().catch(() => null))?.code;
+  clear();
+  out.good = out.ready && !out.error && out.overlayMs > 0 && out.active === true && out.quit === 0;
+  return out;
+}
+
 const results = {};
 results.defender = ps('$d = Get-MpComputerStatus; "real-time protection: $($d.RealTimeProtectionEnabled), on access: $($d.OnAccessProtectionEnabled)"') || 'no answer';
 console.log(`Defender, ${results.defender}`);
@@ -344,6 +371,8 @@ results.updated = await use('new, as an update', { expectKept: true });
 for (const dir of profileDirs()) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 results.fresh = await use('new, fresh', { expectKept: false });
 results.starts = await compareStarts(TIMED);
+results.early = { old: await earlyMeeting('old', TIMED.old), new: await earlyMeeting('new', TIMED.new) };
+console.log(`early meeting | ${JSON.stringify(results.early)}`);
 results.badDays = { old: await badDays(TIMED.old), new: await badDays(TIMED.new) };
 console.log(`bad days | ${JSON.stringify(results.badDays, null, 1)}`);
 fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(results, null, 1));
@@ -361,6 +390,8 @@ const table = [
   '', `Starts in turn, own profile each (Defender: ${results.defender})`, '', '| | 3.3.3 | new |', '|---|---|---|',
   ...[['Very first start', (x) => `${x.veryFirstMs} ms`], ['Later starts, median of 6', (x) => `${x.medianMs} ms (${x.fromMs} to ${x.toMs})`], ['Every start ready', (x) => x.allReady], ['Loading main.js', (x) => x.load || '-']]
     .map(([name, of]) => `| ${name} | ${of(results.starts.old)} | ${of(results.starts.new)} |`),
+  ...[['A meeting started the moment the launcher is there', (x) => `${x.good ? 'ok' : 'FAIL'}, overlay after ${x.overlayMs} ms`]]
+    .map(([name, of]) => `| ${name} | ${of(results.early.old)} | ${of(results.early.new)} |`),
   ...[['Starts from a folder with a strange permission', (x) => x.strangePermission.ready], ['Pages ended in the Task Manager are back when the app is opened again', (x) => x.endedPages.back], ['A meeting without any window ends by itself, and goes on when the app is opened in time', (x) => x.meeting?.good ?? 'no page to ask']]
     .map(([name, of]) => `| ${name} | ${of(results.badDays.old)} | ${of(results.badDays.new)} |`),
 ].join('\n');
@@ -370,6 +401,7 @@ if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_S
 // Worse than the release: a step that worked there and does not here, or one that only this version has and fails.
 const worse = names.flatMap((n) => [updated, fresh].filter((r) => r.steps[n] && !r.steps[n].ok && old.steps[n]?.ok !== false).map((r) => `${r.label}: ${n}: ${r.steps[n].value}`));
 if (!results.starts.new.allReady) worse.push('new: a start in turn did not get ready');
+if (!results.early.new.good) worse.push(`new: a meeting started the moment the launcher is there: ${JSON.stringify(results.early.new)}`);
 if (!results.badDays.new.strangePermission.ready) worse.push('new: does not start from a folder with a strange permission');
 if (!results.badDays.new.meeting?.good) worse.push(`new: a meeting whose pages were ended: ${JSON.stringify(results.badDays.new.meeting)}`);
 if (!results.badDays.new.endedPages.back) worse.push('new: pages that were ended are not back when the app is opened again');
