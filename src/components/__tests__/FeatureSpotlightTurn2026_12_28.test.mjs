@@ -36,6 +36,16 @@ test('the first slide stands there with the light behind it, too faint to see an
   assert.ok(glow.className.includes('pointer-events-none'));
 });
 
+// With the pointer near one at the start, it came in during the landing: three stops of 117 to
+// 150 ms. Too faint to be seen does not do for glass (what lies behind it is left out then), so
+// the launcher shows both once while it is drawn under the splash (App.tsx, index.css).
+test('the glass arrows can be shown without the pointer, all at once', () => {
+  for (const l of ['Previous card', 'Next card']) {
+    const c = app.find(`button[aria-label="${l}"]`).className.split(/\s+/);
+    assert.ok(c.includes('near-pointer-only') && c.includes('opacity-0'), c.join(' '));
+  }
+});
+
 test('a turn moves the slides as one transform the compositor can play, and never sets their scale by hand', async () => {
   played = [];
   for (let ms = 0; ms < 12000 && slides().length < 2; ms += 100) await app.pass(100); // the first slide stands 10 s at most

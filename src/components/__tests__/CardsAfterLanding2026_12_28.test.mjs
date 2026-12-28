@@ -24,8 +24,8 @@ test('the landing is over when the timeline says so, for both entrances', () => 
   const { delay, duration } = tl.launcherLanding();
   assert.equal(tl.landingEndsMs(true), delay + duration);
   assert.equal(tl.landingEndsMs(false), tl.LAUNCHER_FADE_UP_MS);
-  // the fade-up App plays is the one this counts
-  assert.match(app, /duration: LAUNCHER_FADE_UP_MS, easing: 'cubic-bezier\(0\.19, 1, 0\.22, 1\)'/);
+  const up = tl.launcherEntrance(false);
+  assert.equal(tl.landingEndsMs(false), up.delay + up.duration);
 });
 
 test('home counts as landed from the moment the entrance has ended, by a timer', () => {

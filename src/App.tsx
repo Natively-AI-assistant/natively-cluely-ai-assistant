@@ -8,7 +8,7 @@ import ModelSelectorWindow from "./components/ModelSelectorWindow"
 import { OverlayPillWindow, OverlayToggleWindow } from "./components/OverlayAuxWindows"
 import SettingsOverlay from "./components/SettingsOverlay"
 import StartupSequence from "./components/StartupSequence"
-import { EXIT_MS, LAUNCHER_FADE_UP_MS, landingEndsMs, launcherLanding } from "./components/startup/splashTimeline"
+import { EXIT_MS, LOGO_READY, landingEndsMs, launcherEntrance } from "./components/startup/splashTimeline"
 import { DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS, SCREEN_POSE_CALM_MS, SCREEN_SETTLE_MS, whenDrawn } from "./lib/whenDrawn"
 import { drawnHere } from "./lib/drawnHere"
 import { markJustLoaded } from "./lib/justLoaded"
@@ -93,14 +93,14 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
   void loadNativelyInterface().catch(() => { /* surfaced by the lazy boundary on render */ })
 }
 
-// The launcher's plain entrance starts here: "Linear" style, slightly down and scaled down.
-const LAUNCHER_FADE_UP_FROM = 'translateY(8px) scale(0.99)';
 // The launcher is seen at rest for this long before the first card may open over it.
 const HOME_REST_MS = 900;
 // The launcher drawn at rest, in drawnHere.
 const HOME_AT_REST = 'home at rest';
 // A held landing runs, so that Chromium draws the launcher as it does while it lands, and does not get anywhere.
 const HELD_RATE = 0.001;
+// Held here: after the welcome it fades in, and at opacity 0 nothing would be drawn.
+const HELD_AT_MS = 2;
 
 type LauncherIsolation = 'onboarding' | 'global-surfaces' | 'permissions-toaster' | 'no-modals' | null
 type ManagerPanel = 'modes' | 'profile' | null
@@ -369,17 +369,19 @@ const App: React.FC = () => {
     });
     let cancel = whenDrawn(() => {
       el.style.willChange = el.style.transform = '';
+      el.setAttribute('data-all-shown', ''); // what comes only with the pointer as well (index.css)
       cancel = wait((whole) => {
         drawnHere.add(HOME_AT_REST, whole);
         Object.assign(el.style, start);
-        const { keyframes, duration } = launcherLanding();
-        const held = launcherLands ? el.animate?.(keyframes, { duration }) : undefined;
+        const { keyframes, delay: _, ...timing } = launcherEntrance(launcherLands);
+        const held = el.animate?.(keyframes, timing);
         held?.updatePlaybackRate(HELD_RATE);
-        const stop = wait(() => { heldLanding.current = held; show(); }, { settleMs });
+        if (held) held.currentTime = HELD_AT_MS;
+        const stop = wait(() => { el.removeAttribute('data-all-shown'); heldLanding.current = held; show(); }, { settleMs });
         cancel = () => { stop(); held?.cancel(); };
       });
     }, DRAWN_CAP_MS, brief);
-    return () => cancel();
+    return () => { cancel(); el.removeAttribute('data-all-shown'); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen]);
   const shownScreen = drawnScreen;
@@ -387,7 +389,7 @@ const App: React.FC = () => {
   // One object for the whole run: React must not write it back over the entrance.
   const launcherPose = useRef<React.CSSProperties>({});
   if (screen === 'main' && !launcherPose.current.willChange) {
-    launcherPose.current = { willChange: 'transform', transform: launcherLands ? launcherLanding().keyframes[0].transform : LAUNCHER_FADE_UP_FROM };
+    launcherPose.current = { willChange: 'transform', transform: launcherEntrance(launcherLands).keyframes[0].transform as string };
   }
   const launcherLanded = useRef(false);
   useLayoutEffect(() => {
@@ -399,11 +401,8 @@ const App: React.FC = () => {
     if (typeof el.animate !== 'function') { ended(); return; }
     // The landing ends after the splash has been removed, so its end is what
     // tells main the reveal is over (see reportRevealComplete).
-    const { keyframes, delay, duration } = launcherLanding();
-    const entrance = launcherLands
-      ? el.animate(keyframes, { delay, duration, fill: 'backwards' })
-      // up into place (expo-out)
-      : el.animate([{ opacity: 0, transform: LAUNCHER_FADE_UP_FROM }, { opacity: 1, transform: 'none' }], { duration: LAUNCHER_FADE_UP_MS, easing: 'cubic-bezier(0.19, 1, 0.22, 1)' });
+    const { keyframes, ...timing } = launcherEntrance(launcherLands);
+    const entrance = el.animate(keyframes, { ...timing, fill: 'backwards' });
     heldLanding.current?.cancel(); // the entrance has taken over, in the same frame
     entrance.finished.then(ended, ended);
   }, [shownScreen, launcherLands, reportRevealComplete]);
@@ -1619,7 +1618,8 @@ const App: React.FC = () => {
             className="absolute inset-0 z-[90]"
             inert={screen === 'main'} // the tour is over; the launcher is being drawn under it
             initial={{ opacity: 0 }}
-            animate={{ opacity: screen === 'main' ? 0.999 : 1, transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] } }}
+            // Its last state but one, as the logo's: drawn like that while the launcher is drawn under it.
+            animate={{ ...(screen === 'main' ? LOGO_READY : { opacity: 1, scale: 1 }), transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] } }}
             exit={{ opacity: 0, scale: 0.99, pointerEvents: "none", transition: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } }}
           >
             <WelcomeFlow onDone={finishWelcome} />

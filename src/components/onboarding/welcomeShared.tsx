@@ -44,6 +44,8 @@ export function useWelcomeTheme(): WelcomeTheme {
 // The welcome is mounted as the splash begins to leave: it moves when the black lifts,
 // as the launcher does (LANDING). Before that nobody sees it.
 const LIFTED_S = SPLASH_LIFT.at / 1000;
+/** From the moment the welcome is up until its last line has come in (useRise(0.34), 0.5 s). */
+export const WELCOME_IN_MS = (LIFTED_S + 0.34 + 0.5) * 1000;
 
 /**
  * Staggered entrance for the left column; a plain fade under reduced motion.
