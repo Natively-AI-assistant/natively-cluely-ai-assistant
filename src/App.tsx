@@ -8,6 +8,9 @@ import StartupSequence from "./components/StartupSequence"
 import { EXIT_MS, LOGO_READY, landingEndsMs, launcherEntrance } from "./components/startup/splashTimeline"
 import { DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS, SCREEN_POSE_CALM_MS, SCREEN_SETTLE_MS, whenDrawn } from "./lib/whenDrawn"
 import { drawnHere } from "./lib/drawnHere"
+import { paletteFirst } from "./lib/paletteFirst"
+import palettePhoto from "./assets/demo-video-thumbnail.jpg"
+import palettePicture from "./components/icon.png"
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
 import MeetingOfferToast from "./components/MeetingOfferToast"
@@ -260,38 +263,47 @@ const App: React.FC = () => {
   const screen = showStartup || showWelcome === null ? 'splash' : showWelcome ? 'welcome' : 'main';
   const [drawnScreen, setDrawnScreen] = useState<'splash' | 'welcome' | 'main'>('splash');
   const launcherLayerRef = useRef<HTMLDivElement>(null);
+  const welcomeDrawnRef = useRef<HTMLDivElement>(null);
   const heldLanding = useRef<Animation | undefined>(undefined);
   useLayoutEffect(() => {
     if (screen === 'splash') return;
     const el = screen === 'main' ? launcherLayerRef.current : null, from = performance.now();
     const options = { still: true, busyCapMs: SCREEN_BUSY_CAP_MS, settleMs: isMac ? SCREEN_SETTLE_MS : 0 };
     const show = () => setDrawnScreen(screen);
-    if (!el || !(isMac && !drawnHere.has(HOME_AT_REST))) return whenDrawn(show, DRAWN_CAP_MS, options);
-    // When its entrance has ended, the launcher is drawn once more, at its own size: sharp
-    // text, and shadows blurred by other programs. The first time on a Mac that is 0.5 s
-    // without a frame, so there it is drawn at rest as well, and then in its landing, held
-    // on the first frame. (With will-change alone Chromium would leave it as it was drawn
-    // last, and draw it anew once it moves.)
-    const start = launcherPose.current;
-    const { settleMs, ...brief } = options;
-    const wait = (then: (whole: boolean) => void, more = {}) => whenDrawn(then, DRAWN_CAP_MS, {
-      ...brief, ...more, calmMs: SCREEN_POSE_CALM_MS, busyCapMs: Math.max(DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS - (performance.now() - from)),
-    });
-    let cancel = whenDrawn(() => {
-      el.style.willChange = el.style.transform = '';
-      el.setAttribute('data-all-shown', ''); // what comes only with the pointer as well (index.css)
-      cancel = wait((whole) => {
-        drawnHere.add(HOME_AT_REST, whole);
-        Object.assign(el.style, start);
-        const { keyframes, delay: _, ...timing } = launcherEntrance(launcherLands);
-        const held = el.animate?.(keyframes, timing);
-        held?.updatePlaybackRate(HELD_RATE);
-        if (held) held.currentTime = HELD_AT_MS;
-        const stop = wait(() => { el.removeAttribute('data-all-shown'); heldLanding.current = held; show(); }, { settleMs });
-        cancel = () => { stop(); held?.cancel(); };
+    const drawScreen = () => {
+      if (!el || !(isMac && !drawnHere.has(HOME_AT_REST))) return whenDrawn(show, DRAWN_CAP_MS, options);
+      // When its entrance has ended, the launcher is drawn once more, at its own size: sharp
+      // text, and shadows blurred by other programs. The first time on a Mac that is 0.5 s
+      // without a frame, so there it is drawn at rest as well, and then in its landing, held
+      // on the first frame. (With will-change alone Chromium would leave it as it was drawn
+      // last, and draw it anew once it moves.)
+      const start = launcherPose.current;
+      const { settleMs, ...brief } = options;
+      const wait = (then: (whole: boolean) => void, more = {}) => whenDrawn(then, DRAWN_CAP_MS, {
+        ...brief, ...more, calmMs: SCREEN_POSE_CALM_MS, busyCapMs: Math.max(DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS - (performance.now() - from)),
       });
-    }, DRAWN_CAP_MS, brief);
-    return () => { cancel(); el.removeAttribute('data-all-shown'); };
+      let cancel = whenDrawn(() => {
+        el.style.willChange = el.style.transform = '';
+        el.setAttribute('data-all-shown', ''); // what comes only with the pointer as well (index.css)
+        cancel = wait((whole) => {
+          drawnHere.add(HOME_AT_REST, whole);
+          Object.assign(el.style, start);
+          const { keyframes, delay: _, ...timing } = launcherEntrance(launcherLands);
+          const held = el.animate?.(keyframes, timing);
+          held?.updatePlaybackRate(HELD_RATE);
+          if (held) held.currentTime = HELD_AT_MS;
+          const stop = wait(() => { el.removeAttribute('data-all-shown'); heldLanding.current = held; show(); }, { settleMs });
+          cancel = () => { stop(); held?.cancel(); };
+        });
+      }, DRAWN_CAP_MS, brief);
+      return () => { cancel(); el.removeAttribute('data-all-shown'); };
+    };
+    // The very first start on a Mac: every effect of the app in one picture, before all this.
+    return paletteFirst(drawScreen, {
+      mac: isMac, drawn: drawnHere, pictures: { photo: palettePhoto, picture: palettePicture },
+      layer: screen === 'main' ? launcherLayerRef.current : welcomeDrawnRef.current,
+      load: () => import('./lib/effectPalette'), wait: { capMs: DRAWN_CAP_MS, busyCapMs: SCREEN_BUSY_CAP_MS, settleMs: SCREEN_SETTLE_MS },
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen]);
   const shownScreen = drawnScreen;
@@ -1350,7 +1362,7 @@ const App: React.FC = () => {
         {screen === 'welcome' && shownScreen === 'splash' && (
           // The welcome at rest, under the splash, only to be drawn: its own
           // entrance starts with the splash's exit.
-          <div key="welcome-drawn" className="absolute inset-0" aria-hidden="true" inert>
+          <div key="welcome-drawn" ref={welcomeDrawnRef} className="absolute inset-0" aria-hidden="true" inert>
             <MotionConfig skipAnimations><WelcomeFlow drawOnly onDone={() => {}} /></MotionConfig>
           </div>
         )}

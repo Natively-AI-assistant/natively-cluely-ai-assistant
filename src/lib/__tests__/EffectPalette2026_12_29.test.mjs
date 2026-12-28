@@ -1,0 +1,60 @@
+// The effect palette: every kind of drawing Natively uses, in one unseen picture (2026-12-29).
+//
+// The first start on a Mac builds 154 drawing programs, 110 ms each, nearly one after the other:
+// 5.2 s in which nothing on the screen moves. Asked for in one go they are built nine at a time.
+// What the palette leaves out is built when it is needed, and stops whatever moves then. So these
+// tests read the interface itself: an effect that is new there has to come into the palette.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { paletteMarkup, PALETTE_BLURS, SHEET_PX, blurKernel } from '../effectPalette.ts';
+
+const ROOT = path.resolve(import.meta.dirname, '../../..');
+const files = [];
+const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!/^(__tests__|dev|node_modules)$/.test(e.name)) walk(p); } else if (/\.(css|tsx?)$/.test(e.name) && !/effectPalette\.ts$/.test(e.name)) files.push(p); } };
+walk(path.join(ROOT, 'src')); if (fs.existsSync(path.join(ROOT, 'premium/src'))) walk(path.join(ROOT, 'premium/src'));
+const ui = files.map((f) => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')).join('\n');
+const all = (re) => new Set([...ui.matchAll(re)].map((m) => m[1]));
+const markup = paletteMarkup({ photo: 'photo.jpg', picture: 'picture.png' });
+
+test('every blend mode of the interface is in the palette', () => {
+  const used = all(/mix-?[bB]lend-?[mM]ode:\s*['"]?([a-z-]+)/g); used.delete('normal'); used.delete('var');
+  assert.ok(used.size > 0, 'the search finds them');
+  for (const mode of used) assert.match(markup, new RegExp(`mix-blend-mode:${mode}`), `mix-blend-mode ${mode} is not in the palette`);
+});
+
+// Colour filters (brightness, saturate, invert ...) are all one program: a table of numbers.
+test('every filter function of the interface is in the palette', () => {
+  const used = all(/\b(blur|brightness|saturate|contrast|hue-rotate|drop-shadow|grayscale|invert|sepia|url)\((?=[\d.v$#])/g);
+  assert.ok(used.has('blur') && used.has('saturate'));
+  const COLOUR = new Set(['brightness', 'saturate', 'contrast', 'hue-rotate', 'grayscale', 'invert', 'sepia']);
+  for (const fn of used) assert.ok([...COLOUR].includes(fn) ? /[^-]filter:(brightness|saturate)\(/.test(markup) && /backdrop-filter:blur\([^)]*\) saturate\(/.test(markup) : markup.includes(`${fn}(`), `${fn}() is not in the palette`);
+});
+
+test('every size of blur is drawn by a program the palette has asked for, at both display scales', () => {
+  const sizes = [...all(/\bblur\((\d+(?:\.\d+)?)px\)/g)].map(Number).filter((n) => n > 0);
+  assert.ok(sizes.length > 10);
+  for (const scale of [1, 2]) {
+    const have = new Set(PALETTE_BLURS.map((px) => blurKernel(px * scale)));
+    for (const px of sizes) assert.ok(have.has(blurKernel(px * scale)), `blur(${px}px) at ${scale}x needs ${blurKernel(px * scale)}`);
+  }
+});
+
+test('masks: every way of putting two together', () => {
+  const used = all(/mask-?[cC]omposite:\s*['"]?(exclude|intersect|subtract|add)/g);
+  for (const how of used) assert.match(markup, new RegExp(`mask-composite:${how}`), how);
+});
+
+test('nobody can reach it, and it holds no words to be read out', () => {
+  assert.match(markup, /^<div [^>]*aria-hidden="true"[^>]*inert/);
+  assert.match(markup, /pointer-events:none/);
+});
+
+// Chromium cuts a page into pieces a quarter of the window high, and waits at the end of each.
+test('each sheet is drawn in one piece, on a 2x display and in the smallest launcher', () => {
+  const cells = [...markup.matchAll(/position:absolute;left:([\d.]+)px;top:([\d.]+)px;width:([\d.]+)px;height:([\d.]+)px/g)].map((m) => m.slice(1).map(Number));
+  assert.ok(cells.length > 100, `${cells.length} cells`);
+  for (const [left, top, w, h] of cells) { assert.ok(left + w <= SHEET_PX.width, 'outside, so never drawn'); assert.ok(top + h <= SHEET_PX.height, `a cell ends at ${top + h}`); }
+  assert.ok(SHEET_PX.height * 2 <= 512 && SHEET_PX.width * 2 <= 1024, 'more than one piece');
+});
