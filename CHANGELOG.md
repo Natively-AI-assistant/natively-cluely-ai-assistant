@@ -1,5 +1,45 @@
 # Changelog
 
+## [3.3.4] - UNRELEASED
+
+A smaller and steadier app: less than half the size on disk, live text that comes back sooner after a lost connection, and fixes for the crashes reported from 3.3.3. Full notes: docs/releases/v3.3.4.md.
+
+### Added
+
+- **"I have a key"** — on the Trial ended card, for a key that came later.
+- **Meetings without a window** — when all of the app's windows were ended from outside, the running meeting ends after 30 seconds through Stop, notes included. Opening the app in that time keeps it going.
+- **Set-up diagnostics** — while Usage statistics is on, reports carry the settings and models in use, how the last run ended, and the computer's system version, processor, memory and graphics. Never content, keys, device names or the computer's name.
+- **Reasons in error reports** — update checks, on-device speech and microphones that could not be opened now say why.
+
+### Changed
+
+- **Installed size** — 722 MB instead of 1,949 MB on a Mac, 869 MB instead of 2,887 MB on Windows. The packages name the built files the app opens and leave out native libraries of other systems and processors, and on Windows the CUDA and Vulkan builds of llama.cpp that the app could not use.
+- **Start** — main.js ships with its V8 code cache, and the main process loads only what a start needs.
+- **On-device models** — give their memory back after indexing and after the 15-minute unload; a reranker that is not used is unloaded.
+- **Apple Speech** — offered only on macOS 26 or later.
+
+### Improved
+
+- **Live text after an outage** — 1.1 seconds after the network on average in 756 simulated outages, 4.2 at worst; before, 4.2 and 18.
+- **Large files** — no freeze at the end of a meeting or during an upload; a question over files without a search index takes a third less time.
+- **Job descriptions** — company research no longer holds up the other steps of an upload.
+- **Japanese, Chinese and Thai** — search, speaker names and echo handling work on text without spaces.
+- **Groq's free tier** — an answer refused for its size is sent again within the limit Groq names.
+
+### Fixed
+
+- **Overlay crash** — the answer area appearing beside a caret or a selection crashed the window, on macOS and Windows.
+- **Windows start** — an install folder whose permissions name one AppContainer package ended the app before its first window. The missing permission is added at the start.
+- **Dead windows** — pages ended from outside are loaded again when the app is opened or shown.
+- **Meetings ended too early** — a closed launch tab, a mute near the end of the event, or a change from the browser to the Zoom app no longer counts as the end of the call.
+- **Lost speech** — sentences survive a dropped connection, a failed upload, sleep, a changed key and a change of language.
+- **ElevenLabs** — an endless loop while its session started froze the app.
+- **Free trial** — judged by the server's clock, so a computer that runs ahead gets all 30 minutes.
+- **Privacy** — removed and old screenshots are not sent again, deleted and "do not save" meetings leave nothing behind, and picture copies kept by 3.3.3 are removed.
+- **Restart and update on macOS** — works after the notes window was opened.
+- **Answers** — a dollar amount no longer breaks the text around it, a button press no longer cuts off another answer, and "Verify coding answers" judges only what it tested.
+- **Self-built copies** — no automatic update check that can only fail.
+
 ## [3.3.3] - 2026-12-24
 
 A holiday sale and a steadier app: up to 35% off the first month of Max, Ultra and Unlimited, a Text size setting, active window screenshots, and fixes for crashes at start-up and in meetings. 3.3.2 was never published, so this release also brings everything in its entry below. Full notes: [v3.3.3](docs/releases/v3.3.3.md).
