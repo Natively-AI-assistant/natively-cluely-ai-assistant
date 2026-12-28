@@ -223,6 +223,21 @@ test('shortcuts: a file that may be read but not replaced is tried again', (t) =
   assert.equal(shortcuts().getKeybind('chat:clarify'), 'CommandOrControl+Shift+7');
 });
 
+test('shortcuts: a reset while the file is held is written once it is free, or when the app quits (2026-12-28)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const usual = shortcuts().getKeybind('chat:clarify');
+  for (const free of [(m) => { held.clear(); t.mock.timers.tick(5000); }, (m) => { held.clear(); m.writeNow(); }]) {
+    const now = shortcuts();
+    now.setKeybind('chat:clarify', 'CommandOrControl+Shift+7');
+    assert.equal(shortcuts().getKeybind('chat:clarify'), 'CommandOrControl+Shift+7');
+    hold('renameSync', 'keybinds.json', LONG);
+    now.resetKeybinds();
+    assert.equal(now.getKeybind('chat:clarify'), usual);
+    free(now);
+    assert.equal(shortcuts().getKeybind('chat:clarify'), usual, 'the old shortcut does not come back');
+  }
+});
+
 test('shortcuts: waiting for the file never holds the app up, and it ends', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   shortcuts().setKeybind('chat:whatToAnswer', 'CommandOrControl+Shift+9');

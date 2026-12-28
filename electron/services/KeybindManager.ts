@@ -490,16 +490,21 @@ export class KeybindManager {
         this.assign(id, accelerator);
         this.unwritten.delete(id); // the newest change comes last
         this.unwritten.set(id, accelerator);
-        if (this.save()) {
-            this.unwritten.clear();
-        } else {
-            if (this.writeLaterTimer) clearTimeout(this.writeLaterTimer);
-            this.writeLaterTimer = null;
-            this.writeLaterTries = 0;
-            this.writeLater();
-        }
+        this.saveOrLater();
         this.registerGlobalShortcuts(); // Re-register if it was a global one
         this.broadcastUpdate();
+    }
+
+    /** Saves the table with what is in `unwritten`, now or once the file is free. */
+    private saveOrLater(): void {
+        if (this.save()) {
+            this.unwritten.clear();
+            return;
+        }
+        if (this.writeLaterTimer) clearTimeout(this.writeLaterTimer);
+        this.writeLaterTimer = null;
+        this.writeLaterTries = 0;
+        this.writeLater();
     }
 
     private assign(id: string, accelerator: string): void {
@@ -533,8 +538,10 @@ export class KeybindManager {
         DEFAULT_KEYBINDS.forEach(kb => this.keybinds.set(kb.id, { ...kb }));
         this.unread = false; // the saved ones are to go
         this.unwritten.clear();
+        // A reset is a change of every shortcut: with the file held, the old ones came back at the next start.
+        for (const kb of this.keybinds.values()) this.unwritten.set(kb.id, kb.accelerator);
         SettingsManager.getInstance().set('globalShortcutsEnabled', true);
-        this.save();
+        this.saveOrLater();
         this.registerGlobalShortcuts();
         this.broadcastUpdate();
     }
