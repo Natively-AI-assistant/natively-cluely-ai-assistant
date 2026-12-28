@@ -36,8 +36,8 @@ test('without the bridge it still ends', (t) => {
 });
 
 test('only the overlay does it, before its interface is there; its banners then stand there at once', () => {
-  const app = read('App.tsx');
-  assert.match(app, /\.get\('window'\) === 'overlay'\) \{\s*markJustLoaded\(document\.documentElement, window\.electronAPI\?\.onSessionReset\);\s*void loadNativelyInterface\(\)/);
+  assert.match(read('OverlayRoot.tsx'), /^markJustLoaded\(document\.documentElement, window\.electronAPI\?\.onSessionReset\);\s*void loadNativelyInterface\(\)/m);
+  for (const f of ['App.tsx', 'AuxRoot.tsx']) assert.doesNotMatch(read(f), /markJustLoaded/, f);
   const css = read('components/ui/OverlayBanner.css');
   const [, rule] = css.match(/\[data-just-loaded\] :is\(\.ov-banner, \.ov-banner \*\) \{([^}]*)\}/) ?? [];
   assert.match(rule, /transition: none !important;/);

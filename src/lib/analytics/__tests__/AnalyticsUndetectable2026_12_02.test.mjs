@@ -87,9 +87,13 @@ test('switching to undetectable after start stops every event and sets GA opt-ou
     assert.equal(globalThis['ga-disable-G-494RMJ2G6E'], true);
 });
 
-test('App.tsx starts analytics through startAnalytics with the undetectable state, in every window', () => {
-    const app = fs.readFileSync(new URL('../../../App.tsx', import.meta.url), 'utf8');
-    assert.ok(!/analytics\.initAnalytics\(\);\s*\n\s*\n\s*if \(isLauncherWindow/.test(app), 'the old unconditional init is back');
+test('the launcher and the overlay start analytics through startAnalytics with the undetectable state', () => {
+    const read = (f) => fs.readFileSync(new URL(`../../../${f}`, import.meta.url), 'utf8');
+    const app = read('hooks/useAnalyticsSession.ts');
+    for (const [root, window] of [['App.tsx', 'launcher'], ['OverlayRoot.tsx', 'overlay']]) {
+        assert.ok(read(root).includes(`useAnalyticsSession('${window}')`), root);
+        assert.ok(!/analytics\.initAnalytics\(/.test(read(root)), `the old unconditional init is back in ${root}`);
+    }
     assert.match(app, /analytics\.startAnalytics\(window\.electronAPI\?\.getUndetectable, window\.electronAPI\?\.getUsageStatistics\)/);
     assert.match(app, /onUndetectableChanged\?\.\(\(undetectable\) => \{\s*analytics\.setUndetectable\(undetectable\);/);
 });

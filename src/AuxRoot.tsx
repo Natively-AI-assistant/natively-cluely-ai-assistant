@@ -33,8 +33,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ToastProvider, ToastViewport } from './components/ui/toast';
 import { OverlayPillWindow, OverlayToggleWindow } from './components/OverlayAuxWindows';
-import { getMeetingInterfaceTheme, resolveMeetingInterfaceTheme, type MeetingInterfaceTheme } from './lib/meetingInterfaceTheme';
-import { useResolvedTheme } from './hooks/useResolvedTheme';
+import { useInterfaceTheme } from './hooks/useInterfaceTheme';
 
 const CropperWindow = React.lazy(() => import('./components/Cropper'));
 const SettingsPopup = React.lazy(() => import('./components/SettingsPopup'));
@@ -66,23 +65,8 @@ const queryClient = new QueryClient();
 const PanelShell: React.FC<{ context: string; className: string; children: React.ReactNode }> = ({
   context, className, children,
 }) => {
-  // Mirrors App's handling: the attribute is read at mount and refreshed on the
-  // same two signals App listens to, so a theme change still lands here.
-  const [theme, setTheme] = React.useState<MeetingInterfaceTheme>(getMeetingInterfaceTheme);
   // What the overlay paints for the pick: Default is Lavender.
-  const painted = resolveMeetingInterfaceTheme(theme, useResolvedTheme());
-  React.useEffect(() => {
-    const onStorage = () => setTheme(getMeetingInterfaceTheme());
-    window.addEventListener('storage', onStorage);
-    const off = window.electronAPI?.onMeetingInterfaceThemeChanged?.((next) => {
-      const valid: MeetingInterfaceTheme[] = ['default', 'liquid-glass', 'modern', 'lavender'];
-      if (valid.includes(next as MeetingInterfaceTheme)) setTheme(next as MeetingInterfaceTheme);
-    });
-    return () => {
-      window.removeEventListener('storage', onStorage);
-      try { (off as undefined | (() => void))?.(); } catch { /* best effort */ }
-    };
-  }, []);
+  const painted = useInterfaceTheme();
 
   return (
     <ErrorBoundary context={context}>

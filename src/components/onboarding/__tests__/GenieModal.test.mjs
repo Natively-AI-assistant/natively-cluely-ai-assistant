@@ -527,7 +527,7 @@ test('the corner notices go through GenieModal as notices, and stay mounted so t
     'the floating card is decided before the early returns');
   assert.ok(floating.includes("cardProps={{ role: 'status', 'aria-live': 'polite', 'data-genie-view': view }}"), 'still announced politely');
   const app = code('App.tsx');
-  assert.ok(/<ProviderChangeNotice\s+open=\{isDefault && \(!!incompatibleWarning \|\| !!reindexShown \|\| !!embeddingNotice\)\}\s+warning=\{incompatibleWarning\}\s+progress=\{reindexShown\}\s+degraded=\{embeddingNotice\}/.test(app),
+  assert.ok(/<ProviderChangeNotice\s+open=\{!!incompatibleWarning \|\| !!reindexShown \|\| !!embeddingNotice\}\s+warning=\{incompatibleWarning\}\s+progress=\{reindexShown\}\s+degraded=\{embeddingNotice\}/.test(app),
     'warning, re-index and degraded search are one card');
   for (const [src, where] of [[quota, 'quota'], [floating, 'hindsight']]) {
     assert.ok(src.includes('modal={false}') && src.includes('placement="bottom-right"'), `${where}: a notice in the corner`);
