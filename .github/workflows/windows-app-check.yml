@@ -49,7 +49,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern 'Natively-Setup-*.exe' --output released/Setup.exe
+        # The newest release that has one: the Mac files of a release can be there first.
+        run: |
+          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 20 --json tagName --jq '.[].tagName'); do
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Natively-Setup-*.exe' --output released/Setup.exe; then echo "Compared with $tag"; exit 0; fi
+          done
+          echo "No release has a Windows installer"; exit 1
 
       - name: Install dependencies
         run: npm ci
