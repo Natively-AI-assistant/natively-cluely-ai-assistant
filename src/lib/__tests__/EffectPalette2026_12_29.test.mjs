@@ -8,7 +8,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { paletteMarkup, PALETTE_BLURS, SHEET_PX, blurKernel } from '../effectPalette.ts';
+import * as effectPalette from '../effectPalette.ts';
+import { SCREEN_SETTLE_MS } from '../whenDrawn.ts';
+const { paletteMarkup, PALETTE_BLURS, SHEET_PX, blurKernel } = effectPalette;
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
 const files = [];
@@ -91,4 +93,27 @@ test('grey noise, a half transparent drawing in round corners, and a wide soft s
   assert.match(markup, /feColorMatrix/);
   assert.match(markup, /background:url\('data:image\/svg\+xml[^"]*center\/cover;opacity:\.5/);
   assert.match(markup, /width:100px;height:60px"><i style="border-radius:2px;box-shadow:0 4px 12px/);
+});
+
+// A long layer is cut into pieces: its first piece is full, and a full picture is read by a simpler program.
+test('long layers whose first piece is full, a fading shadow at the edge of a round clip, a fading glass pane', () => {
+  for (const what of ['mask-image:', 'filter:saturate(']) assert.ok(markup.split('inset:0 0 -700px 0;').slice(1).some((s) => s.slice(0, 90).includes(what)), what);
+  assert.match(markup, /border-radius:5px;overflow:hidden"><div style="[^"]*inset:2px -5px;opacity:\.5;filter:drop-shadow\(/);
+  assert.match(markup, /transform:scale\(\.97\);opacity:\.5"><div style="[^"]*backdrop-filter:/);
+  assert.match(markup, /box-shadow:inset 0 2px 60px/, 'an inner shadow wider than its box');
+});
+
+// By a clock it went back and forth twelve times while the first sheet was being built, and stood at the colour
+// that was drawn already when frames came again: eighteen programs were left for the first meeting (29 Dec, in the app).
+test('what is drawn once more changes with the frames, so that each change is drawn', () => {
+  const waiting = []; let touched = 0;
+  globalThis.requestAnimationFrame = (f) => waiting.push(f); globalThis.cancelAnimationFrame = () => { waiting.length = 0; };
+  const stop = effectPalette.touchByFrames(() => { touched++; });
+  assert.equal(touched, 0, 'nothing while the graphics process stands still, however long that takes');
+  const frames = (n) => { while (n-- > 0) waiting.splice(0).forEach((f) => f(0)); };
+  frames(Math.floor(SCREEN_SETTLE_MS / (1000 / 60)) - 1);
+  assert.ok(touched >= 2, `in the calm that ends the wait both canvases have been drawn again (${touched})`);
+  const before = touched; stop(); frames(60);
+  assert.equal(touched, before);
+  delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame;
 });
