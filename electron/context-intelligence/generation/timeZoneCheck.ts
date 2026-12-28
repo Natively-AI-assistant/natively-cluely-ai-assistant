@@ -17,7 +17,7 @@
  * Windows alike; nothing here reads the computer's own zone setting except "today".
  */
 
-import { clockTimeIn } from './windowCheck';
+import { clockTimeIn, mayBeMorning } from './windowCheck';
 import { datesIn } from './questionDateRange';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -191,11 +191,11 @@ export function timeZoneNote(input: { question: string | undefined; heard: boole
   const [a, b] = zones;
   const gapThen = offsetMinutes(a.zone, noon) - offsetMinutes(b.zone, noon);
   if (gapThen === 0) return '';
-  const say = (from: { name: string; zone: string }, to: { name: string; zone: string }) => {
-    const t = instantOf(from.zone, y, mo, d, clock.h, clock.m);
+  const say = (from: { name: string; zone: string }, to: { name: string; zone: string }, h = clock.h) => {
+    const t = instantOf(from.zone, y, mo, d, h, clock.m);
     const w = wall(to.zone, t);
     const other = w.d !== d || w.mo !== mo ? ` on ${dayLabel(w.y, w.mo, w.d)}` : '';
-    return `${hhmm(clock.h, clock.m)} in ${from.name} is ${hhmm(w.h, w.mi)} in ${to.name}${other}`;
+    return `${hhmm(h, clock.m)} in ${from.name} is ${hhmm(w.h, w.mi)} in ${to.name}${other}`;
   };
   const gapNow = offsetMinutes(a.zone, now.getTime()) - offsetMinutes(b.zone, now.getTime());
   const hours = (m: number) => { const x = Math.abs(m) / 60; return `${Number.isInteger(x) ? x : x.toFixed(1)} hour${x === 1 ? '' : 's'}`; };
@@ -215,5 +215,9 @@ export function timeZoneNote(input: { question: string | undefined; heard: boole
     const sameDay = ta !== null && tb !== null && localDay(a.zone, ta) === localDay(b.zone, tb);
     clocks = sameDay ? ` Both change their clocks on the same day (${label(a).replace(`${a.name} changes on `, '')}), so the gap stays ${hours(gapThen)}.` : ` Next clock change: ${label(a)}; ${label(b)}.`;
   }
-  return `\n(Worked out in code: on ${dayLabel(y, mo, d)}, ${say(a, b)}, and ${say(b, a)}.${direction}${change}${clocks})`;
+  // "The flight leaves at 6:15": neither half said, so both are given. One alone was 12 hours off for the other.
+  const both = mayBeMorning(question, clock)
+    ? `${say(a, b, clock.h - 12)}, and ${say(b, a, clock.h - 12)}; if the afternoon or evening is meant, ${say(a, b)}, and ${say(b, a)}`
+    : `${say(a, b)}, and ${say(b, a)}`;
+  return `\n(Worked out in code: on ${dayLabel(y, mo, d)}, ${both}.${direction}${change}${clocks})`;
 }

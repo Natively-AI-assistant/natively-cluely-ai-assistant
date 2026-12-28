@@ -69,8 +69,19 @@ export function clockTimeIn(text: string): { h: number; m: number } | null {
 }
 
 /** A ferry "at 6:15" goes in the morning or in the evening: no sum then. A wrong one said that a limit already past was open. */
-const EITHER_HALF_RE = /^(?=[\s\S]*(?<![\d.,])[56][:.][0-5]\d(?!\d))[\s\S]*\b(?:flights?|fly(?:ing)?|ferry|ferries|trains?|bus(?:es)?|boats?|coach|sailings?|departures?|shuttle|transfer|pick-?up)\b/i;
+const FIVE_OR_SIX_RE = /(?<![\d.,])[56][:.][0-5]\d(?!\d)/;
+const LEAVES_RE = /\b(?:flights?|fly(?:ing)?|ferry|ferries|trains?|bus(?:es)?|boats?|coach|sailings?|departures?|shuttle|transfer|pick-?up)\b/i;
 const HALF_SAID_RE = /\b(?:morning|afternoon|evening|tonight|night|overnight|early|earliest|first|last|late|breakfast|dinner|sunrise|sunset|dawn)\b|\d\s*[ap]\.?m\b/i;
+
+/**
+ * clockTimeIn took a written "6:15" for the afternoon, and it may be the morning: 5 and 6 of anything, 1 to 6 of what
+ * leaves. For a time across places, where both can be given (timeZoneCheck.ts, 2026-12-28).
+ */
+export function mayBeMorning(text: string, time: { h: number; m: number }): boolean {
+  const h = time.h - 12;
+  if (h < 1 || h > 6 || HALF_SAID_RE.test(text) || !(h >= 5 || LEAVES_RE.test(text))) return false;
+  return new RegExp(String.raw`(?<![\d.,:])${h}[:.]${String(time.m).padStart(2, '0')}(?!\d)`).test(text);
+}
 
 /** The day the question names: a weekday (the next one, today included when the time is still ahead), today, tomorrow. */
 function dayIn(question: string, now: Date): Date | null {
@@ -89,7 +100,7 @@ function hoursNote(question: string, lines: string[], now: Date): string {
   if (windows.length !== 1) return '';
   const day = dayIn(question, now);
   const time = clockTimeIn(question);
-  if (EITHER_HALF_RE.test(question) && !HALF_SAID_RE.test(question)) return '';
+  if (FIVE_OR_SIX_RE.test(question) && LEAVES_RE.test(question) && !HALF_SAID_RE.test(question)) return '';
   if (!day || !time) return '';
   const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), time.h, time.m);
   const hours = (at.getTime() - now.getTime()) / 3_600_000;
