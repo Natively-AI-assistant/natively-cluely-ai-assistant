@@ -2205,14 +2205,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   }, [answerPanelPinned]);
 
   const [rollingTranscript, setRollingTranscript] = useState(''); // For interviewer rolling text bar
-  const [isInterviewerSpeaking, setIsInterviewerSpeaking] = useState(false); // Track if actively speaking
   // Debounce partial STT ticks so answer/solution rows are not drowned in re-renders.
   const rollingPartialDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRollingPartialRef = useRef<string | null>(null);
   // The bar's committed finals; the live partial is drawn after them and never
   // committed (see rollingTranscriptWithPartial).
   const rollingCommittedRef = useRef('');
-  const interviewerSpeakingRef = useRef(false);
   const pinAnswerPanelRef = useRef<() => void>(() => {});
   const [voiceInput, setVoiceInput] = useState(''); // Accumulated user voice input
   const voiceInputRef = useRef<string>(''); // Ref for capturing in async handlers
@@ -6127,8 +6125,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       pendingRollingPartialRef.current = null;
       rollingCommittedRef.current = '';
       setRollingTranscript('');
-      setIsInterviewerSpeaking(false);
-      interviewerSpeakingRef.current = false;
       // Reset STT status to 'awaiting-audio' on session reset. The previous
       // session's 'connected' state must not carry over into a new meeting
       // before we've verified live audio is flowing on the new pipeline.
@@ -8730,20 +8726,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
         // Route to rolling transcript bar — partials debounced; finals commit immediately.
         if (!transcript.final) {
-          if (!interviewerSpeakingRef.current) {
-            interviewerSpeakingRef.current = true;
-            setIsInterviewerSpeaking(true);
-          }
           applyRollingPartialPreview(transcript.text);
           return;
         }
 
-        // Off here and only here: a timer that switched it off once more, 3 s
-        // later, did so in the middle of the next sentence, and nothing put it
-        // back on until that one ended (2026-12-24).
         flushRollingPartialPreview();
-        interviewerSpeakingRef.current = false;
-        setIsInterviewerSpeaking(false);
         rollingCommittedRef.current = mergeRollingTranscriptFinal(rollingCommittedRef.current, transcript.text);
         setRollingTranscript(rollingCommittedRef.current);
       }),
@@ -13873,7 +13860,6 @@ Provide only the answer, nothing else.`;
               <ChromeFold show={!!(showTranscript && rollingTranscript)} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} testId="fold-transcript">
                 <RollingTranscript
                   text={rollingTranscript}
-                  isActive={isInterviewerSpeaking}
                   surfaceStyle={appearance.transcriptStyle}
                   interviewerChannel={{
                     status: interviewerSttIndicatorStatus,

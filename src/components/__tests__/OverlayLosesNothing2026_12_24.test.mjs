@@ -162,20 +162,3 @@ test('screenshots taken while the last spoken words come in go with the question
   assert.deepEqual(app.callsTo('phoneMirrorSetAttachments').at(-1), [[]], 'nothing is left in the tray for the next question');
   await app.close();
 });
-
-test("the interviewer's speaking light stays on while the next sentence is spoken", async () => {
-  const app = await overlay();
-  await app.emit('onSttStatusChanged', { channel: 'interviewer', status: 'connected', provider: 'x' });
-  const say = (text, final) => app.emit('onNativeAudioTranscript', { speaker: 'interviewer', text, final, timestamp: Date.now() });
-  const light = () => app.find('[data-testid="fold-transcript"]').querySelector('[data-testid="speaking-light"]') !== null;
-  await say('So tell me about yourself.', true);
-  await app.pass(2500);
-  assert.equal(light(), false, 'off between sentences');
-  await say('And then why', false);
-  await app.pass(1000);
-  assert.equal(light(), true, '3 s after the first sentence, in the middle of the second');
-  await say('And then why you left.', true);
-  await app.pass(200);
-  assert.equal(light(), false, 'off when it ends');
-  await app.close();
-});
