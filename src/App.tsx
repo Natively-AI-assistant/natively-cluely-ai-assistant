@@ -265,10 +265,11 @@ const App: React.FC = () => {
   const heldLanding = useRef<Animation | undefined>(undefined);
   useLayoutEffect(() => {
     if (screen === 'splash') return;
-    const el = screen === 'main' ? launcherLayerRef.current : null, from = performance.now();
+    const el = screen === 'main' ? launcherLayerRef.current : null;
     const options = { still: true, busyCapMs: SCREEN_BUSY_CAP_MS, settleMs: isMac ? SCREEN_SETTLE_MS : 0 };
     const show = () => setDrawnScreen(screen);
     const drawScreen = () => {
+      const from = performance.now();
       if (!el || !(isMac && !drawnHere.has(HOME_AT_REST))) return whenDrawn(show, DRAWN_CAP_MS, options);
       // When its entrance has ended, the launcher is drawn once more, at its own size: sharp
       // text, and shadows blurred by other programs. The first time on a Mac that is 0.5 s
