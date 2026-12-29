@@ -4799,7 +4799,7 @@ export class AppState {
    * The engine now only answers or stays silent — see ANSWER_FLOOR.
    */
 
-  /** before-quit: release the Smart Turn session before the process winds down. */
+  /** before-quit: end the on-device model before the process winds down. */
   public disposeAutoAnswerForShutdown(): void {
     // A quit while the on-device model loads left the crash marker of that load
     // behind, and the next launch then ran without the model.
@@ -5873,8 +5873,6 @@ export class AppState {
         }
         // A stand-in while the provider is down (sttFailover.ts); nothing otherwise.
         this._sttFailover.system?.write(chunk);
-        // Smart Turn ring buffer (256 KB, interviewer channel only). Cheap
-        // int16 copy; skipped entirely while Auto Answer is off.
         // Counted last, when this chunk is on its way (meetingAudio.ts).
         countHeard(captured, chunk === captured && !!this.googleSTT);
       }

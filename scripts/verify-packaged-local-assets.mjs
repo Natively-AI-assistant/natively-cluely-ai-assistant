@@ -55,9 +55,6 @@ const REQUIRED_MODEL_FILES = [
   'Xenova/ms-marco-MiniLM-L-6-v2/tokenizer_config.json',
   'Xenova/ms-marco-MiniLM-L-6-v2/onnx/model_quantized.onnx',
 
-  'pipecat-ai/smart-turn-v3/manifest.json',
-  'pipecat-ai/smart-turn-v3/smart-turn-v3.1-cpu.onnx',
-
   // multilingual-e5-small — the default bundled embedder since 2026-09-22
   // (electron/rag/bundledLocalEmbedding.ts). A release must never ship without it.
   'Xenova/multilingual-e5-small/manifest.json',

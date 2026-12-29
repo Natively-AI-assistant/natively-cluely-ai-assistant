@@ -21,7 +21,6 @@ const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'do
 const MODEL = crypto.randomBytes(400_000);
 const SHA256 = crypto.createHash('sha256').update(MODEL).digest('hex');
 const REQUIRED = path.join('Xenova', 'multilingual-e5-small', 'onnx', 'model_quantized.onnx');
-const OPTIONAL = path.join('pipecat-ai', 'smart-turn-v3', 'turn.onnx');
 
 /** Runs the installer step; the server drops the connection for every URL that contains `cut`, or goes `silent` there. */
 async function install(t, cut, { silent = false } = {}) {
@@ -35,9 +34,6 @@ async function install(t, cut, { silent = false } = {}) {
   put('scripts/download-models.js', fs.readFileSync(SCRIPT));
   put('node_modules/@huggingface/transformers/package.json', '{"type":"module","main":"index.js"}');
   put('node_modules/@huggingface/transformers/index.js', 'export const env = {}; export const pipeline = async () => {};');
-  put('resources/models/pipecat-ai/smart-turn-v3/manifest.json', JSON.stringify({
-    model: 'smart-turn', file: 'turn.onnx', url: 'https://models.invalid/turn.onnx', sha256: SHA256, bytes: MODEL.length,
-  }));
   put('resources/models/Xenova/multilingual-e5-small/manifest.json', JSON.stringify({
     model: 'e5', revision: 'r', files: [{ path: 'onnx/model_quantized.onnx', sha256: SHA256, bytes: MODEL.length }],
   }));
@@ -69,25 +65,19 @@ test('a cut download of the required model fails the install and leaves no half 
   const { code, output, files } = await install(t, 'model_quantized');
   assert.equal(code, 1, output);
   assert.match(output, /model_quantized\.onnx stopped after \d+ of 400000 bytes/);
-  assert.deepEqual(files, [OPTIONAL]);
-});
-
-test('a cut download of the optional model is a warning, and the required model still arrives', async (t) => {
-  const { code, output, files } = await install(t, 'turn.onnx');
-  assert.equal(code, 0, output);
-  assert.match(output, /smart-turn-v3\.1 download failed \(optional/);
-  assert.deepEqual(files, [REQUIRED]);
+  assert.deepEqual(files, []);
 });
 
 test('a download that stays open and sends nothing more ends the same way', { timeout: 20_000 }, async (t) => {
   const { code, output, files } = await install(t, 'model_quantized', { silent: true });
   assert.equal(code, 1, output);
   assert.match(output, /model_quantized\.onnx stopped after 100000 of 400000 bytes: nothing received for 0\.5 s/);
-  assert.deepEqual(files, [OPTIONAL]);
+  assert.deepEqual(files, []);
 });
 
-test('a complete download is put in place', async (t) => {
+test('a complete download is put in place, without a word about a model the app does not have', async (t) => {
   const { code, output, files } = await install(t, null);
   assert.equal(code, 0, output);
-  assert.deepEqual(files, [REQUIRED, OPTIONAL].sort());
+  assert.deepEqual(files, [REQUIRED]);
+  assert.doesNotMatch(output, /failed|optional/i);
 });
