@@ -1374,6 +1374,7 @@ import { LiveNotesSession } from "./services/meeting/liveNotesSession"
 import { CropperWindowHelper } from "./CropperWindowHelper"
 import { OverlayCompanions } from "./utils/overlayCompanions"
 import { ScreenshotHelper } from "./ScreenshotHelper"
+import { pngOf } from "./screenSources"
 import { getImageOptimizer } from "./services/screen/ImageOptimizer"
 import { removeLeftoverAttachedCopies } from "./utils/leftoverPictures"
 import { KeybindManager } from "./services/KeybindManager"
@@ -10960,7 +10961,7 @@ export class AppState {
   public async attachClipboardImage(): Promise<{ empty: true } | { success: true; path: string }> {
     const img = clipboard.readImage()
     if (!img || img.isEmpty()) return { empty: true }
-    const png = img.toPNG()
+    const png = await pngOf(img)
     if (!png || png.length === 0) return { empty: true }
     const imagePath = await this.screenshotHelper.addExternalImage(Buffer.from(png), 'png', {
       namePrefix: OVERLAY_PASTE_IMAGE_PREFIX,
