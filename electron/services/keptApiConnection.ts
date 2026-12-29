@@ -1,11 +1,16 @@
 /**
- * Keeps the connection to the Natively server open between two questions (2026-12-25).
+ * Keeps the connection to the server that answers open between two questions:
+ * the Natively server (2026-12-25), and the provider of the user's own key
+ * (2026-12-29).
  *
  * Node's fetch closes a connection after 4 idle seconds; the server does so
  * after 60 (measured). Questions are further apart than 4 seconds, so nearly
  * every one first paid for a new connection: 286 ms to the first byte instead
- * of 97 ms, from India. Only the two requests an answer waits for use the kept
- * connection. Every other request, and every other server, stays as it was.
+ * of 97 ms, from India. With an own key it was the same: three questions six
+ * seconds apart opened three connections, with each provider's library. Only
+ * the requests an answer waits for use the kept connection. Every other request,
+ * and every server not named here, stays as it was. Each server has a pool of
+ * its own, so letting go of one connection never costs another.
  *
  * A kept connection can be dead without a word. So it is not used again when
  * the computer's addresses changed (another Wi-Fi, a VPN switched on or off) or
@@ -27,6 +32,11 @@ import os from 'node:os';
 
 /** Less than the server's 60 seconds, so that this side closes first. */
 export const KEEP_MS = 50_000;
+/**
+ * For the providers, whose limits are not known. One that closes earlier says so,
+ * and the next question opens a new connection, as every question did before.
+ */
+export const OWN_KEY_KEEP_MS = 240_000;
 const CHECK_MS = 10_000;
 /** No answer at all for this long: the connections that were open before are not trusted again. */
 const SILENT_MS = 1_500;
@@ -36,6 +46,16 @@ const CLOSED_BEFORE_MS = 1_000;
 const END_MS = 2_000;
 
 const WAITED_FOR = /^\/v1\/(chat|embed)$/;
+/** The same for the providers: an answer (OpenAI's two forms, Claude's, Gemini's) or the search vector of a question. */
+const WAITED_FOR_OWN_KEY = /\/(chat\/completions|responses|messages|embeddings)$|:(streamGenerateContent|generateContent|embedContent|batchEmbedContents)$/;
+
+/** Every provider the app has an address for. A server the user entered (LiteLLM, a company's gateway) is not one of them. */
+export const OWN_KEY_ORIGINS: readonly string[] = [
+  'https://api.openai.com', 'https://api.anthropic.com', 'https://generativelanguage.googleapis.com', 'https://api.groq.com',
+  'https://api.deepseek.com', 'https://openrouter.ai', 'https://fluxionai.world', 'https://integrate.api.nvidia.com',
+  'https://agentrouter.org', 'https://opencode.ai',
+];
+
 const CLOSED = new Set(['UND_ERR_SOCKET', 'ECONNRESET', 'ECONNABORTED', 'EPIPE']);
 /** Another request let go of the pool just before this one was sent. */
 const NOT_SENT = new Set(['UND_ERR_CLOSED', 'UND_ERR_DESTROYED']);
@@ -48,6 +68,9 @@ export interface KeptConnectionOptions {
   /** e.g. https://api.natively.software */
   apiOrigin: string;
   keepMs?: number;
+  /** The providers of the user's own keys. */
+  ownKeyOrigins?: readonly string[];
+  ownKeyKeepMs?: number;
   now?(): number;
   addresses?(): string;
   poolClass?(): PoolClass | null;
@@ -70,9 +93,11 @@ export function currentAddresses(interfaces: ReturnType<typeof os.networkInterfa
     .map((entry) => entry.address).filter((address) => !address.toLowerCase().startsWith('fe80')).sort().join(' ');
 }
 
-export function keepApiConnection(original: typeof fetch, opts: KeptConnectionOptions): typeof fetch {
-  const { keepMs = KEEP_MS, now = Date.now, addresses = () => currentAddresses(), poolClass = plainPoolClass } = opts;
-  const apiOrigin = new URL(opts.apiOrigin).origin;
+type Line = (self: unknown, input: Parameters<typeof fetch>[0], init: Init | undefined) => Promise<Response>;
+
+/** One server's connections, and what is known about them. */
+function lineTo(original: typeof fetch, keepMs: number, opts: KeptConnectionOptions): Line {
+  const { now = Date.now, addresses = () => currentAddresses(), poolClass = plainPoolClass } = opts;
   let pool: Pool | null = null;
   let answered = false;
   let opened = 0;
@@ -102,27 +127,19 @@ export function keepApiConnection(original: typeof fetch, opts: KeptConnectionOp
     return pool;
   };
 
-  /** The kept pool for a request an answer waits for, else null: that request goes out as it always did. */
-  const poolFor = (input: unknown, init: Init | undefined): Pool | null => {
-    try {
-      if (typeof init?.body !== 'string' || init.dispatcher || !(typeof input === 'string' || input instanceof URL)) return null;
-      const url = new URL(input);
-      return url.origin === apiOrigin && WAITED_FOR.test(url.pathname) ? currentPool() : null;
-    } catch {
-      return null;
-    }
+  /** The kept pool, else null: that request goes out as it always did. */
+  const poolNow = (): Pool | null => {
+    try { return currentPool(); } catch { return null; }
   };
 
-  return async function natively_kept_fetch(this: unknown, ...args: Parameters<typeof fetch>): Promise<Response> {
-    const [input, init] = args as [Parameters<typeof fetch>[0], Init | undefined];
-    const mine = poolFor(input, init);
-    if (!mine) return original.apply(this, args);
-
+  return async function (self, input, init) {
     const send = async (on: Pool | null): Promise<Response> => {
-      const response = await original.call(this, input, (on ? { ...init, dispatcher: on } : init) as RequestInit);
+      const response = await original.call(self as undefined, input, (on ? { ...init, dispatcher: on } : init) as RequestInit);
       if (on && on === pool) { answered = true; usedAt = now(); }
       return response;
     };
+    const mine = poolNow();
+    if (!mine) return send(null);
     const wasOpen = answered;
     const openedBefore = opened;
     const startedAt = now();
@@ -136,8 +153,31 @@ export function keepApiConnection(original: typeof fetch, opts: KeptConnectionOp
       const onKept = wasOpen && opened === openedBefore;
       const again = failed && (NOT_SENT.has(code) || (onKept && CLOSED.has(code) && now() - startedAt < CLOSED_BEFORE_MS));
       if (!again || init?.signal?.aborted) throw error;
-      return send(poolFor(input, init));
+      return send(poolNow());
     }
+  };
+}
+
+export function keepApiConnection(original: typeof fetch, opts: KeptConnectionOptions): typeof fetch {
+  const { keepMs = KEEP_MS, ownKeyKeepMs = OWN_KEY_KEEP_MS, ownKeyOrigins = [] } = opts;
+  const lines = new Map<string, { waitedFor: RegExp; line: Line }>();
+  for (const origin of ownKeyOrigins) lines.set(origin, { waitedFor: WAITED_FOR_OWN_KEY, line: lineTo(original, ownKeyKeepMs, opts) });
+  lines.set(new URL(opts.apiOrigin).origin, { waitedFor: WAITED_FOR, line: lineTo(original, keepMs, opts) });
+
+  const lineFor = (input: unknown, init: Init | undefined): Line | null => {
+    try {
+      if (typeof init?.body !== 'string' || init.dispatcher || !(typeof input === 'string' || input instanceof URL)) return null;
+      const url = new URL(input);
+      const known = lines.get(url.origin);
+      return known?.waitedFor.test(url.pathname) ? known.line : null;
+    } catch {
+      return null;
+    }
+  };
+
+  return function natively_kept_fetch(this: unknown, ...args: Parameters<typeof fetch>): Promise<Response> {
+    const line = lineFor(...(args as [unknown, Init | undefined]));
+    return line ? line(this, args[0], args[1] as Init | undefined) : original.apply(this as undefined, args);
   } as typeof fetch;
 }
 

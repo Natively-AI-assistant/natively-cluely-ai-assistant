@@ -399,6 +399,8 @@ interface FastTurn {
   textOnly?: boolean
 }
 const DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+/** Groq's library brings a fetch of its own, which knows nothing of the kept connection (services/keptApiConnection.ts) or of a proxy. */
+const sharedFetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
 // DeepSeek's chat API THINKS BY DEFAULT: `thinking.type` defaults to `enabled`
 // (reasoning_effort `high`), and in streaming the reasoning arrives in
 // `delta.reasoning_content` BEFORE the first `delta.content` token
@@ -1897,7 +1899,7 @@ export class LLMHelper {
     // Initialize Groq client if API key provided
     if (groqApiKey) {
       this.groqApiKey = groqApiKey
-      this.groqClient = new Groq({ apiKey: groqApiKey })
+      this.groqClient = new Groq({ apiKey: groqApiKey, fetch: sharedFetch })
       console.log(`[LLMHelper] Groq client initialized with model: ${GROQ_MODEL}`)
     }
 
@@ -1995,7 +1997,7 @@ export class LLMHelper {
       return;
     }
     this.groqApiKey = trimmed;
-    this.groqClient = new Groq({ apiKey: trimmed });
+    this.groqClient = new Groq({ apiKey: trimmed, fetch: sharedFetch });
     console.log("[LLMHelper] Groq API Key updated.");
   }
 
