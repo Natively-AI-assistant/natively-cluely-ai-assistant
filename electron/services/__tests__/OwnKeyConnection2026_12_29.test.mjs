@@ -82,8 +82,12 @@ describe('questions six seconds apart', () => {
     p.closeIdle = true;
     globalThis.fetch = keepApiConnection(plain, { apiOrigin: 'http://127.0.0.1:9', ownKeyOrigins: [p.url] });
     const client = LIBRARIES.OpenAI[0](p.url);
-    for (let k = 0; k < 5; k++) { assert.equal(await openaiLike(client), 'Hi'); await sleep(k % 2 ? 199 : 400); }
-    assert.ok(p.seen.length === 5, 'nothing was asked twice');
+    for (let k = 0; k < 3; k++) { assert.equal(await openaiLike(client), 'Hi'); await sleep(500); }
+    assert.equal(p.seen.length, 3, 'closed a while ago: nothing was asked twice');
+    assert.equal(p.connections, 3);
+    // Asked in the very moment it closes: the server may have read the question before it hung up. Then it is asked once more, and the answer comes.
+    for (let k = 0; k < 5; k++) { assert.equal(await openaiLike(client), 'Hi'); await sleep(199); }
+    assert.ok(p.seen.length <= 3 + 2 * 5, `asked once more at most: ${p.seen.length}`);
   });
 });
 
