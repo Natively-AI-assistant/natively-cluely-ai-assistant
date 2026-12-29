@@ -2764,6 +2764,13 @@ export class WindowHelper {
     // A hidden switch holds the overlay down against its own renderer's show
     // requests (isOverlayHeldHidden); any real show releases it.
     this.overlayHeldHidden = !!opts?.hidden;
+    // A question can be asked here without a meeting too: its first one paid for the whole answer
+    // path being compiled. Once per process, in small steps, as at the start of a meeting.
+    if (!opts?.hidden) {
+      try {
+        (require('./llm/answerPathWarmup') as typeof import('./llm/answerPathWarmup')).scheduleAnswerPathWarmup();
+      } catch { /* the first answer just runs cold */ }
+    }
     this.launcherShowOwed = false;
     KeybindManager.getInstance().setMode('overlay'); // Adapted from public PR #123 — verify premium interaction
 
