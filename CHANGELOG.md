@@ -1,5 +1,37 @@
 # Changelog
 
+## [3.3.5] - 2026-12-29
+
+A lighter app: less memory in a meeting, quicker answers, lower cost with your own AI key, screenshots on Windows without a pause, and a fix for a crash on macOS 13. Full notes: docs/releases/v3.3.5.md.
+
+### Changed
+
+- **Search models** — the bundled search model and the reranker run in processes of their own, which end after 5 unused minutes (15 in a meeting) and are back in 0.4 and 0.2 seconds.
+- **Local speech models** — one that nobody uses is unloaded after 15 minutes and loaded again when a call is detected. Nemotron stays loaded.
+- **Ollama** — a model is held through a meeting and given back five minutes after it, at once when the app quits or another model is chosen.
+- **Windows of the app** — the five small windows share one page process, the overlay loads a page of its own, and a page nobody can see gives its memory back after ten seconds.
+
+### Improved
+
+- **Memory** — one run each on the same Mac: 1,004 to 881 MB in a meeting, 1,115 to 1,056 MB at rest.
+- **Own AI key, cost** — the cache marks stand where the prompts of a session part. A recorded session of 12 calls with whole documents, in input token prices: Claude 68% less, GPT-5.6 62% less. A paid Gemini cache is made only for a prompt that comes back: 25 to 35% less in two recorded sessions.
+- **Own AI key, speed** — the connection to the provider is kept between questions, up to four minutes.
+- **First question** — the answer path is prepared when the overlay or the question field opens. On a Windows laptop the first question leaves the app after 45 ms instead of 209.
+- **Screenshots on Windows** — 155 ms instead of 1,213, and the app stands still for 44 ms instead of 1,077 (medians of 20).
+- **Stop on Windows** — the main window no longer waits for the audio stream to close.
+- **Microphone list on Windows** — 2 ms instead of 0.2 seconds.
+- **First opening** — more kinds of drawing are built under the resting logo, so past meetings, search, the chat, Plans, Unlock Pro, Connections, Setup & Help and the light theme open without a stop. It adds 0.1 to 0.3 seconds to the logo, once per computer.
+- **End of a meeting** — the live search index is no longer brought up to date right before it is deleted.
+- **Holiday artwork** — the snow rests under Settings, Modes and Profile, and the offer card while another app is in front.
+
+### Fixed
+
+- **Crash on macOS 13** — ScreenCaptureKit can report a stopped audio stream without an error; its text was read all the same and the app ended.
+- **Wrong speaker** — on a new microphone connection the other side's words out of the speakers were taken for the user's.
+- **Quit** — a helper process that the app itself ends no longer closes the database during the quit.
+- **Diagnostics** — a freeze report says whether the app was busy or waiting, a microphone that stopped delivering has a code, and a report Chromium writes without a crash is not counted as one.
+- **Homebrew script** — starts again.
+
 ## [3.3.4] - 2026-12-29
 
 A smaller and steadier app: less than half the size on disk, live text that comes back sooner after a lost connection, and fixes for the crashes reported from 3.3.3. Full notes: docs/releases/v3.3.4.md.
