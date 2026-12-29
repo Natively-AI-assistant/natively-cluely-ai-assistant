@@ -14458,10 +14458,10 @@ if (process.env.THINKING_MATRIX === '1') {
     // turned every recoverable child restart into silent, session-wide
     // persistence loss. Only close on an actual teardown, where the child
     // exodus is part of the quit.
+    // At quit the app ends its own model processes before it saves the meeting that is
+    // still running: closing here would lose that save. will-quit writes it all out.
+    if (appState.isQuitting?.() && isOwnHelper(details)) return;
     if (appState.isQuitting?.()) {
-      // The app ends its own model processes before it saves the meeting that is
-      // still running: closing here would lose that save. will-quit writes it all out.
-      if (isOwnHelper(details)) return;
       stopAppManagedHindsight('child-process-gone');
       emergencyCloseDatabase('child-process-gone');
       return;

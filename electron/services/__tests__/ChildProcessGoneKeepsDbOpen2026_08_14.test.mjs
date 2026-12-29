@@ -56,6 +56,6 @@ test('a helper that the app itself ends at quit does not close the database', ()
   for (const name of ['Natively Speech', 'Natively Search', 'Natively Auto Answer']) assert.equal(isOwnHelper({ type: 'Utility', name, reason: 'killed' }), true, name);
   for (const d of [{ type: 'Utility', name: 'Network Service' }, { type: 'GPU', name: '' }, { type: 'Utility' }, null, undefined]) assert.equal(isOwnHelper(d), false);
   const block = handlerBlock('child-process-gone');
-  const guard = block.search(/if \(isOwnHelper\(details\)\) return;/), gate = block.indexOf('isQuitting'), close = block.indexOf("emergencyCloseDatabase('child-process-gone')");
-  assert.ok(gate > 0 && guard > gate && guard < close, 'only while quitting: a crash in between is still reported');
+  const guard = block.search(/if \(appState\.isQuitting\?\.\(\) && isOwnHelper\(details\)\) return;/), close = block.indexOf("emergencyCloseDatabase('child-process-gone')");
+  assert.ok(guard > 0 && guard < close, 'only while quitting: a crash in between is still reported');
 });
