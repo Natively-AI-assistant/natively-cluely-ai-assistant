@@ -408,8 +408,8 @@ export declare function getMicUsers(): Array<MicUser> | null
 export declare function getOutputDevices(): Array<AudioDeviceInfo>
 /**
  * get_input_devices / get_output_devices on a worker thread: on macOS a device
- * that is slow to answer held the main thread for 10 to 12 s (2026-12-29). JS
- * asks for it on macOS only.
+ * that is slow to answer held the main thread for 10 to 12 s, and on Windows the
+ * first list after a start loads its audio system, 65-92 ms (2026-12-29).
  */
 export declare function listDevices(outputs: boolean): Promise<Array<AudioDeviceInfo>>
 /**
