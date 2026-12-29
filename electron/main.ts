@@ -9444,6 +9444,26 @@ export class AppState {
     }
   }
 
+  /**
+   * A meeting may start soon: with speech on this computer, its model is loaded
+   * again if it was unloaded unused (modelPreloader.meetingLooksNear). Nothing
+   * is looked up for a user of an online service. No OS call.
+   */
+  speechModelMayBeNeeded(why: 'call' | 'focus'): void {
+    try {
+      if (CredentialsManager.getInstance().getSttProvider() !== 'local-whisper') return;
+      const { modelPreloader } = require('./audio/whisper/modelPreloader');
+      modelPreloader.meetingLooksNear(why, () => {
+        const { isModelCached, localSttWarmupModelId } = require('./audio/whisper/modelManager');
+        const { dtype } = require('./audio/whisper/inferenceConfig').resolveInferenceConfig();
+        const settings = SettingsManager.getInstance();
+        return localSttWarmupModelId((key: string) => settings.get(key as any), (id: string) => isModelCached(id, dtype));
+      });
+    } catch (e: any) {
+      console.warn(`[Main] Speech model (${why}) failed:`, e?.message ?? e);
+    }
+  }
+
   private async endMeetingTransition(opts?: { quiet?: boolean; windowless?: boolean }): Promise<void> {
     cancelSessionCalendarLink();
     // No more speaking reports once Stop is pressed; the save closes what was open.
@@ -13667,6 +13687,7 @@ if (process.env.THINKING_MATRIX === '1') {
     native: loadNativeModule(),
     self: { pid: process.pid, execPath: process.execPath },
     isMeetingActive: () => appState.getIsMeetingActive(),
+    onCallSeen: () => appState.speechModelMayBeNeeded('call'),
     muted: () => meetingMuteSync.appShowsMute() || appState.getMeetingAutoStop().goesOnWithoutMic,
     promptsBlocked: () => nativePromptsBlocked(() => appState.getUndetectable()) || appState.getDisguise() !== 'none',
     events: () => {
@@ -13934,6 +13955,7 @@ if (process.env.THINKING_MATRIX === '1') {
   // once every 10 s; someone back from System Settings or Windows Settings) and
   // sends permission_state only for a kind whose state changed.
   app.on('browser-window-focus', () => { require('./services/telemetry/accountEvents').checkPermissions('focus'); });
+  app.on('browser-window-focus', () => appState.speechModelMayBeNeeded('focus'));
 
   // Notes saved before the GitHub #662 fix can hold a model's "empty" reply
   // ("empty summary array.", "None"). Cleaned once, off the boot path, after the
