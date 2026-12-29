@@ -9584,13 +9584,13 @@ export class AppState {
     // The shared Cohere speech model is kept for a minute, then given back.
     // Told here, while this meeting's channels still have it loaded.
     this.tellSpeechPreloader('meetingEnded');
-    // A model held in the user's Ollama for this meeting: given back in five minutes.
-    try { this.processingHelper.getLLMHelper()?.meetingEnded(); } catch { /* never in the way of the end */ }
     this._meetingGeneration++;
     this._isDraining = true;
     this.sttGap.endMeeting();
     // After the meeting's save and summary have had their turn.
     this.scheduleAutoAnswerModelInstall('meeting_ended', 30_000);
+    // A model held in the user's Ollama for this meeting: given back in five minutes.
+    try { this.processingHelper.getLLMHelper()?.meetingEnded(); } catch { /* never in the way of the end */ }
     try { void this.packMeetingClock().meetingEnded(); } catch (e) { console.warn('[Main] pack clock not stopped:', (e as Error)?.message); }
     this.broadcastMeetingState();
 
