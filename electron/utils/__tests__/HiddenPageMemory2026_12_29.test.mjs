@@ -52,6 +52,10 @@ for (const platform of ['darwin', 'win32']) {
         assert.deepEqual([told(launcher), told(overlay)], [1, 0]);
         h.hideMainWindow(); mock.timers.tick(ms); assert.equal(told(overlay), 0, 'hidden in a running meeting: the next answer must come as fast as ever');
         meeting = false; h.switchToLauncher(); mock.timers.tick(ms); assert.equal(launcher.visible, true); assert.deepEqual([told(launcher), told(overlay)], [1, 1]);
+        // Behind another window: nobody called hide(), but macOS counts it as hidden and Electron says so.
+        launcher.visible = false; launcher.emit('hide'); mock.timers.tick(ms); assert.equal(told(launcher), 2, 'covered by another window');
+        launcher.visible = true; launcher.emit('show'); launcher.visible = false; launcher.emit('hide'); mock.timers.tick(ms); assert.equal(told(launcher), 3, 'seen in between');
+        launcher.visible = true; launcher.emit('show'); mock.timers.tick(ms); assert.equal(told(launcher), 3);
       } finally { mock.timers.reset(); }
     });
   });
