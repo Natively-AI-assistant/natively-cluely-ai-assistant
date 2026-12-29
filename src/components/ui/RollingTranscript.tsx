@@ -68,9 +68,11 @@ const RollingTranscript: React.FC<RollingTranscriptProps> = ({
                         {showTranscriptText && (
                             <span className="inline-flex items-center text-ov-13 italic leading-7 text-[var(--overlay-text-muted)] transition-colors duration-300">
                                 {text || preparingMessage || 'Listening…'}
+                                {/* Held still: the line's fade leaves 2 to 5 % of this dot, so a
+                                    pulse is never seen here, only paid for on every frame. */}
                                 {isActive && isNormal && (
                                     <span className="inline-flex items-center ml-2">
-                                        <span className="w-[3px] h-[3px] bg-emerald-400/70 rounded-full animate-pulse" />
+                                        <span data-testid="speaking-light" className="w-[3px] h-[3px] bg-emerald-400/70 rounded-full" />
                                     </span>
                                 )}
                             </span>

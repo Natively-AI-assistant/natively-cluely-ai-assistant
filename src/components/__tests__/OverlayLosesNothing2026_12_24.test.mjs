@@ -167,7 +167,7 @@ test("the interviewer's speaking light stays on while the next sentence is spoke
   const app = await overlay();
   await app.emit('onSttStatusChanged', { channel: 'interviewer', status: 'connected', provider: 'x' });
   const say = (text, final) => app.emit('onNativeAudioTranscript', { speaker: 'interviewer', text, final, timestamp: Date.now() });
-  const light = () => app.find('[data-testid="fold-transcript"]').querySelector('.animate-pulse') !== null;
+  const light = () => app.find('[data-testid="fold-transcript"]').querySelector('[data-testid="speaking-light"]') !== null;
   await say('So tell me about yourself.', true);
   await app.pass(2500);
   assert.equal(light(), false, 'off between sentences');
