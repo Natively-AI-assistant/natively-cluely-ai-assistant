@@ -57,6 +57,7 @@ import { GenieModal } from "./components/ui/GenieModal"
 import { GENIE_CLOSE_MS } from "./components/onboarding/useGenieCard"
 import { ProfileIntelligenceSettings } from "./components/ProfileIntelligenceSettings"
 import { useResolvedTheme } from "./hooks/useResolvedTheme"
+import { useLauncherCover } from './hooks/useLauncherCover'
 import { useAnalyticsSession } from "./hooks/useAnalyticsSession"
 import { useDiagramRenderHost } from "./lib/diagram/diagramRuntime"
 import { WelcomeFlow } from "./components/onboarding/WelcomeFlow"
@@ -505,6 +506,7 @@ const App: React.FC = () => {
   );
 
   const isManagerOpen = activeManagerPanel !== null;
+  const managerCoversLauncher = useLauncherCover('manager', isManagerOpen);
   const managerContentVariants = {
     initial: reduceManagerMotion ? { opacity: 0 } : { opacity: 0, x: 10 },
     animate: reduceManagerMotion
@@ -1429,7 +1431,7 @@ const App: React.FC = () => {
                 openingView={(activeManagerPanel ?? lastManagerPanelRef.current) === 'profile' ? 'identity' : undefined}
                 closeInstantly={isSettingsOpen}
                 onBackdropClick={closeManagerPanel}
-                onOpened={() => managerDialogRef.current?.focus()}
+                onOpened={() => { managerCoversLauncher(); managerDialogRef.current?.focus(); }}
                 backdropClassName={isLight ? 'bg-black/[0.06]' : 'bg-black/60'}
                 wrapClassName="w-[820px] h-[600px] max-w-[95vw] max-h-[90vh]"
                 cardRef={managerDialogRef}
