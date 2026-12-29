@@ -637,14 +637,17 @@ While Natively is **free for personal, educational, research, and non-commercial
   </a>
 </p>
 
-### What's New in v3.3.4 (Latest Release)
+### What's New in v3.3.5 (Latest Release)
 
-**Smaller and steadier.** The installed app is less than half the size, live text comes back sooner after a lost connection, and the crashes reported from 3.3.3 are fixed. Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen.
+**Lighter and quicker.** Natively takes less memory in a meeting, answers start sooner and cost less with your own AI key, and screenshots on Windows no longer make it pause. Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen.
 
 #### New
 
 | Feature | What it does |
 | :------ | :----------- |
+| **Less memory in meetings** | On-device search and speech models leave the memory when nobody uses them, and windows you cannot see give theirs back. About 880 MB in a meeting instead of 1,000 on our test Mac. New in v3.3.5. |
+| **Quicker, cheaper answers with your own key** | The connection to your AI provider stays open between questions, and more of each prompt is reused, so the same question costs less. New in v3.3.5. |
+| **Screenshots on Windows without a pause** | A screenshot takes 0.16 seconds instead of 1.2 on our Windows laptop, and Natively keeps running meanwhile. New in v3.3.5. |
 | **Less than half the size** | About 720 MB installed instead of 1.9 GB on a Mac, and about 870 MB instead of 2.9 GB on Windows. New in v3.3.4. |
 | **Smooth from the first start** | The home screen and the popups come in without standing still, also the first time they open on a new computer. New in v3.3.4. |
 | **"I have a key"** | The card at the end of the free trial has a place for a key you already have. New in v3.3.4. |
@@ -679,6 +682,8 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 #### Fixed
 
+- **Crash on macOS 13.** Natively no longer closes in a meeting when macOS stops the system audio without giving a reason. New in v3.3.5.
+- **Who said it.** With speakers, the other side's words no longer appear as yours after you have been silent for a while. New in v3.3.5.
 - **Overlay crash.** The window no longer crashes when an answer appears while text is selected or the cursor is in the question box. New in v3.3.4.
 - **Starting on Windows** when other software had changed the permissions of the install folder: Natively repairs them and starts. New in v3.3.4.
 - **Live text** is back about a second after a lost connection returns, and what was said meanwhile is kept. New in v3.3.4.
@@ -744,7 +749,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 </details>
 
-> 📄 [v3.3.4 release notes](docs/releases/v3.3.4.md) · [v3.3.3 release notes](docs/releases/v3.3.3.md) · [v3.3.1 release notes](docs/releases/v3.3.1.md) · [v3.3.0 release notes](docs/releases/v3.3.0.md) · [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
+> 📄 [v3.3.5 release notes](docs/releases/v3.3.5.md) · [v3.3.4 release notes](docs/releases/v3.3.4.md) · [v3.3.3 release notes](docs/releases/v3.3.3.md) · [v3.3.1 release notes](docs/releases/v3.3.1.md) · [v3.3.0 release notes](docs/releases/v3.3.0.md) · [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
 
 ## Table of Contents
 
@@ -760,7 +765,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 - [AI Coding Assistant](#free-ai-coding-interview-assistant--undetectable-on-leetcode-hackerrank--coderpad)
 - [Natively Plans (no API keys)](#natively-plans-ready-to-use-no-api-keys)
 - [Natively Pro](#natively-pro)
-- [What's New in v3.3.3](#whats-new-in-v333-latest-release)
+- [What's New in v3.3.5](#whats-new-in-v335-latest-release)
 - [Privacy & Security](#privacy--security-core-design-principle)
 - [Get started in a minute](#get-started-in-a-minute)
 - [Installation](#installation-developers--contributors)
