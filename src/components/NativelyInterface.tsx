@@ -306,6 +306,7 @@ import {
 import {
   decideHeightCommit,
   shouldReportTweenHeight,
+  windowHeightInWidthRun,
 } from '../lib/overlayHeightTween.mjs';
 import { planResizeRelease } from '../lib/overlaySnapToAuto.mjs';
 import { shouldAcceptIntelligenceIpc } from '../lib/overlayIntelligenceGeneration.mjs';
@@ -526,8 +527,8 @@ import { forgetSettledSttOutages, sttReconnectingKey, sttStoppedKey } from './ov
 // ── Streaming-height headroom buffer (native OS window resize during token
 // streaming) ─────────────────────────────────────────────────────────────
 // Plain answer streaming (NOT the code-expansion width transition, which
-// already rate-limits + dedupes its own height channel — see
-// heightReportSuppressedUntilRef / HEIGHT_REPORT_INTERVAL_MS in
+// already drives its own height channel in few steps — see
+// heightReportSuppressedUntilRef / windowHeightInWidthRun in
 // startTransition) drives the ResizeObserver at up to 60fps: nearly every
 // streamed token re-wraps text, so the observer can fire on almost every rAF.
 // Each fire used to call reportShellSize() unconditionally, which is an
@@ -4098,11 +4099,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // 30ms behind is a visibly sliced send button. Measured live before this:
       // at t=474ms the card was 412 and the window still 380. Leading also cuts
       // the native calls for an expand from ~9 to 1.
-      // SHRINKING — the window FOLLOWS the animated height, rate-limited. It may
-      // not shrink ahead of the panel (that clips), and a follower's lag leaves
-      // the window a few px taller than the panel for ~30ms, which is
-      // transparent and gone by the settle. The persistent version of that gap
-      // is the dead strip that swallowed desktop clicks; a transient one is not.
+      // SHRINKING — the window STAYS until the settle. It may not shrink ahead of
+      // the panel (that clips), and following it cost frames (shouldReportTweenHeight).
+      // The gap below the panel is transparent and lasts as long as the tween. The
+      // persistent version of that gap is the dead strip that swallowed desktop
+      // clicks; a transient one is not.
       //
       // The suppression deadline EXTENDS rather than resets, so a height tween
       // overlapping a width tween cannot hand reporting back early.
@@ -4116,7 +4117,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       const chromeNow =
         (contentRef.current?.offsetHeight ?? 0) - (viewportBoxRef.current?.offsetHeight ?? 0);
       let lastReportAt = 0;
-      let lastReported = -1;
+      let lastReported = lastWindowHeightAskedRef.current;
       let healsIssued = 0;
       let leadPending: Promise<void> | null = null;
       if (growing && chromeNow > 0) {
@@ -4490,14 +4491,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       //   • driven from the spring's onUpdate (same frame it reads offsetHeight
       //     from, so the window edge and the panel are computed from one
       //     consistent layout, never a frame apart);
-      //   • rate-limited to ~30fps (33ms) so a height step from streaming growth
-      //     mid-tween stays below perception;
-      //   • integer-deduped, so a stable height issues no redundant setBounds
-      //     (no needless blur re-raster).
-      // 30fps stays well under 60fps, so it does not reintroduce the per-frame
-      // native setBounds that the suppression machinery exists to prevent.
-      let lastHeightReportAt = 0;
-      const HEIGHT_REPORT_INTERVAL_MS = 33; // ~30fps
+      //   • only ever upwards, a whole buffer at a time (windowHeightInWidthRun):
+      //     each new size costs the window a surface and often a frame.
       // What the OS window has been TOLD. ARM THE HEADROOM UP FRONT rather than
       // seeding with the panel's current height: the grow branch below can only
       // react on the frame AFTER the panel crosses this value, so with no
@@ -4510,7 +4505,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       let committedWindowHeight = contentRef.current?.offsetHeight ?? 0;
       if (committedWindowHeight > 0) {
         committedWindowHeight += STREAMING_HEIGHT_GROW_BUFFER_PX;
-        lastHeightReportAt = Date.now();
         resizeOverlayWindow(committedWindowHeight);
         syncStreamingHeightBaseline(committedWindowHeight);
       }
@@ -4594,27 +4588,18 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           // within one frame. Re-committing while half the buffer is still
           // unused means the panel never reaches the window's edge at all, so
           // any single-frame step below that half can't clip.
-          if (h + STREAMING_HEIGHT_GROW_BUFFER_PX / 2 > committedWindowHeight) {
-            committedWindowHeight = h + STREAMING_HEIGHT_GROW_BUFFER_PX;
-            lastHeightReportAt = Date.now();
-            resizeOverlayWindow(committedWindowHeight);
-            syncStreamingHeightBaseline(committedWindowHeight);
-            return;
-          }
-
-          // SHRINKING follows, rate-limited — a window taller than the panel is
-          // transparent and harmless, so it can lag. The `- BUFFER` guard is
-          // what stops this branch from immediately undoing the headroom the
-          // grow branch just committed and oscillating (+96/-96) against it:
-          // while the panel is still climbing INTO that headroom it is by
-          // definition within a buffer of the window, so nothing is reported.
-          const now = Date.now();
-          if (h >= committedWindowHeight - STREAMING_HEIGHT_GROW_BUFFER_PX) return;
-          if (now - lastHeightReportAt < HEIGHT_REPORT_INTERVAL_MS) return;
-          lastHeightReportAt = now;
-          committedWindowHeight = h;
-          resizeOverlayWindow(h);
-          syncStreamingHeightBaseline(h);
+          //
+          // A panel that gets SHORTER is not followed: the window is taller than
+          // it, transparent there, until onComplete. See windowHeightInWidthRun.
+          const next = windowHeightInWidthRun({
+            panelHeight: h,
+            committedHeight: committedWindowHeight,
+            bufferPx: STREAMING_HEIGHT_GROW_BUFFER_PX,
+          });
+          if (next === null) return;
+          committedWindowHeight = next;
+          resizeOverlayWindow(next);
+          syncStreamingHeightBaseline(next);
         },
         onComplete: () => {
           animationControlsRef.current = null;
