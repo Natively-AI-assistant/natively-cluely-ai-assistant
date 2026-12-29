@@ -53,6 +53,10 @@ pub mod front_windows;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub mod front_window_rules;
 
+// Where the main thread stands while it does not answer: the freeze report's
+// places. macOS and Windows implementations side by side.
+pub mod main_stack;
+
 // Who speaks in a desktop call: the meeting app's (Zoom, Teams) accessibility
 // tree, flattened for the JS solvers. macOS AX and Windows UI Automation side
 // by side; read on a worker thread.
@@ -1171,6 +1175,20 @@ impl napi::Task for ListDevicesTask {
 #[napi(ts_return_type = "Promise<Array<AudioDeviceInfo>>")]
 pub fn list_devices(outputs: bool) -> napi::bindgen_prelude::AsyncTask<ListDevicesTask> {
     napi::bindgen_prelude::AsyncTask::new(ListDevicesTask { outputs })
+}
+
+/// Tells main_thread_stack which thread to look at. Called once, on the main thread.
+#[napi]
+pub fn note_main_thread() {
+    main_stack::note_main_thread()
+}
+
+/// Where the main thread stands now, nearest first: names of functions and
+/// positions in program files, never a value. Asked from the freeze watch's
+/// thread; null on the main thread itself, or before note_main_thread.
+#[napi]
+pub fn main_thread_stack() -> Option<Vec<String>> {
+    main_stack::main_thread_stack()
 }
 
 /// macOS: whether ScreenCaptureKit can currently enumerate a display (false

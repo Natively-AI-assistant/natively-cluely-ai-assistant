@@ -183,6 +183,10 @@ describe('the reports written when it fails', () => {
   test('a normal end says nothing, unless it was frozen', () => {
     for (const how of ['quit', 'update', 'restart', 'os_shutdown']) assert.equal(m.previous.previousRunProps(marker, { props: { how } }), null, how)
     assert.equal(m.previous.previousRunProps(marker, { props: { how: 'os_shutdown', frozen: true } }).frozen, true)
+    // Where it stood when it was ended, only of a run that was frozen then.
+    const freeze = { stack: ['CoreAudio:AudioObjectGetPropertyData', 'index.darwin-arm64.node+0x1f0'] }
+    assert.equal(whole('previous_run', m.previous.previousRunProps(marker, { props: { how: 'vanished', frozen: true } }, freeze)).frames, freeze.stack.join(','))
+    assert.equal(m.previous.previousRunProps(marker, { props: { how: 'vanished' } }, freeze).frames, undefined)
     assert.equal(m.previous.previousRunProps(null, null), null)
   })
 })

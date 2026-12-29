@@ -687,6 +687,11 @@ export class LifecycleTracker {
     try { this.writeMarker(); } catch { /* best-effort */ }
   }
 
+  /** The computer's last sleep, wake, lock or unlock in this run, and when; undefined before the first. */
+  lastPowerEvent(): { event: string; at: string } | undefined {
+    return this.marker.power;
+  }
+
   /** This launch's id in our diagnostics (desktopRelay.ts), so the next launch can point at this run's events. */
   noteLaunchId(id: string): void {
     this.marker.launchId = String(id).slice(0, 40);

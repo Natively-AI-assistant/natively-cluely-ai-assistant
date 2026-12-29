@@ -19,6 +19,8 @@ export interface NativeModule {
   getOutputDevices(): Array<AudioDeviceInfo>;
   /** Either list, made on a worker thread. */
   listDevices?: (outputs: boolean) => Promise<Array<AudioDeviceInfo>>;
+  /** Which thread mainThreadStack looks at: called once, on the main thread (diagnostics/freezeWatch.ts). */
+  noteMainThread?: () => void;
   // Default-output device id for the system default route. Optional because
   // existing shipped binaries don't have it — main.ts checks `typeof` before
   // calling. Requires a binary rebuild (cargo build --release).
@@ -257,6 +259,12 @@ export function describeLoadFailure(filePath: string, message: string, home: str
 
 // undefined = not yet attempted, null = attempted but failed, object = loaded
 let cached: NativeModule | null | undefined = undefined;
+let loadedFrom: string | null = null;
+
+/** The file the native module was loaded from, for a worker thread that opens it too; null before that, or without one. */
+export function nativeModuleFile(): string | null {
+    return loadedFrom;
+}
 
 const NAMED = Symbol.for('natively.nativeCallsNamed');
 
@@ -379,6 +387,7 @@ export function loadNativeModule(): NativeModule | null {
             const mod = require(filePath);
             validateNativeModule(mod);
             cached = nameNativeCalls(mod);
+            loadedFrom = filePath;
             if (verboseLogging) {
                 console.log(`[nativeModuleLoader] Loaded ${binary} from: ${filePath}`);
             }

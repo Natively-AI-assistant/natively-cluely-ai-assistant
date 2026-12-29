@@ -76,6 +76,13 @@ export const SPEECH_WORKER: ModelWorkerService = Object.freeze({ serviceName: 'N
 /** The bundled search model and the reranker (rag/providers/localEmbeddingWorker.ts, rag/localRerankerWorker.ts), a process each. */
 export const SEARCH_WORKER: ModelWorkerService = Object.freeze({ serviceName: 'Natively Search', logTag: 'search' });
 
+const helperStarts = new Map<string, number>();
+
+/** When the last helper process of this name was started, for the report of its crash (child_gone lived_sec). */
+export function helperStartedAt(serviceName: unknown): number | undefined {
+    return typeof serviceName === 'string' ? helperStarts.get(serviceName) : undefined;
+}
+
 const STDERR_TAIL_CHARS = 8 * 1024;
 const MAX_PARTIAL_LINE_CHARS = 64 * 1024;
 /** How long an exit waits for the rest of stderr (the stack of an uncaught exception). */
@@ -281,6 +288,7 @@ export class ProcessWorker extends EventEmitter {
         super();
         this.out = lineSink('log', opts.logTag, opts.log);
         this.err = lineSink('warn', opts.logTag, opts.log);
+        helperStarts.set(opts.serviceName, Date.now());
         const child = opts.fork(script, {
             serviceName: opts.serviceName,
             stdio: 'pipe',

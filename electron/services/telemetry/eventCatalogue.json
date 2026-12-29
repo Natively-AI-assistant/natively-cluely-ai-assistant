@@ -3332,6 +3332,18 @@
         "exit_code": {
           "type": "number",
           "meaning": "The process's exit code."
+        },
+        "lived_sec": {
+          "type": "number",
+          "meaning": "How long the window's process had lived, seconds. A second or two with loaded false: it never began to work, and crash reporting inside it had not started, so no native_crash follows."
+        },
+        "loaded": {
+          "type": "boolean",
+          "meaning": "Its page had finished loading."
+        },
+        "run_sec": {
+          "type": "number",
+          "meaning": "How long the app had been running, seconds."
         }
       }
     },
@@ -3351,9 +3363,10 @@
         },
         "service": {
           "type": "string",
-          "meaning": "Which utility process, by the name it was started with: 'speech' (the local speech model), 'auto_answer' (the Auto Answer decider), 'network', 'storage', 'audio', 'video_capture' (Chromium's own services), 'other'. Only for process 'utility'.",
+          "meaning": "Which utility process, by the name it was started with: 'speech' (the local speech model), 'search' (the local search models), 'auto_answer' (the Auto Answer decider), 'network', 'storage', 'audio', 'video_capture' (Chromium's own services), 'other'. Only for process 'utility'.",
           "values": [
             "speech",
+            "search",
             "auto_answer",
             "network",
             "storage",
@@ -3406,6 +3419,14 @@
         "pagefile_free_gb": {
           "type": "number",
           "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
+        },
+        "lived_sec": {
+          "type": "number",
+          "meaning": "How long the helper had lived, seconds; only for the app's own helpers that run local models (service speech or search). A second or two: it never began to work."
+        },
+        "run_sec": {
+          "type": "number",
+          "meaning": "How long the app had been running, seconds."
         }
       }
     },
@@ -3598,6 +3619,57 @@
         "pagefile_free_gb": {
           "type": "number",
           "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
+        },
+        "frames": {
+          "type": "string",
+          "meaning": "Where the main thread stood when the freeze was noticed, nearest first: 'file:function' for a public function of the system, 'file+0xoffset' for a place in any program file, '<jit>' for JavaScript. As many as fit in 300 characters. macOS: exact. Windows: read off the stack, can include leftovers. Absent when it could not be read.",
+          "list": true
+        },
+        "frames_more": {
+          "type": "string",
+          "meaning": "The next places, when there are more.",
+          "list": true
+        },
+        "frames_rest": {
+          "type": "string",
+          "meaning": "The places after those.",
+          "list": true
+        },
+        "moved": {
+          "type": "boolean",
+          "meaning": "Looked at again a second later, the main thread stood somewhere else: it worked, slowly. false: it stood in one place, so frames name what held it."
+        },
+        "page_ins": {
+          "type": "number",
+          "meaning": "Memory pages the main process had to read back from the disk during the freeze. Thousands: the system had moved the app's memory out, and the freeze is the time to bring it back."
+        },
+        "computer_busy_pct": {
+          "type": "number",
+          "meaning": "How busy the whole computer was during the freeze, percent of all its processor cores. Near 100: other programs left the app no time."
+        },
+        "computer_state": {
+          "type": "string",
+          "meaning": "As the freeze ended: 'active' (someone used the computer within the last minute), 'idle' (nobody did), 'locked', 'unknown'. Only an 'active' one was surely seen.",
+          "values": [
+            "active",
+            "idle",
+            "locked",
+            "unknown"
+          ]
+        },
+        "power_event": {
+          "type": "string",
+          "meaning": "The computer's last sleep, wake, lock or unlock before the freeze was told. 'suspend': it happened in one of the short wake-ups of a sleeping computer.",
+          "values": [
+            "suspend",
+            "resume",
+            "lock-screen",
+            "unlock-screen"
+          ]
+        },
+        "power_event_sec": {
+          "type": "number",
+          "meaning": "How long ago that was, seconds."
         }
       }
     },
@@ -4835,6 +4907,21 @@
         "gpu_turned_off": {
           "type": "boolean",
           "meaning": "true: that run had graphics acceleration off."
+        },
+        "frames": {
+          "type": "string",
+          "meaning": "Only when frozen: where the main thread stood when the freeze was noticed, nearest first: 'file:function' for a public function of the system, 'file+0xoffset' for a place in any program file, '<jit>' for JavaScript. As many as fit in 300 characters. macOS: exact. Windows: read off the stack, can include leftovers. Absent when it could not be read.",
+          "list": true
+        },
+        "frames_more": {
+          "type": "string",
+          "meaning": "The next places, when there are more.",
+          "list": true
+        },
+        "frames_rest": {
+          "type": "string",
+          "meaning": "The places after those.",
+          "list": true
         }
       }
     }

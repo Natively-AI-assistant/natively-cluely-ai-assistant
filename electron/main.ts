@@ -37,7 +37,7 @@ import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, Gpu
 import { noteStartedFrom, repairInstallDirAccess, type InstallDirInput } from "./utils/installDirAccess"
 import { createWindowlessMeetingWatch } from "./utils/windowlessMeeting"
 import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
-import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate, isOwnHelper } from "./diagnostics/crashReportsCore.mjs"
+import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate, frameFields, isOwnHelper, secondsSince } from "./diagnostics/crashReportsCore.mjs"
 import { DUMP_WITHOUT_CRASH } from "./diagnostics/minidumpCore.mjs"
 import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
 import { lastEvents } from "./diagnostics/eventTrail"
@@ -1387,7 +1387,7 @@ import { MicrophoneCapture } from "./audio/MicrophoneCapture"
 import { AudioDevices } from "./audio/AudioDevices"
 import { isBuiltInMicrophoneName } from './audio/builtInMicrophone'
 import { isInternalCaptureDevice, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
-import { loadNativeModule } from "./audio/nativeModuleLoader"
+import { loadNativeModule, nativeModuleFile } from "./audio/nativeModuleLoader"
 import { pickActiveWindow, activeWindowCaptureArea } from "./activeWindowCapture"
 import { GoogleSTT } from "./audio/GoogleSTT"
 import { MissingKeySTT } from "./audio/MissingKeySTT"
@@ -12603,8 +12603,29 @@ function reportPreviousRunSafely(): void {
     try { bootAt = Date.now() - os.uptime() * 1000; } catch { /* unknown */ }
     let freeze = null;
     try { freeze = takePreviousRunFreeze(app.getPath('userData')); } catch { /* none */ }
-    require('./services/telemetry/previousRun').reportPreviousRun(before, summarizeRunEnd(before, app.getVersion(), { lastLogAt: tracker.getPriorLogWrite(), bootAt, freeze }));
+    require('./services/telemetry/previousRun').reportPreviousRun(before, summarizeRunEnd(before, app.getVersion(), { lastLogAt: tracker.getPriorLogWrite(), bootAt, freeze }), freeze);
   } catch { /* telemetry only */ }
+}
+
+/** Whether anyone is at the computer, and its last sleep, wake, lock or unlock: a freeze nobody saw is another one. */
+function computerStateNow(): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  try { out.computer_state = require('electron').powerMonitor.getSystemIdleState(60); } catch { /* unknown */ }
+  try {
+    const power = require('./utils/lifecycleTracker').LifecycleTracker.getInstance().lastPowerEvent();
+    if (power) { out.power_event = power.event; out.power_event_sec = secondsSince(Date.parse(power.at)); }
+  } catch { /* unknown */ }
+  return out;
+}
+
+/** The native module's file for the freeze watch's thread, once it knows which thread is the main one; null without it. */
+function mainStackSource(): string | null {
+  try {
+    const native = loadNativeModule();
+    if (typeof native?.noteMainThread !== 'function') return null;
+    native.noteMainThread();
+    return nativeModuleFile();
+  } catch { return null; }
 }
 
 /** The main-thread freeze watch (diagnostics/freezeWatch.ts), once startup is done. Never throws. */
@@ -12617,10 +12638,11 @@ function startFreezeWatchSafely(): void {
       runStartedAt: new Date(RUN_STARTED_AT_MS).toISOString(),
       version: app.getVersion(),
       initialState: freezeStateOf(getDiagnosticState()),
+      nativeFile: mainStackSource(),
       onFreeze: (ms, state, suspects, how) => {
         const sec = Math.round(ms / 100) / 10;
-        logToFile(`[FreezeWatch] the main process did not answer for ${sec} s (meeting=${state.meeting}, models=${state.models.join(',') || 'none'}, phase=${state.phase}${suspects.length ? `; began as ${suspects.join(', ')} started` : ''}${how.calls.length ? `; stuck in ${how.calls.join(', ')}` : ''})`);
-        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, cpu_used_sec: Math.round(how.cpuMs / 100) / 10, watch_late_sec: Math.round(how.lateMs / 100) / 10, slow_calls: how.calls, ipc_before: suspects, last_events: lastEvents(), ...memoryNow() };
+        logToFile(`[FreezeWatch] the main process did not answer for ${sec} s (meeting=${state.meeting}, models=${state.models.join(',') || 'none'}, phase=${state.phase}${suspects.length ? `; began as ${suspects.join(', ')} started` : ''}${how.calls.length ? `; stuck in ${how.calls.join(', ')}` : ''}${how.stack.length ? `; stood at ${how.stack.slice(0, 8).join(' < ')}` : ''})`);
+        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, cpu_used_sec: Math.round(how.cpuMs / 100) / 10, watch_late_sec: Math.round(how.lateMs / 100) / 10, slow_calls: how.calls, ipc_before: suspects, last_events: lastEvents(), ...frameFields(how.stack), moved: how.moved, page_ins: how.pageIns, computer_busy_pct: how.computerPct, ...computerStateNow(), ...memoryNow() };
         recordFreezeLocally(userDataDir, seen);
         try {
           require('./services/telemetry/TelemetryService').telemetryService.track({
@@ -14476,7 +14498,7 @@ if (process.env.THINKING_MATRIX === '1') {
       // child_gone at once (which helper, why, its exit code; the local speech
       // model's own process is 'speech', utils/modelWorkerHost.ts), then the dump.
       try {
-        const props = childGoneProps(details, { ...getDiagnosticState(), lastEvents: lastEvents() });
+        const props = childGoneProps(details, { ...getDiagnosticState(), lastEvents: lastEvents(), childStartedAt: require('./utils/modelWorkerHost').helperStartedAt(details?.name), runStartedAt: RUN_STARTED_AT_MS });
         const nth = props ? childGoneRepeats(props) : 0;
         if (props && nth) require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'child_gone', status: 'error', properties: { ...props, nth, ...memoryNow() } });
       } catch { /* telemetry never into crash handling */ }
