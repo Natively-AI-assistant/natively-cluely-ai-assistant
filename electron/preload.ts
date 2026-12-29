@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron';
 import type { SkillUploadPayload } from './services/skills/SkillValidator';
 import type { NativelyUsageResponse, NativelyPlansResponse, NativelyPackKeyState } from '../src/types/nativelyUsage';
 import type { LastCheckout } from '../src/types/lastCheckout';
@@ -10,6 +10,9 @@ import type { AutoAnswerModelInstall, AutoAnswerModelSavings } from './premium/a
 type AutoAnswerModelState = { install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean };
 import { PAGE_CAPTURE_FALLBACK_CHANNEL, PAGE_CAPTURE_STARTED_CHANNEL, type PageCaptureFallbackNotice } from './services/pageCaptureFallback';
 import type { CalendarSourceId as CalendarSourceIdInfo, CalendarSourceStatus as CalendarSourceStatusInfo } from './services/calendar/providers/types';
+
+// Out of sight for a while: images, program text and empty heap room go (utils/hiddenPageMemory.ts).
+ipcRenderer.on('release-page-memory', () => webFrame.clearCache());
 
 /**
  * Metadata the companion extension sends with a captured page (drives the

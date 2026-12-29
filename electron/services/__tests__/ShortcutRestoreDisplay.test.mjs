@@ -128,6 +128,7 @@ function helperFixture(mode = 'launcher', platform = 'darwin') {
   Object.assign(helper, {
     currentWindowMode: mode, launcherWindow: window, overlayWindow: window,
     pillSize: { width: 200, height: 44 }, isWindowVisible: false,
+    hiddenPages: { windowsChanged() {} },
     positionOverlayAuxWindows: () => calls.push(['aux']),
     repositionOverlayPopovers: () => {},
     showMainWindow: inactive => calls.push(['show', inactive]),
