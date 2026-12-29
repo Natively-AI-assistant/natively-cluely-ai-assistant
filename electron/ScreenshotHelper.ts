@@ -10,7 +10,7 @@ import sharp from "./utils/lazySharp"
 import { exec as execShell } from "child_process"
 import { FORMULA_IMAGE_PREFIX } from "./services/formulaScreenshotHandoff"
 import { isDeletableScreenshotPath } from "./utils/screenshotPathPolicy"
-import { getScreenSources, type ScreenSource } from "./screenSources"
+import { getScreenSources, pngOf, type ScreenSource } from "./screenSources"
 import { deletePicturesNow, removeLeftoverPictures } from "./utils/leftoverPictures"
 import { throughLock } from "./services/outputs/atomicFile"
 
@@ -532,7 +532,8 @@ export class ScreenshotHelper {
   private async captureWithDesktopCapturer(
     outputPath: string,
     area?: Electron.Rectangle,
-    preferredDisplay?: Electron.Display
+    preferredDisplay?: Electron.Display,
+    onTaken?: () => void
   ): Promise<void> {
     // Abort early if screen recording is not usable. assertScreenRecordingPermission()
     // covers all macOS TCC states (denied, restricted, not-determined) with clear
@@ -635,6 +636,7 @@ export class ScreenshotHelper {
     
     console.log(`[ScreenshotHelper] Final source: ${selectedSource.name} (id: ${selectedSource.id})`);
     
+    onTaken?.();
     let image = selectedSource.thumbnail;
 
     if (area) {
@@ -676,7 +678,7 @@ export class ScreenshotHelper {
     }
 
     try {
-      await fs.promises.writeFile(outputPath, image.toPNG());
+      await fs.promises.writeFile(outputPath, await pngOf(image));
       console.log(`[ScreenshotHelper] Screenshot saved to: ${outputPath}`);
     } catch (writeError) {
       console.error('[ScreenshotHelper] Failed to write screenshot to disk:', writeError);
@@ -717,7 +719,8 @@ export class ScreenshotHelper {
     throw new Error(`Unsupported platform for screenshots: ${platform}`);
   }
 
-  public async takeScreenshot(preferredDisplay?: Electron.Display): Promise<string> {
+  /** `onTaken`: the picture is in memory; what was hidden for it may come back while it is saved. */
+  public async takeScreenshot(preferredDisplay?: Electron.Display, onTaken?: () => void): Promise<string> {
     try {
       console.log('[ScreenshotHelper] Taking screenshot...');
 
@@ -735,7 +738,7 @@ export class ScreenshotHelper {
         // meeting was on. (Selective/cropper capture was unaffected — it passes
         // an explicit area, which routes through getDisplayContainingRect.)
         if (process.platform === 'darwin' || process.platform === 'win32') {
-          await this.captureWithDesktopCapturer(screenshotPath, undefined, preferredDisplay);
+          await this.captureWithDesktopCapturer(screenshotPath, undefined, preferredDisplay, onTaken);
         } else {
           await shellExecAsync(this.getScreenshotCommand(screenshotPath, false))
         }
@@ -753,7 +756,7 @@ export class ScreenshotHelper {
         // meeting was on. (Selective/cropper capture was unaffected — it passes
         // an explicit area, which routes through getDisplayContainingRect.)
         if (process.platform === 'darwin' || process.platform === 'win32') {
-          await this.captureWithDesktopCapturer(screenshotPath, undefined, preferredDisplay);
+          await this.captureWithDesktopCapturer(screenshotPath, undefined, preferredDisplay, onTaken);
         } else {
           await shellExecAsync(this.getScreenshotCommand(screenshotPath, false))
         }
@@ -769,7 +772,7 @@ export class ScreenshotHelper {
     }
   }
 
-  public async takeSelectiveScreenshot(captureArea?: Electron.Rectangle): Promise<string> {
+  public async takeSelectiveScreenshot(captureArea?: Electron.Rectangle, onTaken?: () => void): Promise<string> {
     try {
       console.log('[ScreenshotHelper] Taking selective screenshot...');
       console.log(`[ScreenshotHelper] Capture area: ${captureArea ? JSON.stringify(captureArea) : 'user selection'}`);
@@ -785,7 +788,7 @@ export class ScreenshotHelper {
           await this.captureStitchedDesktopArea(screenshotPath, captureArea);
         } else {
           console.log('[ScreenshotHelper] Selection within single display - using standard capture');
-          await this.captureWithDesktopCapturer(screenshotPath, captureArea);
+          await this.captureWithDesktopCapturer(screenshotPath, captureArea, undefined, onTaken);
         }
       } else if (process.platform === 'linux') {
         // Linux: use interactive selection command
