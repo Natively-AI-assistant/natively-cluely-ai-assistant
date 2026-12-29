@@ -88,3 +88,10 @@ test('the overlay prepares the answer path when it opens without a meeting too, 
   const body = source.slice(start, source.indexOf('// Show Overlay FIRST', start));
   assert.match(body, /if \(!opts\?\.hidden\) \{\s*try \{\s*\(require\('\.\/llm\/answerPathWarmup'\)[^\n]*\.scheduleAnswerPathWarmup\(\);/);
 });
+
+test('the launcher prepares it when its question field is opened', () => {
+  const read = (p) => fs.readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
+  assert.match(read('src/components/TopSearchPill.tsx'), /if \(state !== 'idle'\) void window\.electronAPI\?\.prepareFirstAnswer\?\.\(\)/);
+  assert.match(read('electron/preload.ts'), /prepareFirstAnswer: \(\) => ipcRenderer\.invoke\('prepare-first-answer'\)/);
+  assert.match(read('electron/ipcHandlers.ts'), /safeHandle\('prepare-first-answer', async \(\) => \{\s*\(require\('\.\/llm\/answerPathWarmup'\)[^\n]*\.scheduleAnswerPathWarmup\(\);/);
+});
