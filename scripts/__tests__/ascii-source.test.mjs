@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const { asciiSource, asciiSourceIfSmaller } = createRequire(import.meta.url)(path.join(root, 'scripts/ascii-source.cjs'));
+const { asciiSource, asciiSourceIfSmaller, withoutComments } = createRequire(import.meta.url)(path.join(root, 'scripts/ascii-source.cjs'));
 const plain = (text) => !/[^\x00-\x7f]/.test(text);
 const run = (code) => vm.runInNewContext(`(() => { ${code} })()`);
 
@@ -54,9 +54,34 @@ test('a text is changed only where that makes it smaller in memory', () => {
   assert.ok(plain(asciiSourceIfSmaller(`// —\n${'plain();'.repeat(20)}`)));
 });
 
-const main = path.join(root, 'dist-electron/electron/main.js');
-test('the built main process is plain', { skip: !fs.existsSync(main) && 'not built' }, () => {
-  assert.equal((fs.readFileSync(main, 'latin1').match(/[^\x00-\x7f]/g) ?? []).length, 0);
+// 2 MB of main.js were comments, held in memory as long as the app runs.
+test('comments go, and no piece of code moves by a line or a column', () => {
+  const code = 'a(); // gone\n  // gone too\n/* one\n   two */\nb(/* kept: code follows */ 1);\n/* kept,\n*/ c();\nd();  /* gone */ // gone\n';
+  assert.equal(withoutComments(code), 'a();\n\n\n\nb(/* kept: code follows */ 1);\n/* kept,\n*/ c();\nd();\n');
+});
+
+test('what somebody needs stays: licences, the names of the files, the way to the source map', () => {
+  const code = '/*! MIT */\n// Copyright (c) Somebody\n/** @license BSD */\n// electron/WindowHelper.ts\n// node_modules/zod/v4/core/index.js\nf();\n//# sourceMappingURL=main.js.map\n';
+  assert.equal(withoutComments(code), code);
+});
+
+test('text that only looks like a comment is text', () => {
+  const code = 'x("// no", \'/* no */\', `// no\n/* no */`, /\\/\\/ no/, "https://example.org");\n';
+  assert.equal(withoutComments(code), code);
+});
+
+for (const file of ['main.js', 'preload.js']) {
+  const built = path.join(root, 'dist-electron/electron', file);
+  test(`the built ${file} is plain and carries no comments`, { skip: !fs.existsSync(built) && 'not built' }, () => {
+    const text = fs.readFileSync(built, 'utf8');
+    assert.equal((text.match(/[^\x00-\x7f]/g) ?? []).length, 0);
+    assert.equal(withoutComments(text).length, text.length);
+  });
+}
+
+test('a library is in main.js once, not a second time for a require()', { skip: !fs.existsSync(path.join(root, 'dist-electron/electron/main.js')) && 'not built' }, () => {
+  const copies = new Set(fs.readFileSync(path.join(root, 'dist-electron/electron/main.js'), 'utf8').match(/^\/\/ \S*node_modules\/@google\/genai\/\S+/gm));
+  assert.equal(copies.size, 1, [...copies].join(' '));
 });
 
 test('the page files are written the same way, a translation table is left alone', async () => {

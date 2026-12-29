@@ -101,4 +101,39 @@ function asciiSourceIfSmaller(code, options) {
   return asciiSource(code, options);
 }
 
-module.exports = { asciiSource, asciiSourceIfSmaller };
+/** Licences, the way to the source map, and the name of the file a piece came from (crash reports are read by it). */
+const KEPT_COMMENT = /^\/\*!|@license|@preserve|copyright|^\/\/[#@] source|^\/\/ \S+\.(?:[cm]?[jt]sx?|json)$/i;
+
+/**
+ * The same program without the comments nobody needs at run time: main.js had
+ * 2 MB of them, kept in memory with the rest of its text (2026-12-29).
+ *
+ * Only where no code follows on the same line, with the spaces before them and
+ * never a line break: every piece of code keeps its line and its column, so the
+ * source map and the places in a crash report still fit.
+ */
+function withoutComments(code) {
+  const { comments } = parse(code, { sourceType: 'script', allowReturnOutsideFunction: true, attachComment: false });
+  const out = [];
+  let at = 0;
+  for (let i = comments.length - 1, free = true; i >= 0; i--) {
+    // From the back: two comments at the end of one line both have no code after them.
+    const { start, end } = comments[i];
+    const lineEnd = code.indexOf('\n', end);
+    const next = comments[i + 1];
+    const stop = next && free && next.start < (lineEnd < 0 ? code.length : lineEnd) ? next.start : lineEnd < 0 ? code.length : lineEnd;
+    free = code.slice(end, stop).trim() === '' && !KEPT_COMMENT.test(code.slice(start, end));
+    comments[i].goes = free;
+  }
+  for (const { start, end, goes } of comments) {
+    if (!goes) continue;
+    let from = start;
+    while (from > at && (code[from - 1] === ' ' || code[from - 1] === '\t')) from--;
+    out.push(code.slice(at, from), code.slice(start, end).replace(/[^\n]+/g, ''));
+    at = end;
+  }
+  out.push(code.slice(at));
+  return out.join('');
+}
+
+module.exports = { asciiSource, asciiSourceIfSmaller, withoutComments };

@@ -253,15 +253,17 @@ const writeMainCodeCache = () => {
 };
 
 // The main process keeps the text of main.js as long as it runs, at two bytes per
-// character because of a few thousand dashes in comments: 20 MB (ascii-source.cjs).
-// Before the code cache, which is made for exactly this text. Lines stay the same,
-// so the source map still fits. Never a reason to fail the build; the test is.
-const writeMainInAscii = () => {
+// character because of a few thousand dashes in comments: 20 MB, and 2 MB for the
+// comments themselves (ascii-source.cjs). Every window does so with preload.js.
+// Before the code cache, which is made for exactly this text. Lines and columns stay
+// the same, so the source map still fits. Never a reason to fail the build; the test is.
+const writeSmallerText = (file) => {
   try {
-    const smaller = require('./ascii-source.cjs').asciiSourceIfSmaller(fs.readFileSync(mainFile, 'utf8'));
-    if (smaller !== null) fs.writeFileSync(mainFile, smaller);
+    const { asciiSourceIfSmaller, withoutComments } = require('./ascii-source.cjs');
+    const text = withoutComments(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, asciiSourceIfSmaller(text) ?? text);
   } catch (err) {
-    console.warn(`[build-electron] main.js keeps its characters beyond ASCII and takes twice the memory: ${err.message}`);
+    console.warn(`[build-electron] ${path.basename(file)} keeps its comments and its characters beyond ASCII, up to twice the memory: ${err.message}`);
   }
 };
 
@@ -283,7 +285,8 @@ if (WATCH) {
   }).catch(onFailure);
 } else {
   build(buildOptions).then(async () => {
-    writeMainInAscii();
+    writeSmallerText(mainFile);
+    writeSmallerText(path.resolve(outDir, 'electron/preload.js'));
     writeMainCodeCache();
     copyAssets();
     await recordBuildInfo();
