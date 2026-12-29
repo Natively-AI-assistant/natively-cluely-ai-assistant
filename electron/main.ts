@@ -1559,6 +1559,7 @@ import { wireMeetingDetection, registerMeetingDetection, electronNotify, closeDe
 import { createMeetingAutoStop, inactivityMinutes, registerQuitFlush, type MeetingAutoStop } from './services/meeting/wireMeetingAutoStop'
 import { createStillListeningToast } from './services/meeting/stillListeningToast'
 import { liveMeetings } from './services/meetingDetection/liveMeetings'
+import { shareMicUsers, withSharedMicUsers } from './services/meetingDetection/sharedMicUsers'
 /** The Zoom / Teams window reader's place in liveMeetings (its meeting, once the window names it). */
 const DESKTOP_CALL_LIVE_SOURCE = Symbol('desktop-call-window')
 import { ProviderStatusRegistry } from './services/ProviderStatusRegistry'
@@ -1649,6 +1650,9 @@ interface CaptureChannelStartResult {
   mic: boolean;
   system: boolean;
 }
+
+/** One answer for the call detection, the auto stop and the desktop call names. */
+const sharedMicUsers = shareMicUsers(() => loadNativeModule()?.getMicUsers?.() ?? null);
 
 export class AppState {
   private static instance: AppState | null = null
@@ -4530,7 +4534,7 @@ export class AppState {
     platform: process.platform,
     self: { pid: process.pid, execPath: process.execPath },
     // Lazy: the native module loads on first use, not at construction.
-    native: { getMicUsers: () => (loadNativeModule() as any)?.getMicUsers?.() ?? null },
+    native: { getMicUsers: sharedMicUsers },
     live: liveMeetings,
     metadata: () => this.intelligenceManager?.liveMeetingMetadata?.() ?? null,
     activityCount: () => this.intelligenceManager?.getAnswerCount?.() ?? 0,
@@ -9385,7 +9389,7 @@ export class AppState {
       this.screenShareContext?.update(report ? { app: report.app, share: report.share, at: report.at } : null);
     };
     try {
-      const native = loadNativeModule() as any;
+      const native = withSharedMicUsers(loadNativeModule() as any, sharedMicUsers);
       const dumpDir = process.env.NATIVELY_DUMP_CALL_TREE === '1' && !app.isPackaged
         ? path.join(app.getPath('userData'), 'call-tree-dumps')
         : null;
@@ -13684,7 +13688,7 @@ if (process.env.THINKING_MATRIX === '1') {
   // When a call starts in Zoom, Teams, Meet (…), offer to start Natively.
   const meetingDetector = wireMeetingDetection({
     platform: process.platform,
-    native: loadNativeModule(),
+    native: withSharedMicUsers(loadNativeModule(), sharedMicUsers),
     self: { pid: process.pid, execPath: process.execPath },
     isMeetingActive: () => appState.getIsMeetingActive(),
     onCallSeen: () => appState.speechModelMayBeNeeded('call'),
