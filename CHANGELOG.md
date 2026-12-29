@@ -14,13 +14,13 @@ A lighter app: less memory in a meeting, quicker answers, lower cost with your o
 ### Improved
 
 - **Memory** — one run each on the same Mac: 1,004 to 881 MB in a meeting, 1,115 to 1,056 MB at rest.
-- **Own AI key, cost** — the cache marks stand where the prompts of a session part. A recorded session of 12 calls with whole documents, in input token prices: Claude 68% less, GPT-5.6 62% less. A paid Gemini cache is made only for a prompt that comes back: 25 to 35% less in two recorded sessions.
+- **Own AI key, cost** — the cache marks stand where the prompts of a session part. Computed in input token prices from a recorded session of 12 questions with whole documents, one every 2 to 4 minutes: Claude 68% less, GPT-5.6 62% less; with 6 minutes between questions Claude 24%. A paid Gemini cache is made only for a prompt that comes back: 25 to 35% less in two recorded sessions of 20 questions.
 - **Own AI key, speed** — the connection to the provider is kept between questions, up to four minutes.
 - **First question** — the answer path is prepared when the overlay or the question field opens. On a Windows laptop the first question leaves the app after 45 ms instead of 209.
 - **Screenshots on Windows** — 155 ms instead of 1,213, and the app stands still for 44 ms instead of 1,077 (medians of 20).
 - **Stop on Windows** — the main window no longer waits for the audio stream to close.
 - **Microphone list on Windows** — 2 ms instead of 0.2 seconds.
-- **First opening** — more kinds of drawing are built under the resting logo, so past meetings, search, the chat, Plans, Unlock Pro, Connections, Setup & Help and the light theme open without a stop. It adds 0.1 to 0.3 seconds to the logo, once per computer.
+- **First opening** — more kinds of drawing are built under the resting logo, so past meetings, search, the chat, Plans, Unlock Pro, Connections, Setup & Help and the light theme open without a stop. On an M4 with nothing built yet, 3.3.4 stopped 9 and 10 times after the logo had left, for up to 0.42 seconds; now not once in three starts. The logo leaves after about 8.1 seconds instead of 6.7, on the very first start only.
 - **End of a meeting** — the live search index is no longer brought up to date right before it is deleted.
 - **Holiday artwork** — the snow rests under Settings, Modes and Profile, and the offer card while another app is in front.
 
