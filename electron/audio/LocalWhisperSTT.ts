@@ -1107,9 +1107,11 @@ export class LocalWhisperSTT extends EventEmitter {
             copy = open.samples.slice(this.nemotronSentSamples, this.nemotronSentSamples + aligned);
             this.nemotronSentSamples += aligned;
         } else {
-            // A sentence that ended without a final (no worker just then) reset nothing.
-            const segment = this.vad.currentSegmentId();
-            if (segment !== this.settledSegmentId) { this.settledSegmentId = segment; this.forgetLiveText(); }
+            if (this.settlesLongSpeech && this.vad.currentSegmentId() !== this.settledSegmentId) {
+                // A sentence that ended without a final (no worker just then) reset nothing.
+                this.settledSegmentId = this.vad.currentSegmentId();
+                this.forgetLiveText();
+            }
             this.settling = this.placeToSettle(open.samples);
             this.livePassSamples = open.samples.length;
             copy = open.samples.slice(this.settledSamples, this.settling || undefined);
