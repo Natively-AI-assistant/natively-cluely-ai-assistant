@@ -112,7 +112,7 @@ function curved({ photo, picture }: Pictures): Cell[] {
     ...['background:#456;', `background:${LINE};`, image, `background:url(${photo}) 0/20px;`, tile(LINE)].flatMap((f): Cell[] => [[box(f)], [box(ROUND + f)]]),
     [box(`${ROUND}background:${SPOT}`)], [box(`${ROUND}background:${SPOT};opacity:.5`)], [box(`${ROUND}${image}opacity:.5`)], [box(`${image}opacity:.5`)], [box(`${ROUND}${tile(LINE)}opacity:.5`)],
     [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(`${ROUND}background:${SPOT};${OVER}`))], [clipped(box(`${ROUND}background:${SPOT};${OVER}opacity:.5`))], [clipped(box(`${ROUND}${image}${OVER}opacity:.5`))],
-    [clipped(box(`background:#456;${OVER}`))], [clipped(box(`background:${SPOT};${OVER}`))], [clipped(box(`${image}${OVER}opacity:.5`))], [clipped(box(`${image}${OVER}`))],
+    [clipped(box(`background:#456;${OVER}`))], [clipped(box(`background:${SPOT};${OVER}`))], [clipped(box(`background:${LINE};${OVER}`))], [clipped(box(`${image}${OVER}opacity:.5`))], [clipped(box(`${image}${OVER}`))],
     [BESIDE, 46], [box('border-radius:6px 2px;box-shadow:0 1px 4px #000')], [box('border-radius:3px 2px;box-shadow:0 0 1px #000'), 31, 15], [clipped(box(`${ROUND}inset:3px;box-shadow:0 1px 4px #000`))], [box(`${ROUND}box-shadow:inset 0 1px 4px #000`)],
     [clipped(box('border-radius:2px;inset:3px;box-shadow:0 1px 2px #000')), 44, 24], [box('border-radius:2px;background:#456;box-shadow:0 1px 2px #000'), 44, 24],
     [`<img src="${picture}" width="16" height="10">`], [clipped(`<img src="${picture}" width="20" height="12" style="opacity:.5">`)],
@@ -232,8 +232,8 @@ export function paletteMarkup(pictures: Pictures): string {
     + sheet(rows(layers(pictures)))
     // Cards are drawn into a canvas as they lie on the page (cardPicture.ts), with a photo in round corners.
     // With a large curve in it all of a canvas is drawn with four samples, so there is one without.
-    + canvas(`<img src="${pictures.photo}" width="40" height="24" style="border-radius:6px">${['exclude', 'intersect'].map((how) => `<b style="position:absolute;left:44px;top:0;width:20px;height:12px;${ROUND}background:#456;padding:1px;mask:${LINE},linear-gradient(#000 0 0) content-box;mask-composite:${how}"></b>`).join('')}`)
-    + canvas(`<b style="position:absolute;width:40px;height:24px;border-radius:6px;background:url(${pictures.photo}) center/cover"></b><b style="position:absolute;left:50px;width:40px;height:24px;border-radius:6px;overflow:hidden"><b style="position:absolute;${OVER}border-radius:4px;background:url(${pictures.photo}) center/cover"></b></b>${drawing(`<path d="${WAVE}" fill="#345"/>`)}`)
+    + canvas(`<img src="${pictures.photo}" width="40" height="24" style="border-radius:6px">${['exclude', 'intersect'].flatMap((how) => [LINE, LINE_8].map((g, i) => `<b style="position:absolute;left:${44 + 24 * i}px;top:0;width:20px;height:12px;${ROUND}background:#456;padding:1px;mask:${g},linear-gradient(#000 0 0) content-box;mask-composite:${how}"></b>`)).join('')}`)
+    + canvas(`<b style="position:absolute;width:40px;height:24px;border-radius:6px;background:url(${pictures.photo}) center/cover"></b><b style="position:absolute;left:50px;width:40px;height:24px;border-radius:6px;overflow:hidden"><b style="position:absolute;${OVER}border-radius:4px;background:url(${pictures.photo}) center/cover"></b></b><b style="position:absolute;left:100px;width:40px;height:24px;border-radius:6px;overflow:hidden"><b style="position:absolute;${OVER}background:${LINE}"></b></b>${drawing(`<path d="${WAVE}" fill="#345"/>`)}`)
     + '</div>';
 }
 

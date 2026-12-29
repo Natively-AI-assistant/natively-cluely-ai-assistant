@@ -158,6 +158,20 @@ test('a gradient cut by a round frame on two sides only', () => {
   assert.match(markup, /<i style="border-radius:5px;overflow:hidden"><i style="background:linear-gradient\(90deg,#345,#89a\);inset:3px -6px -6px 3px;"><\/i><\/i>/);
 });
 
+// Light theme (29 Dec, in the app): the first plans card and the second look at Modes stopped for 143 and 128 ms. Both draw a card into
+// its canvas, where colours are not converted: the same gradients take other programs there than on the page.
+test('light theme: a long gradient cuts a rim, and a gradient is cut by a round frame, in the canvases as well', () => {
+  const [plain, curvedOne] = markup.split('<canvas layoutsubtree').slice(1);
+  for (const how of ['exclude', 'intersect']) for (const colours of [2, 6]) assert.match(plain, new RegExp(`mask:linear-gradient\\(90deg(,#\\w{3}( \\d+%)?){${colours}}\\),linear-gradient\\(#000 0 0\\) content-box;mask-composite:${how}`), `${how}, ${colours} colours`);
+  assert.match(curvedOne, /overflow:hidden"><b style="position:absolute;inset:3px -6px -6px 3px;background:linear-gradient\(90deg,#345,#89a\)"/);
+});
+
+test('light theme: with four samples, a gradient cut by a round frame', () => {
+  const sheets = markup.split('contain:strict;will-change:transform;">'), four = sheets.find((x) => x.includes('rotate(3deg);overflow:hidden;background:linear-gradient') && x.includes('id="fx-l"'));
+  assert.ok(four, 'the sheet with the curves');
+  assert.match(four, /<i style="border-radius:5px;overflow:hidden"><i style="background:linear-gradient\(90deg,#345,#89a\);inset:3px -6px -6px 3px;"><\/i><\/i>/);
+});
+
 // Max and Ultra (29 Dec, in the app): the strips of its picture are canvases, and behind the hole they are drawn through first (cardUnseen.ts)
 // the edge of one is cut off between two pixels. 143 ms without a new frame, with the card asked for and nothing to see.
 test('the cut edge of a strip of a card: a canvas of its own, turned, with something drawn in it', () => {
