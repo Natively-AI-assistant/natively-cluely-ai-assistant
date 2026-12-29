@@ -37,7 +37,7 @@ import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, Gpu
 import { noteStartedFrom, repairInstallDirAccess, type InstallDirInput } from "./utils/installDirAccess"
 import { createWindowlessMeetingWatch } from "./utils/windowlessMeeting"
 import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
-import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate } from "./diagnostics/crashReportsCore.mjs"
+import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate, isOwnHelper } from "./diagnostics/crashReportsCore.mjs"
 import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
 import { lastEvents } from "./diagnostics/eventTrail"
 import { askWindowForGraphics, memoryNow } from "./diagnostics/computer"
@@ -14459,6 +14459,9 @@ if (process.env.THINKING_MATRIX === '1') {
     // persistence loss. Only close on an actual teardown, where the child
     // exodus is part of the quit.
     if (appState.isQuitting?.()) {
+      // The app ends its own model processes before it saves the meeting that is
+      // still running: closing here would lose that save. will-quit writes it all out.
+      if (isOwnHelper(details)) return;
       stopAppManagedHindsight('child-process-gone');
       emergencyCloseDatabase('child-process-gone');
       return;

@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isOwnHelper } from '../../diagnostics/crashReportsCore.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const source = fs.readFileSync(path.join(__dirname, '..', '..', 'main.ts'), 'utf8');
@@ -48,3 +49,13 @@ for (const eventName of ['child-process-gone', 'gpu-process-crashed']) {
     );
   });
 }
+
+// 2026-12-29: at quit the app ends its own model processes first and saves the meeting after that. Where the system
+// reports such an end (Windows ends a process with a code), the database was closed before the save.
+test('a helper that the app itself ends at quit does not close the database', () => {
+  for (const name of ['Natively Speech', 'Natively Search', 'Natively Auto Answer']) assert.equal(isOwnHelper({ type: 'Utility', name, reason: 'killed' }), true, name);
+  for (const d of [{ type: 'Utility', name: 'Network Service' }, { type: 'GPU', name: '' }, { type: 'Utility' }, null, undefined]) assert.equal(isOwnHelper(d), false);
+  const block = handlerBlock('child-process-gone');
+  const guard = block.search(/if \(isOwnHelper\(details\)\) return;/), gate = block.indexOf('isQuitting'), close = block.indexOf("emergencyCloseDatabase('child-process-gone')");
+  assert.ok(gate > 0 && guard > gate && guard < close, 'only while quitting: a crash in between is still reported');
+});
