@@ -8,6 +8,8 @@
     data-xmas="live"     the launcher has focus: all of it
     data-xmas="still"    another window has focus: paused where it is
     data-xmas="meeting"  a meeting runs: paused, and the snow is gone
+  And data-covered on the launcher: Settings, Modes or Profile lies over it, paused
+  (hooks/useLauncherCover.ts).
   Colours here are the ornaments' only. The grey behind the cards stays the app's.
 */
 
@@ -114,6 +116,7 @@
 
 /* ─── How much may move ──────────────────────────────────────────────────── */
 
+[data-covered] .xmas-move,
 [data-xmas='still'] .xmas-move,
 [data-xmas='meeting'] .xmas-move {
   animation-play-state: paused;

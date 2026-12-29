@@ -349,7 +349,7 @@ test('Settings\' panel inherits visibility, so the genie can hide the real card'
 test('the manager traps Tab on the card itself, and takes focus once it has poured out', () => {
   const app = code('App.tsx');
   assert.ok(app.includes('onKeyDown: handleManagerKeyDown,'));
-  assert.ok(app.includes('onOpened={() => managerDialogRef.current?.focus()}'));
+  assert.ok(app.includes('onOpened={() => { managerCoversLauncher(); managerDialogRef.current?.focus(); }}'));
 });
 
 // ─── The macOS way: one picture, warped (source) ────────────────

@@ -42,7 +42,7 @@ test('no sale code in this public repository', () => {
 });
 
 test('the picture moves only once the card has landed, and never with reduced motion', () => {
-  assert.match(card, /running=\{visible && landed\}/);
+  assert.match(card, /running=\{visible && landed && windowFocused\}/);
   assert.match(card, /onOpened=\{\(\) => setLanded\(true\)\}/);
   assert.match(scene, /if \(reduced\) \{ draw\(moments\.still\); return; \}/);
   assert.match(scene, /return \(\) => cancelAnimationFrame\(raf\);/);
