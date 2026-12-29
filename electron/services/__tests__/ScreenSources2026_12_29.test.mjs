@@ -9,6 +9,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import sharp from 'sharp';
 import Module, { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -25,7 +26,7 @@ const RIGHT = { id: 22, scaleFactor: 1.5, bounds: { x: 1920, y: 0, width: 1707, 
 const PHYSICAL = new Map([[LEFT.bounds, { x: 0, y: 0, width: 1920, height: 1080 }], [RIGHT.bounds, { x: 1920, y: 0, width: 2560, height: 1440 }]]);
 const FROM_ELECTRON = [{ id: 'screen:0:0', name: 'Entire screen', display_id: '11', thumbnail: image(1920, 1080, 'electron') }];
 
-let grabbed, asked, native, load, compiled;
+let grabbed, asked, native, load, compiled, pngOf;
 const getScreenSources = (displays, size, platform) => compiled(displays, size, platform, () => native?.grabMonitor);
 before(() => {
   load = Module._load;
@@ -39,7 +40,7 @@ before(() => {
     }
     return load.apply(this, arguments);
   };
-  compiled = createRequire(import.meta.url)(COMPILED).getScreenSources;
+  ({ getScreenSources: compiled, pngOf } = createRequire(import.meta.url)(COMPILED));
 });
 after(() => { Module._load = load; });
 beforeEach(() => {
@@ -87,4 +88,29 @@ test('an area on Windows is copied only after the selection window has left the 
   const body = main.slice(main.indexOf('public async takeSelectiveScreenshot('), main.indexOf('public async takeActiveWindowScreenshot('));
   const [chosen, waits, copied] = [body.indexOf('showCropper()'), body.search(/if \(process\.platform === 'win32'\) await new Promise\(resolve => setTimeout\(resolve, 40\)\)/), body.indexOf('screenshotHelper.takeSelectiveScreenshot(')];
   assert.ok(chosen > 0 && chosen < waits && waits < copied);
+});
+
+// Blue first, as Windows keeps a picture: red, green, blue and grey points.
+const FOUR = { width: 2, height: 2, bgra: Buffer.from([0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 90, 90, 90, 255]) };
+const picture = (over = {}) => ({ packed: 0, getSize: () => ({ width: FOUR.width, height: FOUR.height }), toBitmap: () => FOUR.bgra, toPNG() { this.packed++; return Buffer.from('from electron'); }, ...over });
+
+test('Windows: a picture is packed off the main thread, with every point its own colour', async () => {
+  const shot = picture();
+  const { data, info } = await sharp(await pngOf(shot, 'win32')).raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height, info.channels, shot.packed], [2, 2, 3, 0]);
+  assert.deepEqual([...data], [255, 0, 0, 0, 255, 0, 0, 0, 255, 90, 90, 90]);
+});
+
+test('Windows: a picture that cannot be packed that way is packed as before', async () => {
+  for (const over of [{ toBitmap: () => Buffer.alloc(3) }, { toBitmap() { throw new Error('no'); } }]) {
+    const shot = picture(over);
+    assert.equal(String(await pngOf(shot, 'win32')), 'from electron');
+    assert.equal(shot.packed, 1);
+  }
+});
+
+test('macOS: a picture is packed as before', async () => {
+  const shot = picture({ toBitmap() { throw new Error('asked'); } });
+  assert.equal(String(await pngOf(shot, 'darwin')), 'from electron');
+  assert.equal(shot.packed, 1);
 });

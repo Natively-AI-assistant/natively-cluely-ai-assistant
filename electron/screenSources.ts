@@ -7,6 +7,7 @@
 // macOS (and Linux): desktopCapturer, unchanged.
 import { desktopCapturer, nativeImage, screen } from "electron"
 import { loadNativeModule } from "./audio/nativeModuleLoader"
+import sharp from "./utils/lazySharp"
 
 export type ScreenSource = Pick<Electron.DesktopCapturerSource, "id" | "name" | "display_id" | "thumbnail">
 type Size = { width: number; height: number }
@@ -24,6 +25,30 @@ export async function getScreenSources(
     if (copied) return copied
   }
   return desktopCapturer.getSources({ types: ["screen"], thumbnailSize })
+}
+
+/**
+ * The picture as a PNG file. Windows: packed on a side thread, the very same pixels.
+ * nativeImage.toPNG() packs on the main process's thread and held the whole app for
+ * 0.12-0.2 s with a full screen (2026-12-29). macOS: toPNG(), unchanged.
+ */
+export async function pngOf(picture: Electron.NativeImage, platform: NodeJS.Platform = process.platform): Promise<Buffer> {
+  if (platform === "win32") {
+    try {
+      const { width, height } = picture.getSize()
+      const bgra = picture.toBitmap()
+      if (width > 0 && bgra.length === width * height * 4) {
+        return await sharp(bgra, { raw: { width, height, channels: 4 } })
+          .removeAlpha()
+          .recomb([[0, 0, 1], [0, 1, 0], [1, 0, 0]]) // blue first -> red first
+          .png({ compressionLevel: 3 })
+          .toBuffer()
+      }
+    } catch (error) {
+      console.warn("[ScreenshotHelper] The picture could not be packed on the side:", (error as Error)?.message ?? error)
+    }
+  }
+  return picture.toPNG()
 }
 
 async function copyMonitors(displays: Electron.Display[], box: Size, findGrab: () => GrabMonitor | undefined): Promise<ScreenSource[] | null> {
