@@ -49,6 +49,8 @@ export function aroundPage(settings: BrowserWindowConstructorOptions, page?: Web
 }
 
 export interface SmallWindowProcessOptions {
+  /** The app is ending. A window built after Electron told all others to close keeps it running, with nothing on the screen. */
+  quitting?: () => boolean;
   waitMs?: number;
   enabled?: boolean;
 }
@@ -56,17 +58,19 @@ export interface SmallWindowProcessOptions {
 export class SmallWindowProcess {
   private readonly waitMs: number;
   private readonly enabled: boolean;
+  private readonly quitting: () => boolean;
   /** Asked of the pill and not answered yet, by one-time name. */
   private readonly asked = new Map<string, { hostId: number; window: SmallWindow; give: (page: WebContents) => void }>();
 
   constructor(private readonly host: () => BrowserWindow | null, options: SmallWindowProcessOptions = {}) {
     this.waitMs = options.waitMs ?? SMALL_WINDOW_WAIT_MS;
     this.enabled = options.enabled ?? process.env.NATIVELY_SMALL_WINDOWS_SHARED !== '0';
+    this.quitting = options.quitting ?? (() => false);
   }
 
   /** Builds the window beside the pill, or by itself when that does not work. */
   public open(window: SmallWindow): void {
-    if (!window.needed()) return;
+    if (this.quitting() || !window.needed()) return;
     const host = this.enabled ? this.readyHost() : null;
     if (!host) { window.build(); return; }
 
@@ -74,9 +78,9 @@ export class SmallWindowProcess {
     const name = `small-${randomUUID()}`;
     let settled = false;
     let given: WebContents | null = null;
-    // The pill's window went away with the app or the meeting window: none may
-    // come up in the middle of that. The next click builds it.
-    const wanted = () => window.needed() && !host.isDestroyed();
+    // The app is ending, or the pill's window went away with the meeting window:
+    // none may come up in the middle of that. The next click builds it.
+    const wanted = () => !this.quitting() && window.needed() && !host.isDestroyed();
     const close = () => setImmediate(() => { if (given && !given.isDestroyed()) given.close(); });
     /** Once: around the page, or without one. */
     const finish = (around: WebContents | null) => {
@@ -124,7 +128,7 @@ export class SmallWindowProcess {
     if (!request || request.hostId !== contents.id || details.url !== 'about:blank') return null;
     this.asked.delete(details.frameName);
     const { window, give } = request;
-    if (!window.needed()) return { action: 'deny' };
+    if (this.quitting() || !window.needed()) return { action: 'deny' };
     return {
       action: 'allow',
       // The pill goes with the meeting window; these close by their own rules.

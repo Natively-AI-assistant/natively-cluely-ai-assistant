@@ -141,7 +141,7 @@ export class WindowHelper {
   private pillWindow: BrowserWindow | null = null;
   private toggleWindow: BrowserWindow | null = null;
   /** Toggle, quick settings, model picker and cropper run in the pill's page process. */
-  public readonly smallWindows = new SmallWindowProcess(() => this.pillWindow);
+  public readonly smallWindows = new SmallWindowProcess(() => this.pillWindow, { quitting: () => this.appState.isQuitting() });
   // The start window whenever it is hidden; the meeting's own windows only once
   // the meeting is over: hidden in a running one, their next answer must come as
   // fast as ever. The pill's page stands for all the small ones, they share it.
