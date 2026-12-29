@@ -16802,7 +16802,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     const global = sm.get('localWhisperModel') ?? 'Xenova/whisper-tiny.en';
     const perChannel = !!sm.get('localWhisperPerChannelEnabled');
     const { cohereChannelsShareWorker } = require('./audio/whisper/cohere/sharedWorker');
-    return `${(perChannel && sm.get('localWhisperModelSystem')) || global}|${(perChannel && sm.get('localWhisperModelMic')) || global}|${cohereChannelsShareWorker() ? 'shared' : 'own'}`;
+    const models = [(perChannel && sm.get('localWhisperModelSystem')) || global, (perChannel && sm.get('localWhisperModelMic')) || global];
+    return models.map((id) => `${id}:${cohereChannelsShareWorker(id) ? 'shared' : 'own'}`).join('|');
   };
   // The STT instances are built once (pre-warmed at launch) and kept across
   // meetings, so a saved model change alone never reached them: the old model
@@ -17005,15 +17006,18 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('local-whisper-get-channel-config', async () => {
     const sm = SettingsManager.getInstance();
     // Cohere Transcribe: one loaded copy for both channels. `cohereShared` is
-    // what is in effect; `cohereSharedForced` says the environment variable
-    // decided it, so the switch shows the truth and does not pretend to work.
-    const { cohereChannelsShareWorker, cohereSharedWorkerEnvOverride } = require('./audio/whisper/cohere/sharedWorker');
+    // what was decided for every Cohere model, null while nothing was: then
+    // the models in `cohereSharedByDefault` share and the others do not.
+    // `cohereSharedForced` says the environment variable decided it, so the
+    // switch shows the truth and does not pretend to work.
+    const { COHERE_SHARED_BY_DEFAULT, cohereSharedWorkerDecision, cohereSharedWorkerEnvOverride } = require('./audio/whisper/cohere/sharedWorker');
     return {
       enabled: !!sm.get('localWhisperPerChannelEnabled'),
       micModelId: sm.get('localWhisperModelMic') ?? '',
       systemModelId: sm.get('localWhisperModelSystem') ?? '',
       globalModelId: sm.get('localWhisperModel') ?? '',
-      cohereShared: cohereChannelsShareWorker(),
+      cohereShared: cohereSharedWorkerDecision(),
+      cohereSharedByDefault: [...COHERE_SHARED_BY_DEFAULT],
       cohereSharedForced: cohereSharedWorkerEnvOverride() !== null,
     };
   });

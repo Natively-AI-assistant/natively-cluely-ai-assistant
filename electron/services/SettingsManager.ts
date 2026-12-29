@@ -226,7 +226,8 @@ export interface AppSettings {
     /** Cohere Transcribe only: microphone and system audio share one loaded
      *  copy of the model instead of one each (audio/whisper/cohere/
      *  sharedWorker.ts). About half the memory; while both channels speak at
-     *  once the second transcript comes later. Off by default. */
+     *  once the second transcript comes later. Unset: on for Nano, off for
+     *  the 2B model. */
     localCohereSharedWorker?: boolean;
     /** Tell apart people sharing the microphone (a room): diarize the mic
      *  channel and split its voices at save (meeting/roomSpeakers.ts). Off by

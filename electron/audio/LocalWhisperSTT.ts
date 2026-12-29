@@ -405,7 +405,7 @@ export class LocalWhisperSTT extends EventEmitter {
         this.isNemotronModel = LocalWhisperSTT.isNemotronModelId(modelId);
         this.isParakeetModel = LocalWhisperSTT.isParakeetModelId(modelId);
         this.isCohereModel = LocalWhisperSTT.isCohereModelId(modelId);
-        this.sharesWorker = this.isNemotronModel || (this.isCohereModel && cohereChannelsShareWorker());
+        this.sharesWorker = this.isNemotronModel || (this.isCohereModel && cohereChannelsShareWorker(modelId));
         this.waitsBehindOtherChannel = this.isCohereModel && this.sharesWorker;
 
         // Tune the streaming loop for this specific model's characteristics.

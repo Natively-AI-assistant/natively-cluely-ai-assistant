@@ -461,8 +461,10 @@ interface ElectronAPI {
     micModelId: string;
     systemModelId: string;
     globalModelId: string;
-    /** Cohere Transcribe: one loaded copy of the model for both channels. */
-    cohereShared: boolean;
+    /** Cohere Transcribe: one loaded copy of the model for both channels; null while nobody chose. */
+    cohereShared: boolean | null;
+    /** The models that share one copy while `cohereShared` is null. */
+    cohereSharedByDefault: string[];
     /** The environment variable decides `cohereShared`; the switch cannot change it. */
     cohereSharedForced: boolean;
   }>;

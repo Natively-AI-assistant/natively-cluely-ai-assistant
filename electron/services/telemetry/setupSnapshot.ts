@@ -93,9 +93,10 @@ const BUILDERS: Record<string, Builder> = {
     const { MODEL_CATALOG, MODEL_CATALOG_IDS, isModelCached } = require('../../audio/whisper/modelManager') as typeof import('../../audio/whisper/modelManager');
     const { resolveInferenceConfig } = require('../../audio/whisper/inferenceConfig') as typeof import('../../audio/whisper/inferenceConfig');
     const { precisionWord } = require('../../audio/whisper/speechModelAbout') as typeof import('../../audio/whisper/speechModelAbout');
+    const { COHERE_SHARED_BY_DEFAULT } = require('../../audio/whisper/cohere/sharedWorker') as typeof import('../../audio/whisper/cohere/sharedWorker');
     const dtype = attempt(() => resolveInferenceConfig().dtype);
     return speechProps({
-      provider, language: all.sttLanguage || 'auto', settings: readSetting, precision: precisionWord(dtype), catalogueIds: [...MODEL_CATALOG_IDS],
+      provider, language: all.sttLanguage || 'auto', settings: readSetting, precision: precisionWord(dtype), catalogueIds: [...MODEL_CATALOG_IDS], sharedByDefault: COHERE_SHARED_BY_DEFAULT,
       sizes: Object.fromEntries(MODEL_CATALOG.map((m) => [m.id, m.sizeMb])),
       model: all.sttModels?.[all.sttProvider] ? attempt(() => credentials().getSttModel(all.sttProvider)) : undefined,
       installed: MODEL_CATALOG.filter((m) => attempt(() => isModelCached(m.id, dtype))).map((m) => ({ id: m.id, sizeMb: m.sizeMb })),

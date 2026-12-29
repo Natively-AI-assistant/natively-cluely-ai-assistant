@@ -24,6 +24,7 @@ export function aiProps(input: {
 export function speechProps(input: {
   provider: string; model?: string; language?: string; settings?: Get;
   catalogueIds?: string[]; sizes?: Record<string, number>; installed?: Installed; precision?: string;
+  sharedByDefault?: readonly string[];
 }): Props;
 export function fileKinds(names: string[] | undefined): string[];
 export function searchProps(input: {

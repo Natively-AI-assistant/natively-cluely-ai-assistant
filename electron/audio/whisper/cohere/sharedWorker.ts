@@ -1,11 +1,12 @@
 // electron/audio/whisper/cohere/sharedWorker.ts
 //
-// One loaded Cohere Transcribe model for both audio channels, as an option.
-// The user turns it on in Settings > Audio > Local Models ("One copy for both
-// channels", setting `localCohereSharedWorker`).
+// One loaded Cohere Transcribe model for both audio channels, or one for each.
+// Nano shares unless the user says otherwise (Evin, 2026-12-29), the 2B model
+// only when the user says so: Settings > Audio > Local Models ("One copy for
+// both channels", setting `localCohereSharedWorker`).
 //
-// By default each channel (microphone, system audio) has its own worker and
-// its own copy of the model, like Whisper and Parakeet. With sharing on, the
+// Without sharing each channel (microphone, system audio) has its own worker
+// and its own copy of the model, like Whisper and Parakeet. With sharing, the
 // two LocalWhisperSTT instances join one worker through the registry Nemotron
 // already uses (nemotron/sharedWorkerRegistry.ts): one copy of the weights,
 // one load, and one queue that runs a pass at a time (whisperTaskQueue.ts).
@@ -31,7 +32,8 @@
 //     processor time                  73.9 s              38.3 s       34.3 s
 //     last final after speech ends    605 / 339 ms        619 / 351    563 / 353
 //
-// Not measured since then with the 2B model, or on a Windows PC.
+// That is why Nano shares by default. Not measured since then with the 2B model,
+// which therefore keeps its default, or on a Windows PC.
 //
 // Between meetings: the copy warmed at launch, and the copy of every later
 // meeting, is kept for a minute after the meeting ends and then given back
@@ -49,16 +51,18 @@ import {
   __resetSharedWorkerForTests,
   type SharedWorkerFamily,
 } from '../nemotron/sharedWorkerRegistry';
+import { COHERE_TRANSCRIBE_2_NANO_ID } from './modelFiles';
 
 /** Set to 1 or true to share one worker between the channels; 0 or false for one worker each. */
 export const COHERE_SHARED_WORKER_ENV = 'NATIVELY_COHERE_SHARED_WORKER';
 
 /**
- * Off: every channel has its own worker, as before this option existed. The
- * user's choice in Settings replaces it, and the environment variable
- * overrides both, which is how the two arrangements are compared on one build.
+ * The models whose channels share one worker while nobody has chosen. The
+ * user's choice in Settings replaces it, for every Cohere model, and the
+ * environment variable overrides both, which is how the two arrangements are
+ * compared on one build.
  */
-const COHERE_SHARED_WORKER_DEFAULT = false;
+export const COHERE_SHARED_BY_DEFAULT: readonly string[] = [COHERE_TRANSCRIBE_2_NANO_ID];
 
 /**
  * What the user chose in Settings, or null when nothing has been chosen.
@@ -91,14 +95,23 @@ export function cohereSharedWorkerEnvOverride(env: Record<string, string | undef
 }
 
 /**
- * Whether the channels of a Cohere Transcribe model share one worker:
- * the environment variable if it says, else the user's choice, else off.
+ * What was decided for every Cohere model: the environment variable if it
+ * says, else the user's choice, else null (each model's own default applies).
  */
+export function cohereSharedWorkerDecision(
+  env: Record<string, string | undefined> = process.env,
+  choice: boolean | null = userChoice(),
+): boolean | null {
+  return cohereSharedWorkerEnvOverride(env) ?? choice;
+}
+
+/** Whether the channels of the Cohere Transcribe model `modelId` share one worker. */
 export function cohereChannelsShareWorker(
+  modelId: string,
   env: Record<string, string | undefined> = process.env,
   choice: boolean | null = userChoice(),
 ): boolean {
-  return cohereSharedWorkerEnvOverride(env) ?? choice ?? COHERE_SHARED_WORKER_DEFAULT;
+  return cohereSharedWorkerDecision(env, choice) ?? COHERE_SHARED_BY_DEFAULT.includes(modelId);
 }
 
 /**

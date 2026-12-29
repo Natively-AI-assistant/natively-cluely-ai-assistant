@@ -141,9 +141,9 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *   So both are on: 'cohere-nano-decode' is that one thread.
  *
  *   One loaded model for both channels (as Nemotron has, sharedWorkerRegistry
- *   .ts) is built as an option, off by default: cohere/sharedWorker.ts,
- *   turned on in Settings > Audio > Local Models ("One copy for both
- *   channels") or forced either way with NATIVELY_COHERE_SHARED_WORKER. The
+ *   .ts) is an option, on by default for Nano and off for 2B: cohere/
+ *   sharedWorker.ts, set in Settings > Audio > Local Models ("One copy for
+ *   both channels") or forced either way with NATIVELY_COHERE_SHARED_WORKER. The
  *   two arrangements were compared on
  *   one build through the compiled worker's own messages, each run in a
  *   fresh process, alternating, on the same M4 with no other heavy work

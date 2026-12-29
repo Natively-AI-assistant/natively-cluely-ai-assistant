@@ -120,9 +120,9 @@ function usesRegistryWarmup(modelId: string): boolean {
     return id.includes('nemotron') || isSharedCohereModel(modelId);
 }
 
-/** A Cohere Transcribe model whose channels share one worker right now (Settings or the environment variable). */
+/** A Cohere Transcribe model whose channels share one worker right now (its default, Settings or the environment variable). */
 function isSharedCohereModel(modelId: string): boolean {
-    return modelId.toLowerCase().includes('cohere-transcribe') && cohereChannelsShareWorker();
+    return modelId.toLowerCase().includes('cohere-transcribe') && cohereChannelsShareWorker(modelId);
 }
 
 /**
@@ -519,7 +519,7 @@ class ModelPreloader {
         // the registry), so it would be one more loaded copy of the model
         // beside the shared one. With sharing off this is skipped and the
         // model is warmed below like Whisper.
-        if (modelId.toLowerCase().includes('cohere-transcribe') && cohereChannelsShareWorker()) {
+        if (isSharedCohereModel(modelId)) {
             this.dropOwnWorkers();
             this.preloadNemotronViaRegistry(modelId, { label: 'Cohere Transcribe', acquire: acquireSharedCohereWorker });
             return;
