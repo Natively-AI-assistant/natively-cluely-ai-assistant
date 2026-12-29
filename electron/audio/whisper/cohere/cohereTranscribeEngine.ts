@@ -158,6 +158,15 @@ function readDecoderConfig(modelDir: string): CohereDecoderConfig {
   return cfg;
 }
 
+/** Nano's decoder is too small to share out: more threads made it no faster and cost a fifth more processor time (OnnxWorkload). */
+export function cohereSessionOptions(modelId: string) {
+  const executionProviders = ['cpu'];
+  return {
+    encoder: { ...getBoundedOnnxSessionOptions('cohere-transcribe'), executionProviders },
+    decoder: { ...getBoundedOnnxSessionOptions(modelId.toLowerCase().includes('nano') ? 'cohere-nano-decode' : 'cohere-transcribe'), executionProviders },
+  };
+}
+
 export class CohereTranscribeEngine {
   private readonly shared: CohereSharedResources;
   private readonly languageTokenIds: Array<{ language: CohereTranscribeLanguage; id: number }>;
@@ -204,11 +213,11 @@ export class CohereTranscribeEngine {
     const files = cohereModelFileSet(modelId);
     const tokenizer = CohereTokenizer.fromFile(path.join(modelDir, COHERE_TOKENIZER_FILE));
     const decoderConfig = readDecoderConfig(modelDir);
-    const sessionOptions = { ...getBoundedOnnxSessionOptions('cohere-transcribe'), executionProviders: ['cpu'] };
+    const options = cohereSessionOptions(modelId);
     // One after the other, not Promise.all: the 2B encoder alone is 2.1 GB on
     // disk, and loading both at once only raises the peak memory.
-    const encoder = await InferenceSession.create(path.join(modelDir, ...files.encoder.split('/')), sessionOptions as any);
-    const decoder = await InferenceSession.create(path.join(modelDir, ...files.decoder.split('/')), sessionOptions as any);
+    const encoder = await InferenceSession.create(path.join(modelDir, ...files.encoder.split('/')), options.encoder as any);
+    const decoder = await InferenceSession.create(path.join(modelDir, ...files.decoder.split('/')), options.decoder as any);
     return new CohereTranscribeEngine({ encoder, decoder, tokenizer, decoderConfig });
   }
 
