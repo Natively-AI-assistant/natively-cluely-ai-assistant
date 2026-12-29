@@ -391,6 +391,8 @@ export class LocalWhisperSTT extends EventEmitter {
     /** The end of the sound the last live text came from. */
     private liveSamples = 0;
     private livePassSamples = 0;
+    /** The segment all of these belong to. */
+    private settledSegmentId = 0;
     private streamingTaskInFlight = false;
     private streamingTaskId: string | null = null;
     /** Log-throttle state for a deterministic worker error repeating per audio window. */
@@ -895,19 +897,23 @@ export class LocalWhisperSTT extends EventEmitter {
         if (!this.isActive) return;
         this.streamingTimer = setTimeout(() => {
             this.streamingTimer = null;
-            // Wrap tick in try/catch — a throw here (worker disposed mid-post,
-            // VAD nulled, etc.) would otherwise leave the chain unscheduled
-            // and silently kill all partials for the rest of the session.
-            try {
-                this.streamingTick();
-            } catch (e) {
-                console.warn('[LocalWhisperSTT] streamingTick threw, continuing loop:', e);
-                // Treat as a stall so the backoff timer kicks in if the
-                // throw is persistent (e.g. recurring postMessage error).
-                this.recordStreamingStall();
-            }
+            this.guardedStreamingTick();
             this.scheduleNextStreamingTick();
         }, this.streamingNextDelayMs);
+    }
+
+    private guardedStreamingTick(): void {
+        // Wrap tick in try/catch — a throw here (worker disposed mid-post,
+        // VAD nulled, etc.) would otherwise leave the chain unscheduled
+        // and silently kill all partials for the rest of the session.
+        try {
+            this.streamingTick();
+        } catch (e) {
+            console.warn('[LocalWhisperSTT] streamingTick threw, continuing loop:', e);
+            // Treat as a stall so the backoff timer kicks in if the
+            // throw is persistent (e.g. recurring postMessage error).
+            this.recordStreamingStall();
+        }
     }
 
     /**
@@ -1101,6 +1107,9 @@ export class LocalWhisperSTT extends EventEmitter {
             copy = open.samples.slice(this.nemotronSentSamples, this.nemotronSentSamples + aligned);
             this.nemotronSentSamples += aligned;
         } else {
+            // A sentence that ended without a final (no worker just then) reset nothing.
+            const segment = this.vad.currentSegmentId();
+            if (segment !== this.settledSegmentId) { this.settledSegmentId = segment; this.forgetLiveText(); }
             this.settling = this.placeToSettle(open.samples);
             this.livePassSamples = open.samples.length;
             copy = open.samples.slice(this.settledSamples, this.settling || undefined);
@@ -1146,7 +1155,7 @@ export class LocalWhisperSTT extends EventEmitter {
         } else {
             this.settleFrom = this.livePassSamples + SETTLE_RETRY_SAMPLES;
         }
-        this.streamingTick();
+        this.guardedStreamingTick();
     }
 
     /** A live text of the open part, behind the words that are settled. */
@@ -1310,11 +1319,15 @@ export class LocalWhisperSTT extends EventEmitter {
         return agreedPrefix(a, b);
     }
 
-    private resetAgreementState(): void {
+    private forgetLiveText(): void {
         this.lastPartialText = '';
         this.lastEmittedText = '';
         this.settledText = '';
         this.settledSamples = this.settling = this.settleFrom = this.liveSamples = 0;
+    }
+
+    private resetAgreementState(): void {
+        this.forgetLiveText();
         // Invalidate any in-flight streaming task so its late `partial`
         // response is dropped by the taskId guard below instead of mutating
         // the next segment's agreement baseline.

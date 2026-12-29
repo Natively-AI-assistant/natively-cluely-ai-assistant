@@ -127,6 +127,21 @@ for (const outcome of ['skipped', 'error', 'nothing']) {
   });
 }
 
+test('a sentence that ended while there was no worker leaves nothing behind for the next one', async () => {
+  const t = await talk(NANO, 40);
+  for (let ms = 750; ms <= 9000; ms += 750) { t.feed(750); t.step(); }
+  assert.ok(lws['settledSamples'] > 0); const w = lws['worker']; lws['worker'] = null; lws['spawnsInFlight'] = 0;
+  lws.write(Buffer.alloc(32000)); lws['worker'] = w; const before = t.passes().length;
+  t.feed(1500); t.step(); const m = t.passes()[before]; assert.ok(m, 'a pass was sent'); assert.ok(seconds(m) >= 1.4, `${seconds(m)} s of 1.5 s`);
+});
+
+test('a worker that cannot be asked right after a part was settled does not end the app', async () => {
+  const t = await talk(NANO, 30); const post = t.w.postMessage.bind(t.w); let thrown = 0;
+  for (let ms = 750; ms <= 12000; ms += 750) { t.feed(750); t.step((m) => { if (lws['settling'] && !thrown) t.w.postMessage = () => { thrown++; t.w.postMessage = post; throw new Error('gone'); }; t.answer(m); }); lws['streamingTaskInFlight'] = false; }
+  assert.equal(thrown, 1); const words = t.shown.at(-1).text.replace(/[.]/g, '').split(' ').map((x) => x.toLowerCase());
+  assert.deepEqual(words, words.map((_, k) => 'w' + k)); assert.ok(words.length >= 20, `${words.length} words`);
+});
+
 // Whisper's encoder costs the same for one second as for thirty; Moonshine writes worse with less to go by.
 for (const model of [WHISPER, MOONSHINE]) test(`${model.split('/')[1]} still gets the whole sentence every time`, async () => {
   const t = await talk(model, 30);
