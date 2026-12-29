@@ -148,6 +148,35 @@ test('on a canvas: light added to light in a spot, in a circle and along a line,
   assert.match(markup, /border-radius:6px;overflow:hidden"><b style="position:absolute;inset:3px -6px -6px 3px;border-radius:4px;background:url\(photo\.jpg\)/, 'cut by the frame on two sides only: a photo that covers its frame is drawn as the frame, by another program');
 });
 
+// The sale card's button: the rim's mask runs in up to four colours, which is a program of its own (the eight coloured one was there).
+test('rims cut out of a square box by a short gradient', () => {
+  for (const how of ['exclude', 'intersect']) assert.match(markup, new RegExp(`<i style="background:#456;padding:1px;mask:linear-gradient\\(90deg,#\\w{3},#\\w{3}\\),linear-gradient\\(#000 0 0\\) content-box;mask-composite:${how}"></i>`), how);
+});
+
+// Max and Ultra (29 Dec, in the app): the strips of its picture are canvases, and behind the hole they are drawn through first (cardUnseen.ts)
+// the edge of one is cut off between two pixels. 143 ms without a new frame, with the card asked for and nothing to see.
+test('the cut edge of a strip of a card: a canvas of its own, turned, with something drawn in it', () => {
+  const strip = /<div style="[^"]*will-change:transform;transform:rotate\(3deg\);[^"]*"><canvas class="fx-strip" width="(\d+)" height="(\d+)"/.exec(markup);
+  assert.ok(strip, 'a turned layer with a canvas in it');
+  assert.ok(strip[1] * strip[2] > 16_384, 'a smaller one gets no picture of its own on the screen');
+  const drawn = [], context = (name) => new Proxy({ canvas: {} }, { get: (t, k) => t[k] ?? ((...a) => { drawn.push(name + '.' + String(k)); return { addColorStop() {} }; }), set: () => true });
+  const canvases = ['plain', 'curved'].map((n) => ({ getContext: () => context(n) })), cut = { width: 1200, height: 20, getContext: () => context('strip') };
+  const part = { style: {} }, sheet = { querySelector: (q) => (q === '.fx-strip' ? cut : q === 'feImage' ? null : part), querySelectorAll: (q) => (/canvas/.test(q) ? (/not\(\.fx-strip\)/.test(q) ? canvases : [cut, ...canvases]) : []) };
+  const before = [globalThis.document, globalThis.Path2D];
+  Object.assign(globalThis, { document: { createElement: () => ({ firstElementChild: sheet }), body: { append() {} } }, Path2D: class {} });
+  try { effectPalette.putUpPalette({ photo: '', picture: '' }).touch(); } finally { [globalThis.document, globalThis.Path2D] = before; }
+  assert.ok(drawn.includes('strip.fillRect'), 'an empty canvas is not put on the screen');
+  assert.ok(drawn.includes('plain.arc') && drawn.includes('curved.quadraticCurveTo'), 'and the two others are still drawn, each as before');
+});
+
+// Settings, light theme (29 Dec, in the app): the last step of a tab that slides in stands less than a thousandth of a pixel from its place.
+// Too little for a smoothed edge, too much for the plain program: 120 ms at the end of the slide, when a frame happens to fall there.
+test('the last step of a slide, inside a round frame in a round frame', () => {
+  const steps = [...markup.matchAll(/border-radius:5px;overflow:hidden;inset:2px;"><div style="[^"]*inset:5px 0 0 0;transform:translateY\((-?[\d.]+)px\)/g)].map((m) => +m[1]);
+  assert.ok(steps.length >= 2 && steps.every((y) => y !== 0 && Math.abs(y) * 2 < 1 / 1024), `${steps}`);
+  assert.match(markup, /inset:2px;transform:translateY\(0\.0002px\);opacity:\.5/, 'and the same while it fades');
+});
+
 // The plans' backdrop is WebGL: its shader is built once per Mac as well, 187 ms at the click on Unlock Pro.
 test('when all of it is drawn the glass of the plans is drawn too, before the first screen; cut short, it is not', () => {
   for (const whole of [true, false]) {
