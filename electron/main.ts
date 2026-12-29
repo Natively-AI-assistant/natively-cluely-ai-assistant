@@ -1487,6 +1487,8 @@ interface ScreenshotCaptureSession {
   overlayBounds: Electron.Rectangle | null;
   overlayDisplayId: number | null;
   restoreWithoutFocus: boolean;
+  /** The windows are back already (Windows: once the picture is in memory). */
+  restored?: boolean;
   // Stealth typing is torn down on the way into a capture: hideWindowsForScreenshot
   // -> hideMainWindow() -> WindowHelper.stopStealthTyping(). Only the WINDOW was
   // ever restored, so the overlay came back looking identical with the hook gone
@@ -10670,7 +10672,7 @@ export class AppState {
       return await capture(session);
     } finally {
       try {
-        this.restoreWindowsAfterScreenshot(session);
+        if (!session.restored) this.restoreWindowsAfterScreenshot(session);
       } finally {
         this.screenshotCaptureInProgress = false;
         this.phoneVisibility?.holdEnd();
@@ -10678,10 +10680,21 @@ export class AppState {
     }
   }
 
+  /**
+   * Windows: the picture is in memory, so the windows come back now and not after it
+   * was packed and saved (they were gone for 0.21 s instead of 0.08 s). macOS: when it
+   * is saved, as before.
+   */
+  private screenshotPictureTaken(session: ScreenshotCaptureSession, platform: NodeJS.Platform = process.platform): void {
+    if (platform !== 'win32' || session.restored) return;
+    session.restored = true;
+    this.restoreWindowsAfterScreenshot(session);
+  }
+
   // Screenshot management methods
   public async takeScreenshot(restoreFocus: boolean = true): Promise<string> {
     return this.withScreenshotCaptureSession('full', restoreFocus, (session) =>
-      this.screenshotHelper.takeScreenshot(this.getTargetDisplayForFullScreenshot(session))
+      this.screenshotHelper.takeScreenshot(this.getTargetDisplayForFullScreenshot(session), () => this.screenshotPictureTaken(session))
     )
   }
 
@@ -10819,7 +10832,7 @@ export class AppState {
   }
 
   public async takeSelectiveScreenshot(restoreFocus: boolean = true): Promise<string> {
-    return this.withScreenshotCaptureSession('selective', restoreFocus, async () => {
+    return this.withScreenshotCaptureSession('selective', restoreFocus, async (session) => {
       let captureArea: Electron.Rectangle | undefined;
 
       if (process.platform === 'win32' || process.platform === 'darwin') {
@@ -10836,7 +10849,7 @@ export class AppState {
         if (process.platform === 'win32') await new Promise(resolve => setTimeout(resolve, 40));
       }
 
-      return this.screenshotHelper.takeSelectiveScreenshot(captureArea)
+      return this.screenshotHelper.takeSelectiveScreenshot(captureArea, () => this.screenshotPictureTaken(session))
     })
   }
 
@@ -10867,8 +10880,8 @@ export class AppState {
       throw new Error('No window to capture. Click the window you want, then press the shortcut again.');
     }
     console.log(`[AppState] Active window screenshot: ${target.owner || 'unknown app'} at ${JSON.stringify(area)}`);
-    return this.withScreenshotCaptureSession('selective', restoreFocus, () =>
-      this.screenshotHelper.takeSelectiveScreenshot(area)
+    return this.withScreenshotCaptureSession('selective', restoreFocus, (session) =>
+      this.screenshotHelper.takeSelectiveScreenshot(area, () => this.screenshotPictureTaken(session))
     )
   }
 
