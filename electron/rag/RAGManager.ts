@@ -156,6 +156,7 @@ export class RAGManager {
         this.embeddingPipeline = new EmbeddingPipeline(config.db, this.vectorStore);
         this.retriever = new RAGRetriever(this.vectorStore, this.embeddingPipeline);
         this.liveIndexer = new LiveRAGIndexer(this.vectorStore, this.embeddingPipeline);
+        this.embeddingPipeline.setMeetingProbe(() => this.isMeetingLive());
         // The pipeline signals when it no longer runs on a stand-in; what was
         // deferred until then belongs here.
         this.embeddingPipeline.setPinnedSpaceRestoredHandler(() => {
@@ -525,6 +526,7 @@ export class RAGManager {
             console.log('[RAGManager] Embedding pipeline not ready, skipping live indexing');
             return;
         }
+        this.embeddingPipeline.meetingStarts?.();
         
         // F-411: purge anything still sitting under this id BEFORE indexing the
         // new session. The live id is a CONSTANT ('live-meeting-current'), and

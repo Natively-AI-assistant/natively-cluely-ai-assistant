@@ -551,6 +551,16 @@ export class EmbeddingPipeline {
         return this.provider !== null && (this.provider.isLoaded?.() ?? true);
     }
 
+    /** Lets the on-device model ask whether a meeting runs: it then stays loaded for longer. */
+    setMeetingProbe(meetingRuns: () => boolean): void {
+        LocalEmbeddingProvider.meetingRuns = meetingRuns;
+    }
+
+    /** A meeting starts: an on-device model that rests comes back now, before the first question. */
+    meetingStarts(): void {
+        if (this.provider instanceof LocalEmbeddingProvider) this.provider.wake();
+    }
+
     /**
      * Force a lazily-registered provider to actually LOAD, for callers that can
      * afford to block. Returns true when the pipeline is ready afterwards.
