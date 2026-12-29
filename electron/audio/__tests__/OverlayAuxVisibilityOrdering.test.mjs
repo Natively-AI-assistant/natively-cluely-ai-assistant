@@ -284,14 +284,11 @@ test('welding is macOS-only and has a kill switch', () => {
   );
   assert.match(
     source,
-    /this\.pillWindow\.setParentWindow\(this\.overlayWindow\)/,
-    'the pill must be parented to the overlay',
+    /const setUp = \(win: BrowserWindow, name: string\): void => \{[\s\S]{0,500}if \(this\.overlayGroupWelded\) win\.setParentWindow\(this\.overlayWindow\);/,
+    'pill and toggle must be parented to the overlay',
   );
-  assert.match(
-    source,
-    /this\.toggleWindow\.setParentWindow\(this\.overlayWindow\)/,
-    'the toggle must be parented to the overlay',
-  );
+  assert.match(source, /setUp\(pill, 'overlay-pill'\)/, 'the pill goes through it');
+  assert.match(source, /setUp\(this\.toggleWindow, 'overlay-toggle'\)/, 'and the toggle, when it comes up');
 });
 
 test('welded mode stands down the manual move mirroring in BOTH directions', () => {

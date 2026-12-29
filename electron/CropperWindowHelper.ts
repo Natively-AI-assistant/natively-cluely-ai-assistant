@@ -5,6 +5,7 @@ import { attachNoActivate } from "./utils/windowsFocusPolicy"
 import { allowRespawn, onRendererGone } from "./utils/rendererLiveness"
 import { WindowReadiness } from "./utils/windowReadiness"
 import { DEV_SERVER_URL } from './devServerUrl';
+import { aroundPage, type SmallWindow } from './utils/smallWindowProcess';
 
 // Force production mode if running as packaged app — matches WindowHelper.ts's
 // isDev predicate. A stray NODE_ENV=development in a packaged launch's
@@ -176,6 +177,12 @@ export function hudPositionFor(
     return { x: globalPoint.x - windowBounds.x, y: globalPoint.y - windowBounds.y };
 }
 
+const CROPPER_WEB_PREFERENCES: Electron.WebPreferences = {
+    nodeIntegration: false,
+    contextIsolation: true,
+    preload: path.join(__dirname, "preload.js")
+};
+
 /**
  * Builds the cropper BrowserWindow constructor options for a given platform.
  *
@@ -223,11 +230,7 @@ export function buildCropperWindowSettings(
         backgroundColor: "#00000000",
         show: false,
         skipTaskbar: true,
-        webPreferences: {
-            nodeIntegration: false,
-            contextIsolation: true,
-            preload: path.join(__dirname, "preload.js")
-        }
+        webPreferences: CROPPER_WEB_PREFERENCES
     };
 
     if (platform === 'darwin') {
@@ -598,14 +601,28 @@ export class CropperWindowHelper {
      * Pre-creates the window in hidden state to eliminate cold-start delay.
      * Called when the overlay comes up (utils/overlayCompanions.ts).
      */
-    public preload(): void {
+    public preload(page?: Electron.WebContents): void {
         if (this.isDisposed) {
             console.warn('[CropperWindowHelper] Cannot preload: instance has been disposed');
             return;
         }
-        if (!this.cropperWindow || this.cropperWindow.isDestroyed()) {
-            this.createWindow();
+        if (this.needsWindow()) {
+            this.createWindow(page);
         }
+    }
+
+    /** The same, for the page process the small windows share (utils/smallWindowProcess.ts). */
+    public ahead(): SmallWindow {
+        return {
+            name: 'cropper',
+            webPreferences: CROPPER_WEB_PREFERENCES,
+            needed: () => !this.isDisposed && this.needsWindow(),
+            build: (page) => this.preload(page),
+        };
+    }
+
+    private needsWindow(): boolean {
+        return !this.cropperWindow || this.cropperWindow.isDestroyed();
     }
 
     /**
@@ -858,7 +875,7 @@ export class CropperWindowHelper {
     }
 
     // Always hidden: showCropper() shows it once it is ready.
-    private createWindow(): void {
+    private createWindow(page?: Electron.WebContents): void {
         if (this.isDisposed) {
             console.warn('[CropperWindowHelper] Cannot create window: instance has been disposed');
             return;
@@ -873,7 +890,7 @@ export class CropperWindowHelper {
 
         const windowSettings = buildCropperWindowSettings(combinedBounds, process.platform);
 
-        const win = new BrowserWindow(windowSettings)
+        const win = new BrowserWindow(aroundPage(windowSettings, page))
         require('./preloadBridgeGuard').attachPreloadBridgeGuard(win, 'cropper')
         this.cropperWindow = win
         this.readiness?.dispose()

@@ -31,6 +31,7 @@ import { SettingsManager } from './services/SettingsManager';
 import { probeAccelerator } from './services/acceleratorValidation';
 import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
+import { SmallWindowProcess, aroundPage } from './utils/smallWindowProcess';
 
 /**
  * The window diagnostics (telemetry/settingsWindowsShortcuts.ts): overlay_visibility,
@@ -126,6 +127,8 @@ export class WindowHelper {
   // its own instead of forcing the main window to keep a gutter).
   private pillWindow: BrowserWindow | null = null;
   private toggleWindow: BrowserWindow | null = null;
+  /** Toggle, quick settings, model picker and cropper run in the pill's page process. */
+  public readonly smallWindows = new SmallWindowProcess(() => this.pillWindow);
   // Pill content size as reported by its renderer (w-fit). Fallback covers
   // the first frames before the first report.
   private pillSize: { width: number; height: number } = { width: 200, height: 44 };
@@ -1909,25 +1912,12 @@ export class WindowHelper {
       ...(isMac ? { type: 'panel' as const } : {}),
     });
 
-    this.pillWindow = new BrowserWindow(auxSettings(true));
-    this.toggleWindow = new BrowserWindow(auxSettings(false));
-    // Same Windows no-activate treatment as the overlay body: the pill's
-    // buttons (end meeting, expand, width toggle) must not steal foreground
-    // focus from the meeting app on click. Mac parity comes from
-    // type:'panel' + applyStealthToWindow below. No-op on macOS/Linux.
-    attachNoActivate(this.pillWindow);
-    attachNoActivate(this.toggleWindow);
-
     // Weld the group via real AppKit child windows (macOS only) — see the
     // overlayGroupWelded field comment for the measured semantics. Applied
-    // here, at creation, while all three are still hidden: verified to take
-    // effect on first show and to survive later hide/show cycles.
+    // at creation, while each is still hidden: verified to take effect on first
+    // show and to survive later hide/show cycles.
     this.overlayGroupWelded = isMac && process.env.NATIVELY_OVERLAY_WINDOW_GROUP !== '0';
-    if (this.overlayGroupWelded) {
-      this.pillWindow.setParentWindow(this.overlayWindow);
-      this.toggleWindow.setParentWindow(this.overlayWindow);
-      console.log('[WindowHelper] Overlay group welded (pill/toggle are child windows)');
-    }
+    if (this.overlayGroupWelded) console.log('[WindowHelper] Overlay group welded (pill/toggle are child windows)');
     // Managed drag is wanted on BOTH desktop platforms (see the field comment).
     // On macOS it is implied by welding — a welded pill MUST drag its parent —
     // so it cannot be switched off independently there without tearing the
@@ -1939,11 +1929,13 @@ export class WindowHelper {
       `[WindowHelper] Overlay group drag: managed=${this.overlayGroupDragManaged} welded=${this.overlayGroupWelded}`,
     );
 
-    const auxPairs: Array<[BrowserWindow, string]> = [
-      [this.pillWindow, 'overlay-pill'],
-      [this.toggleWindow, 'overlay-toggle'],
-    ];
-    for (const [win, name] of auxPairs) {
+    const setUp = (win: BrowserWindow, name: string): void => {
+      // Same Windows no-activate treatment as the overlay body: the pill's
+      // buttons (end meeting, expand, width toggle) must not steal foreground
+      // focus from the meeting app on click. Mac parity comes from
+      // type:'panel' + applyStealthToWindow below. No-op on macOS/Linux.
+      attachNoActivate(win);
+      if (this.overlayGroupWelded) win.setParentWindow(this.overlayWindow);
       // Follows undetectable mode, like the overlay body (see
       // applyContentProtection).
       win.setContentProtection(this.contentProtection);
@@ -1981,7 +1973,25 @@ export class WindowHelper {
         if (this.pillWindow === win) this.pillWindow = null;
         if (this.toggleWindow === win) this.toggleWindow = null;
       });
-    }
+    };
+    const pill = new BrowserWindow(auxSettings(true));
+    this.pillWindow = pill;
+    setUp(pill, 'overlay-pill');
+    // The toggle comes up in the pill's page process (utils/smallWindowProcess.ts),
+    // so only once the pill has a page. Loaded or not: without one it gets a
+    // process of its own.
+    pill.webContents.once('did-stop-loading', () => this.smallWindows.open({
+      name: 'overlay-toggle',
+      webPreferences: auxSettings(false).webPreferences!,
+      needed: () => !this.toggleWindow && this.pillWindow === pill && !pill.isDestroyed(),
+      build: (page) => {
+        this.toggleWindow = new BrowserWindow(aroundPage(auxSettings(false), page));
+        setUp(this.toggleWindow, 'overlay-toggle');
+        // What the group was told while the toggle was not there yet.
+        this.syncOverlayInteractionPolicy(true);
+        this.syncOverlayAuxVisibility();
+      },
+    }));
 
     // Group sync — see the coordination model comment above.
     this.overlayWindow.on('move', () => {

@@ -18,9 +18,17 @@ const startUrl = isDev
 
 import type { WindowHelper } from "./WindowHelper"
 import { DEV_SERVER_URL } from './devServerUrl';
+import { aroundPage, type SmallWindow } from './utils/smallWindowProcess';
 
 type WindowActivationOptions = {
     activate?: boolean
+}
+
+const POPUP_WEB_PREFERENCES: Electron.WebPreferences = {
+    nodeIntegration: false,
+    contextIsolation: true,
+    preload: path.join(__dirname, "preload.js"),
+    backgroundThrottling: false
 }
 
 export class ModelSelectorWindowHelper {
@@ -63,10 +71,24 @@ export class ModelSelectorWindowHelper {
 
     // Hidden, ahead of its first use: called when the overlay comes up
     // (utils/overlayCompanions.ts).
-    public preloadWindow(): void {
-        if (!this.window || !hasLiveRenderer(this.window)) {
-            this.createWindow(-10000, -10000);
+    public preloadWindow(page?: Electron.WebContents): void {
+        if (this.needsWindow()) {
+            this.createWindow(-10000, -10000, page);
         }
+    }
+
+    /** The same, for the page process the small windows share (utils/smallWindowProcess.ts). */
+    public ahead(): SmallWindow {
+        return {
+            name: 'model-selector',
+            webPreferences: POPUP_WEB_PREFERENCES,
+            needed: () => this.needsWindow(),
+            build: (page) => this.preloadWindow(page),
+        };
+    }
+
+    private needsWindow(): boolean {
+        return !this.window || !hasLiveRenderer(this.window);
     }
 
     /** A first open still loading: forget it. True when there was one. */
@@ -278,7 +300,7 @@ export class ModelSelectorWindowHelper {
     }
 
     // Always hidden: showWindow() shows it once it is ready.
-    private createWindow(x?: number, y?: number): void {
+    private createWindow(x?: number, y?: number, page?: Electron.WebContents): void {
         const isMac = process.platform === 'darwin';
         const windowSettings: Electron.BrowserWindowConstructorOptions = {
             // Starting size only; the renderer reports the panel's real size
@@ -295,12 +317,7 @@ export class ModelSelectorWindowHelper {
             backgroundColor: "#00000000",
             show: false,
             skipTaskbar: true,
-            webPreferences: {
-                nodeIntegration: false,
-                contextIsolation: true,
-                preload: path.join(__dirname, "preload.js"),
-                backgroundThrottling: false
-            },
+            webPreferences: POPUP_WEB_PREFERENCES,
             // ROUND 3 FIX: type:'panel' makes this an NSPanel rather than a
             // regular NSWindow. Required for becomesKeyOnlyIfNeeded and
             // _setPreventsActivation: SPI calls in applyStealthToWindow to
@@ -325,7 +342,7 @@ export class ModelSelectorWindowHelper {
         // here before its render-process-gone callback ran) must not be leaked.
         if (this.window) this.disposeWindow(this.window)
 
-        const win = new BrowserWindow(windowSettings)
+        const win = new BrowserWindow(aroundPage(windowSettings, page))
         require('./preloadBridgeGuard').attachPreloadBridgeGuard(win, 'model-selector')
         this.window = win
         const readiness = new WindowReadiness()

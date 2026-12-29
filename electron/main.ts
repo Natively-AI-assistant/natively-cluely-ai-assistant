@@ -1665,11 +1665,11 @@ export class AppState {
   /** Creates the picker, quick settings and cropper when the overlay first comes up. */
   public readonly overlayCompanions = new OverlayCompanions({
     popups: [
-      () => this.modelSelectorWindowHelper.preloadWindow(),
-      () => this.settingsWindowHelper.preloadWindow(),
+      () => this.windowHelper.smallWindows.open(this.modelSelectorWindowHelper.ahead()),
+      () => this.windowHelper.smallWindows.open(this.settingsWindowHelper.ahead()),
     ],
     cropper: () => {
-      if (process.platform === 'win32' || process.platform === 'darwin') this.cropperWindowHelper.preload();
+      if (process.platform === 'win32' || process.platform === 'darwin') this.windowHelper.smallWindows.open(this.cropperWindowHelper.ahead());
     },
     quitting: () => this._isQuitting,
   })
@@ -12680,8 +12680,12 @@ async function initializeApp() {
   // document and sends an https link to the default browser the same way;
   // 'will-redirect' is refused outright.
   app.on('web-contents-created', (_event, contents) => {
-    contents.setWindowOpenHandler(({ url }) => {
-      sendLinkOutside(url, 'window.open');
+    contents.setWindowOpenHandler((details) => {
+      // The app's own request to put a small window into the pill's process
+      // (utils/smallWindowProcess.ts): a one-time name, about:blank only.
+      const small = AppState.getInstance().getWindowHelper().smallWindows.answer(contents, details);
+      if (small) return small;
+      sendLinkOutside(details.url, 'window.open');
       return { action: 'deny' };
     });
     contents.on('will-navigate', (event, url) => {

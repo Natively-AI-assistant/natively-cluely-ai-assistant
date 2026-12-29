@@ -498,8 +498,9 @@ test('win32, screens with different scaling: a first area screenshot follows the
 
 test('launch builds none of them, and every way the overlay comes up asks for them', () => {
   const main = readSource('electron/main.ts');
-  assert.equal((main.match(/\bpreloadWindow\(\)/g) ?? []).length, 2, 'only the two builders handed to OverlayCompanions');
-  assert.equal((main.match(/cropperWindowHelper\.preload\(\)/g) ?? []).length, 1);
+  assert.equal((main.match(/\bsmallWindows\.open\(/g) ?? []).length, 3, 'only the three builders handed to OverlayCompanions');
+  for (const helper of ['modelSelectorWindowHelper', 'settingsWindowHelper', 'cropperWindowHelper']) assert.equal((main.match(new RegExp(`${helper}\\.ahead\\(\\)`, 'g')) ?? []).length, 1, helper);
+  assert.doesNotMatch(main, /\bpreloadWindow\(|cropperWindowHelper\.preload\(/);
   assert.match(methodBody(readSource('electron/WindowHelper.ts'), 'switchToOverlay'), /overlayCompanions\?\.overlayComingUp\(\{ hidden: !!opts\?\.hidden \}\)/);
 });
 

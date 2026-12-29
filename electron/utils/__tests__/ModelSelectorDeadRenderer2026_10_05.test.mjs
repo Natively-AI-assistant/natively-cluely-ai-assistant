@@ -123,7 +123,8 @@ test('the limit rolls: old rebuilds stop counting', () => {
 const picker = readSource('electron/ModelSelectorWindowHelper.ts');
 const cropper = readSource('electron/CropperWindowHelper.ts');
 
-for (const method of ['preloadWindow', 'showWindow', 'toggleWindow']) {
+assert.match(methodBody(picker, 'preloadWindow'), /if \(this\.needsWindow\(\)\)/);
+for (const method of ['needsWindow', 'showWindow', 'toggleWindow']) {
   test(`${method} recreates the picker when its renderer is gone, not only when the window is destroyed`, () => {
     const body = methodBody(picker, method);
     assert.match(body, /hasLiveRenderer\(this\.window\)/);
