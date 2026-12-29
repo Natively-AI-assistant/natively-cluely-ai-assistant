@@ -238,3 +238,9 @@ test('the search field: its results fade in, its rows grow, its shadow goes', ()
 test('a glow that fades in a round frame while the page around it slides', () => {
   assert.match(markup, /overflow:hidden"><div style="[^"]*rotate\(3deg\);opacity:\.5;filter:blur\(1px\)/);
 });
+
+// Blocks that sharpen while they arrive (a meeting's notes, banners): one frame in the last thousandth of
+// a pixel, not yet opaque, needs a program of its own. 131 ms, in every second run (29 Dec).
+test('the last step of a block that sharpens as it arrives, and the one before', () => {
+  for (const y of ['0.001', '0.1']) assert.match(markup, new RegExp(`opacity:\\.5;transform:translateY\\(${y}px\\);filter:blur\\(\\.005px\\)`), `${y} px from its place`);
+});
