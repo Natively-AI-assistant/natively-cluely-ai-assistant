@@ -16,7 +16,7 @@ import { dropSystemCertificates, restoreSystemCertificates, getSystemCertificate
 import { funnelTelemetry } from './FunnelTelemetry';
 import { connectivityState } from './connectivityState';
 import { wrapFetchForApiFailures } from './apiFailureHook';
-import { keepApiConnection } from './keptApiConnection';
+import { keepApiConnection, OWN_KEY_ORIGINS } from './keptApiConnection';
 import { describeProbeError } from '../rag/providers/probeError';
 
 function broadcast(channel: string, payload: unknown): void {
@@ -98,13 +98,14 @@ export function connectionWorks(): void {
 
 /**
  * Start the connection check for any failed fetch to the Natively API, and keep
- * its connection open between two questions. Call once, after .env is loaded.
+ * its connection, and those to the providers of the user's own keys, open between
+ * two questions. Call once, after .env is loaded.
  */
 export function installApiFailureHook(): void {
   try {
     if (typeof globalThis.fetch !== 'function') return;
     const apiOrigin = new URL(nativelyApiBase()).origin;
-    globalThis.fetch = wrapFetchForApiFailures(keepApiConnection(globalThis.fetch, { apiOrigin }), {
+    globalThis.fetch = wrapFetchForApiFailures(keepApiConnection(globalThis.fetch, { apiOrigin, ownKeyOrigins: OWN_KEY_ORIGINS }), {
       apiOrigin,
       onFailure: reportApiFailure,
       onAnswer: connectionWorks,
