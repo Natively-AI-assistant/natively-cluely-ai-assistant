@@ -75,7 +75,7 @@ function flat({ photo, picture }: Pictures): Cell[] {
     ...[LINE_8, SPOT].flatMap((g): Cell[] => [[box(`${ROUND}background:${g}`)], [box(tile(g))]]),
     [box(`${ROUND}${image}opacity:.5`)], [box(`${tile(LINE)}opacity:.5`)], [box(`${ROUND}background:${DRAWN}`)],
     [box(`background:${NOISE}`)], [clipped(box(`${noise}inset:-1px`))], [clipped(box(noise + OVER))],
-    [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}opacity:.5`))], [clipped(box(`background:#456;${OVER}`))], [clipped(box(`${image}${OVER}opacity:.5`))],
+    [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}opacity:.5`))], [clipped(box(`background:#456;${OVER}`))], [clipped(box(`background:${LINE};${OVER}`))], [clipped(box(`${image}${OVER}opacity:.5`))],
     [text()], [clipped(text())], [clipped(`<img src="${picture}" width="20" height="12" style="opacity:.5">`)], [clipped(`<img src="${photo}" width="20" height="12" style="transform:rotate(3deg)">`)],
     [`<img src="${photo}" width="16" height="8" style="transform:translate(.3px,.4px)">`], [clipped(box(FAINT_SPOT))], [box('filter:brightness(1.1) blur(3px)', box(image)), 60, 30],
     // A card is squeezed one way while it pours: a small blur then spreads less in one direction than in the other.
