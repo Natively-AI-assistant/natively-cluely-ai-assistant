@@ -146,6 +146,7 @@ export function crashLogLine(summary, fileName) {
 const CHILD_PROCESS = { GPU: 'gpu', Utility: 'utility' }
 const CHILD_SERVICE = new Map([
   ['Natively Speech', 'speech'],
+  ['Natively Search', 'search'],
   ['Natively Auto Answer', 'auto_answer'],
   ['Network Service', 'network'],
   ['Storage Service', 'storage'],

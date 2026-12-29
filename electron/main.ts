@@ -1521,7 +1521,7 @@ import { SettingsManager } from "./services/SettingsManager"
 import type { StealthTypingTarget } from "./services/StealthKeyboardManager"
 import { parseScreenshotDisplayPreference, resolveScreenshotDisplay } from "./screenshotDisplay"
 import { buildTelemetrySinks } from "./services/telemetry/telemetrySinks"
-import { asUser, tellClickThrough, tellRendererGone, tellSettingChange, watchDisplays } from "./services/telemetry/settingsWindowsShortcuts"
+import { asUser, tellClickThrough, tellRendererGone, tellSettingChange, watchDisplays, watchRendererProcess } from "./services/telemetry/settingsWindowsShortcuts"
 import { PhoneMirrorService, shouldStartPhoneMirrorOnBoot } from "./services/PhoneMirrorService"
 import { createPhoneVisibilityController } from "./services/phoneVisibility"
 import { PHONE_IMAGE_PREFIX } from "./utils/phoneImage"
@@ -12680,6 +12680,7 @@ async function initializeApp() {
   // document and sends an https link to the default browser the same way;
   // 'will-redirect' is refused outright.
   app.on('web-contents-created', (_event, contents) => {
+    watchRendererProcess(contents);
     contents.setWindowOpenHandler((details) => {
       // The app's own request to put a small window into the pill's process
       // (utils/smallWindowProcess.ts): a one-time name, about:blank only.
@@ -14316,7 +14317,7 @@ if (process.env.THINKING_MATRIX === '1') {
     });
     console.warn('[main] render-process-gone:', details);
     // renderer_gone: the window's ?window= name, the reason, the exit code. Never throws.
-    tellRendererGone(urlNow, details);
+    tellRendererGone(urlNow, details, webContents);
     // A crash left a dump: read it once it is written (diagnostics/crashReports.ts).
     if (isProcessCrashReason(details?.reason)) scheduleCrashScan(20_000);
     appState.windowlessMeeting.pageGone();

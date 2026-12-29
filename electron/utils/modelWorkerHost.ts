@@ -467,6 +467,9 @@ export function wakeRestingModels(): void {
 /** How long a model stays when nobody asks; during a meeting MODEL_UNUSED_MS. */
 export const MODEL_RESTS_AFTER_MS = 5 * 60_000;
 
+/** So many times in a row it may fail to come back and still counts as loaded. */
+const MAX_FAILED_RETURNS = 3;
+
 export interface RestingModel {
     /** Its worker while the model is loaded, else null. */
     worker(): unknown;
@@ -492,6 +495,7 @@ export class ModelRest {
     private timer: ReturnType<typeof setTimeout> | null = null;
     private lastUsed = 0;
     private isResting = false;
+    private failedReturns = 0;
     private readonly bringBack = () => this.model.wake();
 
     constructor(private readonly model: RestingModel) {}
@@ -508,12 +512,24 @@ export class ModelRest {
         this.watch();
     }
 
-    /** It was replaced, did not come back, or the app is quitting. */
+    /** It was replaced, did not come back three times, or the app is quitting. */
     stop(): void {
         if (this.timer) clearTimeout(this.timer);
         this.timer = null;
         this.isResting = false;
+        this.failedReturns = 0;
         hostState().resting?.delete(this.bringBack);
+    }
+
+    /**
+     * It could not be loaded. True when that was on its way back and it still counts as loaded, so that the next
+     * question tries again: with a no, meaning-based search was off until something was indexed. Not after the
+     * third time in a row, and not when its files are the reason (`forGood`): then the search goes on by words.
+     */
+    failed(forGood: boolean): boolean {
+        if (this.isResting && !forGood && ++this.failedReturns < MAX_FAILED_RETURNS) return true;
+        this.stop();
+        return false;
     }
 
     private watch(): void {

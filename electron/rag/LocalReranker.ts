@@ -317,7 +317,7 @@ class LocalRerankerImpl {
                 this.loaded = false;
                 this.loadingPromise = null;
                 // Free the ONNX gate slot so other consumers can proceed.
-                if (this.slotRelease) { this.slotRelease(); this.slotRelease = null; }
+                if (this.slotRelease && !this.rest.resting) { this.slotRelease(); this.slotRelease = null; } // else see ensureLoaded
                 this.rejectAllPending(err);
             });
 
@@ -337,7 +337,7 @@ class LocalRerankerImpl {
                 // Free the ONNX gate slot on worker exit (any non-zero exit
                 // means the worker's session is gone; zero exits also shouldn't
                 // hold a slot indefinitely).
-                if (this.slotRelease) { this.slotRelease(); this.slotRelease = null; }
+                if (this.slotRelease && !this.rest.resting) { this.slotRelease(); this.slotRelease = null; } // else see ensureLoaded
                 this.rejectAllPending(new Error(`Worker exited with code ${code}`));
             });
 
@@ -360,14 +360,14 @@ class LocalRerankerImpl {
     }
 
     /**
-     * The worker died by itself. Before the model was ready that is a broken file: no further worker is started
-     * for it. After that it says nothing about the model, and the next request starts a new one, unless that has
+     * The worker died by itself. Before the model was ever ready that is a broken file: no further worker is started
+     * for it. After that, also on its way back from a rest, it says nothing about the model, and the next request starts a new one, unless that has
      * now happened three times in a row without a result between. (Asked after `loaded` was cleared, every
      * death counted as a failed load: one error switched the reranker off until a restart, 2026-12-25.)
      */
     private noteWorkerDeath(): void {
         this.deathsInARow += 1;
-        if (!this.loaded || this.deathsInARow >= MAX_WORKER_DEATHS_IN_A_ROW) this.loadFailed = true;
+        if ((!this.loaded && !this.rest.resting) || this.deathsInARow >= MAX_WORKER_DEATHS_IN_A_ROW) this.loadFailed = true;
     }
 
     private rejectAllPending(err: Error): void {
@@ -497,9 +497,16 @@ class LocalRerankerImpl {
                 this.slotRelease = releaseSlot;
                 this.rest.used();
             } catch (e) {
-                this.rest.stop();
-                this.slotRelease = null;
-                releaseSlot();
+                if (this.rest.failed(this.loadFailed)) {
+                    // On its way back: its place is kept, and the next question starts a new process.
+                    this.slotRelease = releaseSlot;
+                    const left = this.worker;
+                    this.worker = null;
+                    if (left) void retireOnnxWorkerAndWait(left, WORKER_EXIT_WAIT_MS);
+                } else {
+                    this.slotRelease = null;
+                    releaseSlot();
+                }
                 throw e;
             }
         })();

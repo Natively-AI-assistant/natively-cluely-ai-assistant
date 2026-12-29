@@ -67,6 +67,10 @@ const MIN = 60_000;
 const pass = (ms) => { for (let left = ms; left > 0; left -= 1_000) mock.timers.tick(Math.min(1_000, left)); };
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
 let provider, says;
+/** While `f` runs every process answers its first message with an error, or ends on it. */
+const fails = (child, msg) => child.emit('message', { type: 'error', requestId: msg.requestId, error: 'no such file' });
+const dies = (child) => child.emit('exit', 9);
+const broken = async (f, how = fails) => { const was = Child.prototype.postMessage; Child.prototype.postMessage = function (msg) { this.asked.push(msg.type); if (msg.type === 'init') setImmediate(() => how(this, msg)); }; try { await f(); } finally { Child.prototype.postMessage = was; } };
 const real = { ...console };
 beforeEach(() => {
   processes.length = 0; threads.length = 0; hold = null; says = [];
@@ -144,14 +148,44 @@ describe('the bundled search model', () => {
     assert.equal(processes[1].killed, 1, 'and goes again when nobody asks');
   });
 
-  test('says so when it does not come back, and the search goes on by words', async () => {
+  // Asked by isLoaded() first, as the app does (EmbeddingPipeline.isReady): with a no there, no question would try again.
+  test('one that does not come back once is tried again by the next question, in a new process', async () => {
     await provider.embed('a');
+    pass(5 * MIN); await settle(); const held = describeOnnxGate();
+    await broken(() => assert.rejects(provider.embedQuery('b'), /no such file/)); await settle();
+    assert.equal(processes[1].killed, 1, 'nothing is left running that has no model');
+    assert.equal(provider.isLoaded(), true);
+    assert.equal(describeOnnxGate(), held, 'its place is kept');
+    assert.equal((await provider.embedQuery('c')).length, 384);
+    assert.equal(processes.length, 3);
     pass(5 * MIN); await settle();
-    const start = Child.prototype.postMessage;
-    Child.prototype.postMessage = function (msg) { setImmediate(() => this.emit('message', { type: 'error', requestId: msg.requestId, error: 'no such file' })); };
-    try { await assert.rejects(provider.embedQuery('b'), /no such file/); } finally { Child.prototype.postMessage = start; }
+    assert.equal(processes[2].killed, 1, 'and it rests again');
+  });
+
+  test('after three times in a row the search goes on by words, and its place is free', async () => {
+    const free = describeOnnxGate(); await provider.embed('a');
+    pass(5 * MIN); await settle();
+    await broken(async () => { for (let i = 0; i < 3; i++) { assert.equal(provider.isLoaded(), true); await assert.rejects(provider.embedQuery('b'), /no such file/); } });
     assert.equal(provider.isLoaded(), false);
-    assert.equal((await provider.embedQuery('c')).length, 384, 'the next one tries again');
+    assert.equal(describeOnnxGate(), free);
+    assert.equal((await provider.embedQuery('c')).length, 384, 'what asks all the same, as an indexing does, still gets it');
+  });
+
+  test('a process that dies while it comes back says nothing about the files: the next question starts another', async () => {
+    await provider.embed('a');
+    pass(5 * MIN); await settle(); const held = describeOnnxGate();
+    await broken(() => assert.rejects(provider.embedQuery('b'), /exited with code 9/), dies);
+    assert.equal(provider.__getNonRecoverableLoadError(), null, 'it had worked in this run');
+    assert.equal(provider.isLoaded(), true); assert.equal(describeOnnxGate(), held);
+    assert.equal((await provider.embedQuery('c')).length, 384);
+  });
+
+  test('one that dies each time it comes back is left alone after the third', async () => {
+    const free = describeOnnxGate(); await provider.embed('a');
+    pass(5 * MIN); await settle();
+    await broken(async () => { for (let i = 0; i < 3; i++) await assert.rejects(provider.embedQuery('b'), /exited with code 9/); }, dies);
+    assert.equal(provider.isLoaded(), false); assert.equal(describeOnnxGate(), free);
+    await assert.rejects(provider.embedQuery('c')); assert.equal(processes.length, 4);
   });
 
   test('a question while it rests does not wait for a place among the models', async () => {
@@ -197,6 +231,20 @@ describe('the built-in reranker', () => {
     end(); await settle();
     assert.deepEqual(await rank(), [2, 1, 0]);
     assert.equal(processes.length, 2);
+  });
+
+  test('one that fails or dies while it comes back is tried again, and given up after the third time', async () => {
+    for (const how of [fails, dies]) {
+      processes.length = 0; await rank(); const held = describeOnnxGate();
+      pass(5 * MIN); await settle();
+      await broken(async () => assert.equal(await rank(), undefined), how); await settle();
+      assert.equal(getLocalReranker().isLoaded(), true); assert.equal(describeOnnxGate(), held);
+      assert.deepEqual(await rank(), [2, 1, 0]); assert.equal(processes.length, 3);
+      pass(5 * MIN); await settle();
+      await broken(async () => { for (let i = 0; i < 3; i++) await rank(); }, how);
+      assert.equal(getLocalReranker().isLoaded(), false);
+      getLocalReranker().dispose(); await settle();
+    }
   });
 
   test('keeps its place while it rests, gives it back when another model is chosen, and is back at a meeting', async () => {

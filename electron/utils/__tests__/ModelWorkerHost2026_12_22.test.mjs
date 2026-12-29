@@ -23,6 +23,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { childGoneProps } from '../../diagnostics/crashReportsCore.mjs';
+import { breakdownFromMetrics } from '../../services/telemetry/resourceCore.mjs';
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -498,6 +499,13 @@ test('the speech worker listens on either host, says hello last, and keeps speec
   assert.equal(src.match(/JSON\.stringify\(text\.slice\(/g)?.length, 1, 'only speechForLog shows text');
   assert.match(src, /const LOG_SPEECH_TEXT = process\.env\.NATIVELY_STT_LOG_TEXT === '1';/);
   assert.equal(src.match(/speechForLog\(text, (80|60)\)/g)?.length, 4);
+});
+
+test('every helper this app starts for a model has a name of its own in both reports', () => {
+  for (const { serviceName } of [H.SPEECH_WORKER, H.SEARCH_WORKER]) {
+    assert.notEqual(childGoneProps({ type: 'Utility', reason: 'crashed', exitCode: 6, name: serviceName }, null).service, 'other', serviceName);
+    assert.equal(breakdownFromMetrics([{ type: 'Utility', name: serviceName, memory: { workingSetSize: 200 * 1024 } }]).other_mb, undefined, serviceName);
+  }
 });
 
 test('child_gone: which helper crashed, why, its code; the speech process by name', () => {
