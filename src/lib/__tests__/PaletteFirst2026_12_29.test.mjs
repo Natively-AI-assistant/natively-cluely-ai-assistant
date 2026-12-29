@@ -5,7 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PALETTE_DRAWN, paletteFirst } from '../paletteFirst.ts';
+import { PALETTE_DRAWN, PALETTE_TRIED, paletteFirst } from '../paletteFirst.ts';
+import { drawnBefore } from '../drawnBefore.ts';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 function setUp({ mac = true, has = false, load } = {}) {
@@ -42,8 +43,27 @@ test('cut short, it is tried again at the next start', async () => {
   const s = setUp();
   await tick();
   s.finish(false);
-  assert.deepEqual(s.noted, [[PALETTE_DRAWN, false]]);
+  assert.deepEqual(s.noted, [[PALETTE_DRAWN, false], [PALETTE_TRIED, true]]);
   assert.equal(s.log.at(-1), 'screen at 1');
+});
+
+// A Mac without graphics acceleration never has quick frames, so there the palette never counts as drawn.
+test('cut short a second time, it is left at that: no start after it rests on the logo', async () => {
+  let kept = null, draws = 0;
+  const start = async () => {
+    const drawn = drawnBefore({ keeps: true, storage: { getItem: () => kept, setItem: (_k, v) => { kept = v; } }, stamp: Promise.resolve('this Mac') });
+    await tick();
+    paletteFirst(() => () => {}, { mac: true, drawn, layer: { style: {} }, pictures: {}, load: async () => ({ drawPalette: (_p, done) => { draws++; done(false); return () => {}; } }) });
+    await tick();
+  };
+  for (let i = 0; i < 4; i++) await start();
+  assert.equal(draws, 2);
+});
+
+test('the time the palette takes is not taken from what the launcher may take', () => {
+  const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8');
+  assert.match(app, /const drawScreen = \(\) => \{\n\s*const from = performance\.now\(\);/);
+  assert.equal(app.split('SCREEN_BUSY_CAP_MS - (performance.now() - from)').length, 2);
 });
 
 test('a palette that cannot be loaded or drawn does not keep the screen away', async () => {

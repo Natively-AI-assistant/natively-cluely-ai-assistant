@@ -255,8 +255,9 @@ const writeMainCodeCache = () => {
 // The main process keeps the text of main.js as long as it runs, at two bytes per
 // character because of a few thousand dashes in comments: 20 MB, and 2 MB for the
 // comments themselves (ascii-source.cjs). Every window does so with preload.js.
-// Before the code cache, which is made for exactly this text. Lines and columns stay
-// the same, so the source map still fits. Never a reason to fail the build; the test is.
+// Before the code cache, which is made for exactly this text. Lines stay the
+// same, and columns up to the first character on a line that is written out (\uXXXX),
+// so the source map still fits: the right line always. Never a reason to fail the build; the test is.
 const writeSmallerText = (file) => {
   try {
     const { asciiSourceIfSmaller, withoutComments } = require('./ascii-source.cjs');

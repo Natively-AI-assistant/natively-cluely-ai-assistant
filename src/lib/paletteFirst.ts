@@ -7,6 +7,8 @@ import type { drawPalette, Pictures } from './effectPalette';
 
 /** How drawnHere knows it. */
 export const PALETTE_DRAWN = 'every effect';
+/** Cut short once. A second time it is left at that: a Mac without graphics acceleration never gets to the end of it. */
+export const PALETTE_TRIED = 'every effect, cut short';
 
 interface Options {
   mac: boolean;
@@ -27,7 +29,7 @@ export function paletteFirst(drawScreen: () => () => void, { mac, drawn, layer, 
   const next = () => { if (off) return; layer.style.opacity = ''; cancel = drawScreen(); };
   load().then(({ drawPalette: draw }) => {
     if (off) return;
-    cancel = draw(pictures, (whole) => { drawn.add(PALETTE_DRAWN, whole); next(); }, { under: layer.parentElement ?? undefined, ...wait });
+    cancel = draw(pictures, (whole) => { drawn.add(PALETTE_DRAWN, whole || drawn.has(PALETTE_TRIED)); if (!whole) drawn.add(PALETTE_TRIED, true); next(); }, { under: layer.parentElement ?? undefined, ...wait });
   }).catch(next);
   return () => { off = true; layer.style.opacity = ''; cancel(); };
 }
