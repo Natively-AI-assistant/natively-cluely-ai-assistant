@@ -72,6 +72,9 @@ export interface ModelWorkerService {
 /** The local speech-to-text worker (audio/whisper/whisperWorker.ts). */
 export const SPEECH_WORKER: ModelWorkerService = Object.freeze({ serviceName: 'Natively Speech', logTag: 'speech' });
 
+/** The bundled search model (rag/providers/localEmbeddingWorker.ts). */
+export const SEARCH_WORKER: ModelWorkerService = Object.freeze({ serviceName: 'Natively Search', logTag: 'search' });
+
 const STDERR_TAIL_CHARS = 8 * 1024;
 const MAX_PARTIAL_LINE_CHARS = 64 * 1024;
 /** How long an exit waits for the rest of stderr (the stack of an uncaught exception). */
