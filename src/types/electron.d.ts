@@ -297,6 +297,8 @@ export interface ElectronAPI {
   showWindow: (inactive?: boolean) => Promise<void>
   hideWindow: () => Promise<void>
   showOverlay: () => Promise<void>
+  /** The user is about to ask: compile the answer path now, once per process. */
+  prepareFirstAnswer: () => Promise<void>
   hideOverlay: () => Promise<void>
   getMeetingActive: () => Promise<boolean>
   onMeetingStateChanged: (callback: (data: { isActive: boolean }) => void) => () => void

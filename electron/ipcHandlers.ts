@@ -2653,6 +2653,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     appState.hideMainWindow();
   });
 
+  // The launcher's question field was opened (the overlay and a meeting do this themselves).
+  safeHandle('prepare-first-answer', async () => {
+    (require('./llm/answerPathWarmup') as typeof import('./llm/answerPathWarmup')).scheduleAnswerPathWarmup();
+  });
+
   safeHandle('show-overlay', async () => {
     appState.getWindowHelper().showOverlay();
   });

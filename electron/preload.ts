@@ -925,6 +925,7 @@ interface ElectronAPI {
   showWindow: () => Promise<void>;
   hideWindow: () => Promise<void>;
   showOverlay: () => Promise<void>;
+  prepareFirstAnswer: () => Promise<void>;
   hideOverlay: () => Promise<void>;
   getMeetingActive: () => Promise<boolean>;
   onMeetingStateChanged: (callback: (data: { isActive: boolean }) => void) => () => void;
@@ -1879,6 +1880,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   showWindow: (inactive?: boolean) => ipcRenderer.invoke('show-window', inactive),
   hideWindow: () => ipcRenderer.invoke('hide-window'),
   showOverlay: () => ipcRenderer.invoke('show-overlay'),
+  prepareFirstAnswer: () => ipcRenderer.invoke('prepare-first-answer'),
   hideOverlay: () => ipcRenderer.invoke('hide-overlay'),
   getMeetingActive: () => ipcRenderer.invoke('get-meeting-active'),
   onMeetingStateChanged: (callback: (data: { isActive: boolean }) => void) => {
