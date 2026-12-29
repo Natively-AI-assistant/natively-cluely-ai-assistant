@@ -153,6 +153,11 @@ test('rims cut out of a square box by a short gradient', () => {
   for (const how of ['exclude', 'intersect']) assert.match(markup, new RegExp(`<i style="background:#456;padding:1px;mask:linear-gradient\\(90deg,#\\w{3},#\\w{3}\\),linear-gradient\\(#000 0 0\\) content-box;mask-composite:${how}"></i>`), how);
 });
 
+// The filling picture of the update card (29 Dec, in the app).
+test('a gradient cut by a round frame on two sides only', () => {
+  assert.match(markup, /<i style="border-radius:5px;overflow:hidden"><i style="background:linear-gradient\(90deg,#345,#89a\);inset:3px -6px -6px 3px;"><\/i><\/i>/);
+});
+
 // Max and Ultra (29 Dec, in the app): the strips of its picture are canvases, and behind the hole they are drawn through first (cardUnseen.ts)
 // the edge of one is cut off between two pixels. 143 ms without a new frame, with the card asked for and nothing to see.
 test('the cut edge of a strip of a card: a canvas of its own, turned, with something drawn in it', () => {
