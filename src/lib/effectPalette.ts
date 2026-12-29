@@ -75,7 +75,7 @@ function flat({ photo, picture }: Pictures): Cell[] {
     ...[LINE_8, SPOT].flatMap((g): Cell[] => [[box(`${ROUND}background:${g}`)], [box(tile(g))]]),
     [box(`${ROUND}${image}opacity:.5`)], [box(`${tile(LINE)}opacity:.5`)], [box(`${ROUND}background:${DRAWN}`)],
     [box(`background:${NOISE}`)], [clipped(box(`${noise}inset:-1px`))], [clipped(box(noise + OVER))],
-    [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}opacity:.5`))], [clipped(box(`background:#456;${OVER}`))], [clipped(box(`background:${LINE};${OVER}`))], [clipped(box(`${image}${OVER}opacity:.5`))],
+    [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(`${ROUND}background:${LINE};${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}opacity:.5`))], [clipped(box(`background:#456;${OVER}`))], [clipped(box(`background:${LINE};${OVER}`))], [clipped(box(`${image}${OVER}opacity:.5`))],
     [text()], [clipped(text())], [clipped(`<img src="${picture}" width="20" height="12" style="opacity:.5">`)], [clipped(`<img src="${photo}" width="20" height="12" style="transform:rotate(3deg)">`)],
     [`<img src="${photo}" width="16" height="8" style="transform:translate(.3px,.4px)">`], [clipped(box(FAINT_SPOT))], [box('filter:brightness(1.1) blur(3px)', box(image)), 60, 30],
     // A card is squeezed one way while it pours: a small blur then spreads less in one direction than in the other.
@@ -90,6 +90,8 @@ function flat({ photo, picture }: Pictures): Cell[] {
     // At this size the mask fills its picture to the edge, and is read by a simpler program.
     ...[2, 3, 4].map((px): Cell => [box(`${ROUND}box-shadow:0 0 ${px}px #000`), 31, 15]),
     [box('border-radius:2px;box-shadow:0 1px 2px #000'), 44, 24], [box('border-radius:2px;background:#456;box-shadow:0 1px 2px #000'), 44, 24],
+    // Nearly gone, as when the results of the search field close.
+    [box('border-radius:3px;background:#456;box-shadow:0 .2px .5px #000')],
     // Beside its box nothing is cut out of it.
     [BESIDE, 46], [box('border-radius:2px;background:#456;box-shadow:0 1px 8px #000'), 120, 60],
     // Rims and fades: a second picture cut out of the first.
@@ -190,6 +192,10 @@ function layers({ picture }: Pictures): Cell[] {
   // The last step of a slide, next to nothing away from its place, on one side of a round frame in a round frame (a tab of Settings).
   for (const y of [0.0002, -0.0002]) out.push([layer(round, layer(`${round}inset:2px;`, layer(`inset:5px 0 0 0;transform:translateY(${y}px)`))), 32, 16]);
   out.push([layer('inset:2px;transform:translateY(0.0002px);opacity:.5'), 32, 16]);
+  // The same while it fades: the results of the search field. And one of its rows, plain and growing.
+  out.push([layer(round, layer(`${round}inset:2px;`, layer('inset:5px 0 0 0;transform:translateY(-0.0002px);opacity:.5'))), 32, 16], [layer(round, layer(`transform:scale(.97);${OVER}`, PLAIN)), 20, 12]);
+  // The glow in the banner while the page around it slides and fades.
+  out.push([clipped(layer(`will-change:transform,opacity,filter;${OVER}${turned}opacity:.5;filter:blur(1px)`)), 20, 12]);
   // The refracting glass over notes and in the guide (GlassSurface.tsx).
   const bend = (at = '') => `<div style="position:absolute;inset:0;${ROUND}overflow:hidden;backdrop-filter:url(#fx-bend) saturate(1.3);${at}"></div>`;
   out.push([BEND + bend(), 20, 12], [bend('transform:scale(.97);will-change:transform'), 20, 12]);

@@ -223,3 +223,18 @@ test('what is drawn once more changes with the frames, so that each change is dr
   assert.equal(touched, before);
   delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame;
 });
+
+// Search, the two chats and a past meeting, on an empty program store: each of these stopped the
+// launcher for 0.08 to 0.21 s the first time (29 Dec). None was found by the tests above, because
+// what counts is not the effect but what lies around it and that it moves.
+test('the search field: its results fade in, its rows grow, its shadow goes', () => {
+  const layers = [...markup.matchAll(/will-change:transform;([^"]*)"/g)].map((m) => m[1]);
+  assert.ok(layers.some((s) => /translateY\(-0\.0002px\);opacity:\.5/.test(s) && /inset:5px 0 0 0/.test(s)), 'the last step of a slide that fades, in two round frames');
+  assert.match(markup, /border-radius:5px;overflow:hidden;"><div style="position:absolute;inset:0;will-change:transform;transform:scale\(\.97\);[^"]*"><i style="background:#456"><\/i>/, 'a plain row in a round frame, growing');
+  assert.match(markup, /border-radius:3px;background:#456;box-shadow:0 \.2px \.5px #000/, 'a shadow that is nearly gone');
+  assert.match(markup, /overflow:hidden"><i style="border-radius:5px;background:linear-gradient\(90deg,#345,#89a\);inset:3px -6px -6px 3px;/, 'a round gradient in a round frame');
+});
+
+test('a glow that fades in a round frame while the page around it slides', () => {
+  assert.match(markup, /overflow:hidden"><div style="[^"]*rotate\(3deg\);opacity:\.5;filter:blur\(1px\)/);
+});
