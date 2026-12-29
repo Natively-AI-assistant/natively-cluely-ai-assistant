@@ -276,7 +276,7 @@ test('main.ts: the reporter starts after the single-instance exit, before app re
   assert.ok(lockExit > 0 && start > lockExit, 'after the lock');
   assert.ok(ready > 0 && start < ready, 'module scope, before initializeApp awaits ready');
   assert.match(main, /markStartupComplete\(\);\n\s+updateDiagnosticState\(\{ phase: 'running' \}\);\n[\s\S]{0,200}startFreezeWatchSafely\(\);\n\s+scheduleCrashScan\(30_000\);/);
-  assert.match(main, /tellRendererGone\(urlNow, details\);\n[^\n]*\n\s+if \(isProcessCrashReason\(details\?\.reason\)\) scheduleCrashScan\(20_000\);/);
+  assert.match(main, /tellRendererGone\(urlNow, details, webContents\);\n[^\n]*\n\s+if \(isProcessCrashReason\(details\?\.reason\)\) scheduleCrashScan\(20_000\);/);
   // A helper's crash: child_gone at once, then the scan (ModelWorkerHost2026_12_22 pins child_gone).
   assert.match(main, /recordGpuFallbackSafely\('gpu_crash_loop'\);\n\s+\}\n\s+if \(isProcessCrashReason\(details\?\.reason\)\) \{[\s\S]{0,600}?scheduleCrashScan\(20_000\);\n\s+\}/);
   assert.match(main, /telemetryService\.track\(\{ name: 'native_crash', status: 'error', properties: props \}\)/);

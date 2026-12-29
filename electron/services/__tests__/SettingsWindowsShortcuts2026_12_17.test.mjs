@@ -513,6 +513,24 @@ describe('window events, sent', () => {
     } finally { h.done() }
   })
 
+  // The pill, the toggle and the popups share one page process: Electron says it ended once for each of them.
+  test('a page process that several windows share is told once, and two processes are two', async () => {
+    const h = rig({ sentry: true })
+    try {
+      const page = (pid) => { let loaded; const c = { on: (e, f) => { if (e === 'did-finish-load') loaded = f }, getOSProcessId: () => pid }; app.watchRendererProcess(c); loaded(); pid = 0; return c }
+      const crash = { reason: 'crashed', exitCode: 11 }, [pill, toggle, notes, mine] = [page(71), page(71), page(72), page(73)]
+      app.tellRendererGone('http://localhost/?window=overlay-pill', crash, pill)
+      app.tellRendererGone('http://localhost/?window=overlay-toggle', crash, toggle)
+      app.tellRendererGone('http://localhost/?window=notes', crash, notes)
+      app.tellRendererGone('http://localhost/?window=launcher', crash, mine)
+      const unknown = { on() {} }
+      app.tellRendererGone('http://localhost/?window=cropper', crash, unknown); app.tellRendererGone('http://localhost/?window=cropper', crash, unknown)
+      await turn()
+      assert.equal(h.named('renderer_gone').length, 5, 'one of the shared process, two of others, and what is not known is never left out')
+      assert.equal(h.named('renderer_gone').filter((r) => r.properties.window === 'overlay-toggle').length, 0)
+    } finally { h.done() }
+  })
+
   test('a renderer crash is an error that reaches Sentry; a clean exit is not', async () => {
     const h = rig({ sentry: true })
     try {
@@ -736,6 +754,7 @@ describe('wiring', () => {
   test('renderer_gone: one call, in the one render-process-gone handler', () => {
     assert.equal(count(main, /tellRendererGone\(/g), 1)
     const at = main.indexOf("app.on('render-process-gone'")
+    assert.match(main, /app\.on\('web-contents-created', \(_event, contents\) => \{\n\s+watchRendererProcess\(contents\);/)
     assert.ok(at > 0 && main.indexOf('tellRendererGone(', at) > at && main.indexOf('tellRendererGone(', at) - at < 1500)
   })
 

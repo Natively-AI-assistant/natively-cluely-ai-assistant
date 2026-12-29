@@ -306,7 +306,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
         this.noteWorkerDeath(`Worker error before ready: ${err?.message || err}`);
         this.loaded = false;
         this.loadingPromise = null;
-        if (this.slotRelease) { this.slotRelease(); this.slotRelease = null; }
+        if (this.slotRelease && !this.rest.resting) { this.slotRelease(); this.slotRelease = null; } // else see ensureLoaded
         this.rejectAllPending(err);
       });
 
@@ -324,7 +324,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
         this.worker = null;
         this.loaded = false;
         this.loadingPromise = null;
-        if (this.slotRelease) { this.slotRelease(); this.slotRelease = null; }
+        if (this.slotRelease && !this.rest.resting) { this.slotRelease(); this.slotRelease = null; } // else see ensureLoaded
         this.rejectAllPending(new Error(`Worker exited with code ${code}`));
       });
 
@@ -510,8 +510,8 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
   }
 
   /**
-   * The worker died by itself. Before the model was ready that is a broken file: no further worker is started for
-   * it. After that it says nothing about the model, and the next text starts a new one, unless that has now
+   * The worker died by itself. Before the model was ever ready that is a broken file: no further worker is started
+   * for it. After that, also on its way back from a rest, it says nothing about the model, and the next text starts a new one, unless that has now
    * happened three times in a row without a vector between. (Asked after `loaded` was cleared, every death
    * counted as a failed load: one error ended on-device search until a restart, and the app said its files are
    * missing and asked to be installed again, 2026-12-25.)
@@ -519,7 +519,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
   private noteWorkerDeath(message: string): void {
     this.deathsInARow += 1;
     if (this.nonRecoverableLoadError) return;
-    if (!this.loaded || this.deathsInARow >= MAX_WORKER_DEATHS_IN_A_ROW) this.latchNonRecoverableLoadError(message);
+    if ((!this.loaded && !this.rest.resting) || this.deathsInARow >= MAX_WORKER_DEATHS_IN_A_ROW) this.latchNonRecoverableLoadError(message);
   }
 
   /**
@@ -653,9 +653,16 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
         this.slotRelease = releaseSlot;
         this.rest.used();
       } catch (e) {
-        this.rest.stop();
-        this.slotRelease = null;
-        releaseSlot();
+        if (this.rest.failed(this.nonRecoverableLoadError !== null)) {
+          // On its way back: its place is kept, and the next question starts a new process.
+          this.slotRelease = releaseSlot;
+          const left = this.worker;
+          this.worker = null;
+          if (left) void retireOnnxWorkerAndWait(left, WORKER_EXIT_WAIT_MS);
+        } else {
+          this.slotRelease = null;
+          releaseSlot();
+        }
         throw e;
       }
     })();
