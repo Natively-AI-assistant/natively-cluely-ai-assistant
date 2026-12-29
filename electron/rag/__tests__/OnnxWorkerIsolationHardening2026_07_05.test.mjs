@@ -87,10 +87,9 @@ describe('worker isolation — source guards', () => {
     assert.match(src, /session_options:\s*getBoundedOnnxSessionOptions\(\)/);
   });
 
-  test('LocalReranker delegates to worker_threads.Worker (no direct AutoModel/AutoTokenizer calls)', () => {
+  test('LocalReranker delegates to a worker (no direct AutoModel/AutoTokenizer calls)', () => {
     const src = read('electron/rag/LocalReranker.ts');
-    assert.match(src, /import\s*\{\s*Worker\s*\}\s*from\s*'worker_threads'/, 'must import Worker');
-    assert.match(src, /new Worker\(/, 'must construct a Worker instance');
+    assert.match(src, /spawnModelWorker\(this\.getWorkerPath\(\)/, 'must start a model worker');
     assert.doesNotMatch(
       src,
       /AutoModelForSequenceClassification\.from_pretrained/,

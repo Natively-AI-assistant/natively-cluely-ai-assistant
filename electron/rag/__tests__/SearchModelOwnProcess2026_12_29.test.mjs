@@ -5,6 +5,8 @@
 // second time. What the engine took does not come back from a thread, and it stayed for 15 minutes in any case. A
 // process gives everything back when it ends, and the next question has the model again in 0.4 s.
 //
+// The built-in reranker is the same: 20 of its 120 MB came back from its thread.
+//
 // The classes are the compiled ones; the process, the thread and the clock are stand-ins. No platform branch: the same
 // code starts the process on macOS and Windows (utils/modelWorkerHost.ts).
 //
@@ -29,7 +31,9 @@ const processes = [], threads = [];
 /** Set to hold an answer back until it is called. */
 let hold = null;
 const answer = (msg, say) => {
-  const now = () => say(msg.type === 'embed'
+  const now = () => say(msg.type === 'rerank'
+    ? { type: 'result', requestId: msg.requestId, scores: msg.passages.map((_, i) => i) }
+    : msg.type === 'embed'
     ? { type: 'result', requestId: msg.requestId, vectors: msg.texts.map(() => new Array(msg.dimensions).fill(0.1)) }
     : { type: 'ready', requestId: msg.requestId });
   if (hold && msg.type === 'embed') hold.push(now); else setImmediate(now);
@@ -54,6 +58,9 @@ Module._load = function (request, ...rest) {
 };
 const require = createRequire(import.meta.url);
 const { LocalEmbeddingProvider } = require(path.join(ROOT, 'dist-electron/electron/rag/providers/LocalEmbeddingProvider.js'));
+const { getLocalReranker } = require(path.join(ROOT, 'dist-electron/electron/rag/LocalReranker.js'));
+const { setMeetingProbe, wakeRestingModels, spawnModelWorker, SEARCH_WORKER, __resetModelWorkerHostForTests } = require(path.join(ROOT, 'dist-electron/electron/utils/modelWorkerHost.js'));
+const { acquireOnnxSlot, describeOnnxGate } = require(path.join(ROOT, 'dist-electron/electron/utils/onnxThreadConfig.js'));
 
 const MIN = 60_000;
 /** Time passes in steps: a timer set by a timer counts from when that one ran. */
@@ -65,7 +72,7 @@ beforeEach(() => {
   processes.length = 0; threads.length = 0; hold = null; says = [];
   for (const k of ['log', 'warn', 'error']) console[k] = (...a) => says.push(a.join(' '));
   mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  LocalEmbeddingProvider.meetingRuns = () => false;
+  setMeetingProbe?.(() => false);
   provider = new LocalEmbeddingProvider();
 });
 afterEach(async () => { hold = null; const end = provider.dispose(); await settle(); await end; mock.timers.reset(); Object.assign(console, real); });
@@ -110,7 +117,7 @@ describe('the bundled search model', () => {
   });
 
   test('stays fifteen minutes during a meeting', async () => {
-    LocalEmbeddingProvider.meetingRuns = () => true;
+    setMeetingProbe(() => true);
     await provider.embed('a');
     pass(14 * MIN + 59_000); await settle();
     assert.equal(processes[0].killed, 0);
@@ -119,19 +126,19 @@ describe('the bundled search model', () => {
   });
 
   test('goes five minutes after a meeting that kept it', async () => {
-    let meeting = true; LocalEmbeddingProvider.meetingRuns = () => meeting;
+    let meeting = true; setMeetingProbe(() => meeting);
     await provider.embed('a');
     pass(7 * MIN); meeting = false; pass(3 * MIN); await settle();
     assert.equal(processes[0].killed, 1, 'looked at again every five minutes');
   });
 
   test('comes back when a meeting starts, but is not loaded for it when it never was', async () => {
-    provider.wake(); await settle();
+    wakeRestingModels(); await settle();
     assert.equal(processes.length, 0, 'not needed in this run so far');
     await provider.embed('a');
-    provider.wake(); await settle(); assert.equal(processes.length, 1, 'it is there');
+    wakeRestingModels(); await settle(); assert.equal(processes.length, 1, 'it is there');
     pass(5 * MIN); await settle();
-    provider.wake(); await settle();
+    wakeRestingModels(); await settle();
     assert.deepEqual(processes[1].asked, ['init']);
     pass(5 * MIN); await settle();
     assert.equal(processes[1].killed, 1, 'and goes again when nobody asks');
@@ -150,7 +157,6 @@ describe('the bundled search model', () => {
   test('a question while it rests does not wait for a place among the models', async () => {
     await provider.embed('a');
     pass(5 * MIN); await settle();
-    const { acquireOnnxSlot } = require(path.join(ROOT, 'dist-electron/electron/utils/onnxThreadConfig.js'));
     const other = await acquireOnnxSlot('normal'); let second = null; void acquireOnnxSlot('normal').then((r) => { second = r; });
     await settle(); assert.equal(second, null, 'its place is kept, as it always was');
     assert.equal((await provider.embedQuery('b')).length, 384);
@@ -160,11 +166,47 @@ describe('the bundled search model', () => {
   test('a replaced provider that rests gives its place back and starts nothing', async () => {
     await provider.embed('a');
     pass(5 * MIN); await settle();
-    const { describeOnnxGate } = require(path.join(ROOT, 'dist-electron/electron/utils/onnxThreadConfig.js'));
     const held = describeOnnxGate(); await provider.dispose();
     assert.notEqual(describeOnnxGate(), held);
     assert.equal(provider.isLoaded(), false);
     assert.equal(processes.length, 1);
+  });
+});
+
+describe('the built-in reranker', () => {
+  const rank = async () => (await getLocalReranker().rerank('which gate', ['gate 5', 'the weather', 'gate 7']))?.map((r) => r.index);
+  afterEach(async () => { getLocalReranker().dispose(); for (let i = 0; i < 3; i++) await settle(); });
+
+  test('has a process of its own, which ends when unused and is back for the next question', async () => {
+    assert.deepEqual(await rank(), [2, 1, 0]);
+    assert.deepEqual([processes.length, threads.length], [1, 0]);
+    assert.deepEqual([processes[0].options.serviceName, path.basename(processes[0].script)], ['Natively Search', 'localRerankerWorker.js']);
+    pass(4 * MIN); await rank(); pass(4 * MIN); await settle();
+    assert.equal(processes[0].killed, 0);
+    pass(1 * MIN); await settle();
+    assert.equal(processes[0].killed, 1);
+    assert.equal(getLocalReranker().isLoaded(), true);
+    assert.deepEqual(await rank(), [2, 1, 0]);
+    assert.deepEqual(processes[1].asked, ['init', 'rerank']);
+  });
+
+  test('an old process that ends late does not take the new one with it', async () => {
+    await rank(); const kill = Child.prototype.kill; let end; Child.prototype.kill = function () { this.killed += 1; end = () => this.emit('exit', 0); return true; };
+    try { pass(5 * MIN); await settle(); } finally { Child.prototype.kill = kill; }
+    assert.deepEqual(await rank(), [2, 1, 0]);
+    end(); await settle();
+    assert.deepEqual(await rank(), [2, 1, 0]);
+    assert.equal(processes.length, 2);
+  });
+
+  test('keeps its place while it rests, gives it back when another model is chosen, and is back at a meeting', async () => {
+    const free = describeOnnxGate(); await rank(); const held = describeOnnxGate(); assert.notEqual(held, free);
+    pass(5 * MIN); await settle(); assert.equal(describeOnnxGate(), held);
+    wakeRestingModels(); await settle();
+    assert.deepEqual(processes[1].asked, ['init']);
+    pass(5 * MIN); await settle(); getLocalReranker().dispose('model changed'); await settle();
+    assert.equal(describeOnnxGate(), free);
+    wakeRestingModels(); await settle(); assert.equal(processes.length, 2, 'nothing to bring back');
   });
 });
 
@@ -208,7 +250,6 @@ describe('what stays as it was', () => {
 
   test('a computer that does not start the process gets the thread, and keeps it', async () => {
     const blocked = () => { const c = new EventEmitter(); c.kill = () => true; c.postMessage = () => {}; setImmediate(() => c.emit('exit', 1)); return c; };
-    const { spawnModelWorker, SEARCH_WORKER, __resetModelWorkerHostForTests } = require(path.join(ROOT, 'dist-electron/electron/utils/modelWorkerHost.js'));
     const w = spawnModelWorker('/app/localEmbeddingWorker.js', { ...SEARCH_WORKER, fork: blocked, log: () => {} });
     await settle();
     try {
@@ -221,8 +262,8 @@ describe('what stays as it was', () => {
     } finally { __resetModelWorkerHostForTests(); }
   });
 
-  test('the worker listens in either place and says hello last', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'electron/rag/providers/localEmbeddingWorker.ts'), 'utf8');
+  for (const file of ['providers/localEmbeddingWorker.ts', 'localRerankerWorker.ts']) test(`${file} listens in either place and says hello last`, () => {
+    const src = fs.readFileSync(path.join(ROOT, 'electron/rag', file), 'utf8');
     assert.match(src, /hostPortFor\(threadPort, process as \{ parentPort\?: any \}\);\s*(?:\/\/[^\n]*\n)*endOnUncaughtError\(parentPort\);/);
     assert.match(src.trimEnd(), /announceToHost\(parentPort\);$/);
   });

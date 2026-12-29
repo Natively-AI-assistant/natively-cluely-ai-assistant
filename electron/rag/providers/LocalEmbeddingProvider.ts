@@ -25,8 +25,7 @@ import { app } from 'electron';
 import { IEmbeddingProvider } from './IEmbeddingProvider';
 import { embeddingSpaceKey } from '../embeddingSpace';
 import { acquireOnnxSlot, acquireOnnxSlotWithin, checkMemoryForOnnxSession, describeModelMemoryShortfall } from '../../utils/onnxThreadConfig';
-import { SEARCH_WORKER, spawnModelWorker, type ProcessWorker } from '../../utils/modelWorkerHost';
-import { MODEL_UNUSED_MS } from '../../utils/workerMemory';
+import { ModelRest, SEARCH_WORKER, spawnModelWorker } from '../../utils/modelWorkerHost';
 import { MAX_WORKER_DEATHS_IN_A_ROW, retireOnnxWorkerAndWait, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
 import {
     clearLoadSentinel as clearOnnxLoadSentinel,
@@ -44,17 +43,6 @@ import { resolveEmbeddingExperiment, experimentSpaceModelId } from '../embedding
 
 const WORKER_INIT_TIMEOUT_MS = 60_000; // model load (cold disk read + ORT session init)
 const WORKER_EMBED_TIMEOUT_MS = 30_000; // a single embed()/embedBatch() call
-
-/**
- * How long the bundled model stays in memory when nobody asks. Its process ends
- * then and gives everything back; the next text starts it again in 0.4 s. During
- * a meeting it stays MODEL_UNUSED_MS, as long as every other model.
- *
- * 2026-12-29, macOS: 129 MB in the main program before the model was loaded in
- * a thread there, 375 with it, 230 after the thread had gone, 267 after the
- * second time.
- */
-export const SEARCH_MODEL_UNUSED_MS = 5 * 60_000;
 
 /** Process-local poison flag: set by the cold-start consume path to tell the
  *  ensureLoaded + embed paths to fast-fail this launch. Mirrors
@@ -141,12 +129,20 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
   private loadingPromise: Promise<void> | null = null; // prevents concurrent init races
   private loaded = false;
   private slotRelease: (() => void) | null = null;
-  /** Its process was ended because nobody asked. It counts as loaded and keeps its slot: the next text has it back. */
-  private resting = false;
-  private unusedTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastUsed = 0;
-  /** Whether a meeting runs now (RAGManager). The model then stays loaded for longer. */
-  static meetingRuns: () => boolean = () => false;
+  /** Ends the process when nobody asks. The model then still counts as loaded and keeps its slot: the next text has it back. */
+  private readonly rest = new ModelRest({
+    worker: () => (this.loaded ? this.worker : null),
+    busy: () => this.pendingRequests.size > 0,
+    end: (worker: Worker) => {
+      console.log('[LocalEmbeddingProvider] Not used for a while: the search model leaves the memory until the next question.');
+      this.worker = null;
+      this.loaded = false;
+      void retireOnnxWorkerAndWait(worker, WORKER_EXIT_WAIT_MS);
+    },
+    wake: () => {
+      this.ensureLoaded().catch((e) => console.warn('[LocalEmbeddingProvider] The search model did not come back:', e?.message ?? e));
+    },
+  });
   private lastWorkerStatus: LocalWorkerStatus | null = null;
   private nonRecoverableLoadError: Error | null = null;
   /** Deaths of a worker whose model was ready, since the last vector. */
@@ -368,8 +364,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
     const worker = this.worker;
     this.worker = null;          // new work resolves against the new config
     this.loadingPromise = null;
-    this.stopUnusedTimer();
-    if (this.resting) { this.resting = false; this.loaded = false; }
+    this.rest.stop();
 
     // slotRelease is NOT called here. The slot must be held until the worker
     // actually finishes draining — releasing it early would let a replacement
@@ -459,52 +454,6 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
     if (gone) { release(); return; }
     console.warn('[LocalEmbeddingProvider] A retired worker is still running a native call; its ONNX slot is released when it exits.');
     worker.once('exit', release);
-  }
-
-  private stopUnusedTimer(): void {
-    if (this.unusedTimer) clearTimeout(this.unusedTimer);
-    this.unusedTimer = null;
-  }
-
-  /** The model was used now: the wait starts over. */
-  private used(): void {
-    this.lastUsed = Date.now();
-    this.watchUnused();
-  }
-
-  private watchUnused(): void {
-    this.stopUnusedTimer();
-    const timer = setTimeout(() => {
-      if (this.unusedTimer !== timer) return;
-      this.unusedTimer = null;
-      const limit = LocalEmbeddingProvider.meetingRuns() ? MODEL_UNUSED_MS : SEARCH_MODEL_UNUSED_MS;
-      if (this.pendingRequests.size > 0 || Date.now() - this.lastUsed < limit) this.watchUnused();
-      else this.rest();
-    }, SEARCH_MODEL_UNUSED_MS);
-    timer.unref?.();
-    this.unusedTimer = timer;
-  }
-
-  /**
-   * Ends the model's process. Only a process: a thread keeps most of what the
-   * engine took, so there the worker unloads the model itself, after
-   * MODEL_UNUSED_MS.
-   */
-  private rest(): void {
-    const worker = this.worker;
-    if (!worker || !this.loaded || this.closingForQuit) return;
-    if ((worker as unknown as ProcessWorker).host !== 'process') return;
-    console.log('[LocalEmbeddingProvider] Not used for a while: the search model leaves the memory until the next question.');
-    this.worker = null;
-    this.loaded = false;
-    this.resting = true;
-    void retireOnnxWorkerAndWait(worker, WORKER_EXIT_WAIT_MS);
-  }
-
-  /** A meeting starts: a model that rests is brought back now, so that its first question does not wait. */
-  wake(): void {
-    if (!this.resting || this.closingForQuit) return;
-    this.ensureLoaded().then(() => this.used(), (e) => console.warn('[LocalEmbeddingProvider] The search model did not come back:', e?.message ?? e));
   }
 
   private rejectAllPending(err: Error): void {
@@ -639,7 +588,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
    * retrieval instead of stalling a live query.
    */
   isLoaded(): boolean {
-    return this.loaded || this.resting;
+    return this.loaded || this.rest.resting;
   }
 
   private async ensureLoaded(): Promise<void> {
@@ -668,7 +617,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
     // One that rests was loaded before: it comes back without asking, as it did
     // when its own thread unloaded it.
     const memory = checkMemoryForOnnxSession(this.extraMemoryHeadroomGB);
-    if (!memory.ok && !this.resting) {
+    if (!memory.ok && !this.rest.resting) {
       throw new Error(
         `insufficient available memory (${describeModelMemoryShortfall(memory)} for ${this.hfModelId}, measured by ${memory.source}) — skipping local embedder load`,
       );
@@ -701,11 +650,10 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
           WORKER_INIT_TIMEOUT_MS,
         );
         this.loaded = true;
-        this.resting = false;
         this.slotRelease = releaseSlot;
-        this.used();
+        this.rest.used();
       } catch (e) {
-        this.resting = false;
+        this.rest.stop();
         this.slotRelease = null;
         releaseSlot();
         throw e;
@@ -766,7 +714,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
 
   private async embedRawOnce(texts: string[]): Promise<number[][]> {
     await this.ensureLoaded();
-    this.used();
+    this.rest.used();
     const result = await this.postToWorker<{ vectors: number[][]; dimensions?: number }>(
       {
         type: 'embed',
@@ -816,7 +764,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
    */
   async shutdownForQuit(maxWaitMs: number): Promise<'idle' | 'drained' | 'timed-out'> {
     this.closingForQuit = true;
-    this.stopUnusedTimer();
+    this.rest.stop();
     const worker = this.worker;
     if (!worker) return 'idle';
     const hadWork = this.pendingRequests.size > 0;
