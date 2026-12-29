@@ -9,6 +9,7 @@ import { DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS, SCREEN_POSE_CALM_MS, SCREEN_SETTLE_MS
 import { drawnHere } from "./lib/drawnHere"
 import { paletteFirst } from "./lib/paletteFirst"
 import palettePhoto from "./assets/demo-video-thumbnail.jpg"
+import paletteFilm from "./assets/help/model-dark.webm"
 import palettePicture from "./components/icon.png"
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
@@ -297,7 +298,7 @@ const App: React.FC = () => {
     };
     // The very first start on a Mac: every effect of the app in one picture, before all this.
     return paletteFirst(drawScreen, {
-      mac: isMac, drawn: drawnHere, pictures: { photo: palettePhoto, picture: palettePicture },
+      mac: isMac, drawn: drawnHere, pictures: { photo: palettePhoto, picture: palettePicture, film: paletteFilm },
       layer: screen === 'main' ? launcherLayerRef.current : welcomeDrawnRef.current,
       load: () => import('./lib/effectPalette'), wait: { capMs: DRAWN_CAP_MS, busyCapMs: SCREEN_BUSY_CAP_MS, settleMs: SCREEN_SETTLE_MS },
     });

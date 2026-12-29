@@ -18,7 +18,7 @@ const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: tru
 walk(path.join(ROOT, 'src')); if (fs.existsSync(path.join(ROOT, 'premium/src'))) walk(path.join(ROOT, 'premium/src'));
 const ui = files.map((f) => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')).join('\n');
 const all = (re) => new Set([...ui.matchAll(re)].map((m) => m[1]));
-const markup = paletteMarkup({ photo: 'photo.jpg', picture: 'picture.png' });
+const markup = paletteMarkup({ photo: 'photo.jpg', picture: 'picture.png', film: 'film.webm' });
 const source = fs.readFileSync(path.resolve(import.meta.dirname, '../effectPalette.ts'), 'utf8');
 
 test('every blend mode of the interface is in the palette', () => {
@@ -243,4 +243,24 @@ test('a glow that fades in a round frame while the page around it slides', () =>
 // a pixel, not yet opaque, needs a program of its own. 131 ms, in every second run (29 Dec).
 test('the last step of a block that sharpens as it arrives, and the one before', () => {
   for (const y of ['0.001', '0.1']) assert.match(markup, new RegExp(`opacity:\\.5;transform:translateY\\(${y}px\\);filter:blur\\(\\.005px\\)`), `${y} px from its place`);
+});
+
+// Found on 29 Dec on the first visit to Setup & Help (22 pictures missed) and to Connectors (9).
+test('a film: in a round frame, over its corner, and clear of any, each full and half transparent', () => {
+  const films = [...markup.matchAll(/<video [^>]*src="film\.webm"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(films.length, 3);
+  const own = markup.split(/(?=<(?:div|canvas)[^>]*contain:strict)/).at(-1);
+  assert.equal((own.match(/<video/g) ?? []).length, 3, 'last, over the rest: a film that is covered is not drawn');
+  assert.match(own, /^<div style="[^"]*opacity:\.99"/, 'put together on its own: outside of that a full film is drawn by no program');
+  for (const film of films) { assert.match(film, /preload="auto"/); assert.match(film, /muted/); assert.doesNotMatch(film, /autoplay/); }
+  assert.match(source, /for \(const film of palette\.querySelectorAll\('video'\)\) film\.style\.opacity = turn \? '\.5' : '1';/);
+  assert.match(source, /film\.removeAttribute\('src'\); film\.load\(\);/, 'its decoder goes with it');
+  assert.match(fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8'), /film: paletteFilm/);
+  assert.doesNotMatch(paletteMarkup({ photo: 'photo.jpg', picture: 'picture.png' }), /<video/, 'without one it is left out');
+});
+
+test('a logo with long gradients: up to 8 stops in a round shape, and more than that in one with a dent', () => {
+  const stops = Object.fromEntries([...markup.matchAll(/<linearGradient id="(fx-\w)">(.*?)<\/linearGradient>/g)].map(([, id, inside]) => [id, inside.match(/<stop/g).length]));
+  assert.ok(stops['fx-m'] > 4 && stops['fx-m'] <= 8 && stops['fx-w'] > 8, JSON.stringify(stops));
+  assert.equal([...markup.matchAll(/<svg width="14" height="14"[^>]*><path fill="url\(#fx-m\)" [^>]*\/><path fill="url\(#fx-w\)" [^>]*\/><\/svg>/g)].length, 3, 'drawn first, drawn once more, and in the picture of a card');
 });
