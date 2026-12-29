@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import * as publisher from '../publish-github-release.mjs';
+import { renderCask } from '../render-homebrew-cask.mjs';
 import { renderMacUpdateManifest } from '../write-mac-update-manifest.mjs';
 
 const SCRIPTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -159,4 +160,13 @@ test('release-gate stops a version that nobody tagged', (t) => {
 test('release-gate reads tags written with a capital V', (t) => {
   assert.equal(gate(t, '3.3.3', ['v3.3.1', 'V3.3.3']), null);
   assert.match(gate(t, '3.9.0', ['v3.9.0', 'V3.10.0']) ?? 'passes', /3\.9\.0 is BELOW the latest tag v3\.10\.0/);
+});
+
+// 2026-12-29: it took createRequire from node:url, where it is not, and ended at its first line
+// (the workflow's log for 3.3.3). Importing it here is most of the test.
+test('render-homebrew-cask loads, and names both DMGs of a release with their hashes', () => {
+  const cask = renderCask({ tag: 'v9.9.9', version: '9.9.9', sha: { arm: 'a'.repeat(64), intel: 'b'.repeat(64) } });
+  assert.match(cask, /version "9\.9\.9"/);
+  assert.match(cask, /releases\/download\/v#\{version\}\/Natively-#\{version\}#\{arch\}\.dmg/);
+  assert.ok(cask.includes('a'.repeat(64)) && cask.includes('b'.repeat(64)));
 });
