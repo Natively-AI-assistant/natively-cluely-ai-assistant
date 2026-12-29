@@ -195,8 +195,9 @@ for (const [platform, early] of [['win32', true], ['darwin', false]]) {
       app.screenshotPictureTaken(session, platform);
       app.screenshotPictureTaken(session, platform);
       assert.equal(overlay.visible, early, 'while the picture is saved');
+      assert.equal(app.areWindowsAwayForScreenshot(), !early, 'the mirror guard may look at them again');
     });
-    assert.deepEqual([overlay.visible, shows], [true, 1]);
+    assert.deepEqual([overlay.visible, shows, app.areWindowsAwayForScreenshot()], [true, 1, false]);
   });
 }
 
