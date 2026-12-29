@@ -194,6 +194,8 @@ function layers({ picture }: Pictures): Cell[] {
   out.push([layer('inset:2px;transform:translateY(0.0002px);opacity:.5'), 32, 16]);
   // The same while it fades: the results of the search field. And one of its rows, plain and growing.
   out.push([layer(round, layer(`${round}inset:2px;`, layer('inset:5px 0 0 0;transform:translateY(-0.0002px);opacity:.5'))), 32, 16], [layer(round, layer(`transform:scale(.97);${OVER}`, PLAIN)), 20, 12]);
+  // A block that sharpens as it arrives, a hair before its place and a step before that.
+  for (const y of [0.001, 0.1]) out.push([layer(`will-change:transform,opacity,filter;opacity:.5;transform:translateY(${y}px);filter:blur(.005px)`), 32, 16]);
   // The glow in the banner while the page around it slides and fades.
   out.push([clipped(layer(`will-change:transform,opacity,filter;${OVER}${turned}opacity:.5;filter:blur(1px)`)), 20, 12]);
   // The refracting glass over notes and in the guide (GlassSurface.tsx).
