@@ -6,6 +6,7 @@ import { setVisibleOnAllWorkspacesKeepingDock } from "./utils/macDockPolicy"
 import { WindowReadiness } from "./utils/windowReadiness"
 import { revivePages } from "./utils/rendererLiveness"
 import { DEV_SERVER_URL } from './devServerUrl';
+import { aroundPage, type SmallWindow } from './utils/smallWindowProcess';
 
 // Force production mode if running as packaged app — matches WindowHelper.ts's
 // isDev predicate. A stray NODE_ENV=development in a packaged launch's
@@ -19,6 +20,13 @@ const startUrl = isDev
 
 type WindowActivationOptions = {
     activate?: boolean
+}
+
+const POPUP_WEB_PREFERENCES: Electron.WebPreferences = {
+    nodeIntegration: false,
+    contextIsolation: true,
+    preload: path.join(__dirname, "preload.js"),
+    backgroundThrottling: false // Keep window ready even when hidden
 }
 
 export class SettingsWindowHelper {
@@ -81,11 +89,25 @@ export class SettingsWindowHelper {
      * Pre-create the settings window in the background (hidden) for faster first open.
      * Called when the overlay comes up (utils/overlayCompanions.ts).
      */
-    public preloadWindow(): void {
-        if (!this.settingsWindow || this.settingsWindow.isDestroyed()) {
+    public preloadWindow(page?: Electron.WebContents): void {
+        if (this.needsWindow()) {
             // Create window off-screen so it's ready but not visible
-            this.createWindow(-10000, -10000);
+            this.createWindow(-10000, -10000, page);
         }
+    }
+
+    /** The same, for the page process the small windows share (utils/smallWindowProcess.ts). */
+    public ahead(): SmallWindow {
+        return {
+            name: 'settings',
+            webPreferences: POPUP_WEB_PREFERENCES,
+            needed: () => this.needsWindow(),
+            build: (page) => this.preloadWindow(page),
+        };
+    }
+
+    private needsWindow(): boolean {
+        return !this.settingsWindow || this.settingsWindow.isDestroyed();
     }
 
     public setWindowHelper(wh: WindowHelper): void {
@@ -244,7 +266,7 @@ export class SettingsWindowHelper {
     }
 
     // Always hidden: showWindow() shows it once it is ready.
-    private createWindow(x?: number, y?: number): void {
+    private createWindow(x?: number, y?: number, page?: Electron.WebContents): void {
         const isMac = process.platform === 'darwin';
         const windowSettings: Electron.BrowserWindowConstructorOptions = {
             width: 180, // Match React component width (SettingsPopup.tsx)
@@ -258,12 +280,7 @@ export class SettingsWindowHelper {
             backgroundColor: "#00000000",
             show: false,
             skipTaskbar: true,
-            webPreferences: {
-                nodeIntegration: false,
-                contextIsolation: true,
-                preload: path.join(__dirname, "preload.js"),
-                backgroundThrottling: false // Keep window ready even when hidden
-            },
+            webPreferences: POPUP_WEB_PREFERENCES,
             // ROUND 3 FIX: type: 'panel' is what makes this an NSPanel rather
             // than a regular NSWindow. WITHOUT it, the becomesKeyOnlyIfNeeded
             // and _setPreventsActivation: SPI calls in applyStealthToWindow
@@ -280,7 +297,7 @@ export class SettingsWindowHelper {
             windowSettings.y = Math.round(y)
         }
 
-        this.settingsWindow = new BrowserWindow(windowSettings)
+        this.settingsWindow = new BrowserWindow(aroundPage(windowSettings, page))
         // showWindow() parents this window to the launcher or overlay, and
         // Electron closes child windows with their parent (both macOS and
         // Windows). Drop the reference when that happens so every later call

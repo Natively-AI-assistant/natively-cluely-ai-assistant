@@ -345,7 +345,8 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     // The hook's whole body: since 2026-12-02 the window-open handler and the
     // will-navigate guard both hand links to one sendLinkOutside below them.
     const block = src.slice(a, src.indexOf("app.on('browser-window-created'", a));
-    assert.match(block, /setWindowOpenHandler\(\(\{ url \}\) => \{\s*sendLinkOutside\(url, 'window\.open'\);\s*return \{ action: 'deny' \};/);
+    // Before it only the app's own small windows (2026-12-29): a one-time name, about:blank, never a link.
+    assert.match(block, /setWindowOpenHandler\(\(details\) => \{[\s\S]{0,400}if \(small\) return small;\s*sendLinkOutside\(details\.url, 'window\.open'\);\s*return \{ action: 'deny' \};/);
     assert.match(block, /event\.preventDefault\(\);\s*sendLinkOutside\(url, 'navigation'\);/);
     assert.match(block, /if \(shouldOpenExternally\(url\)\) \{/);
     assert.match(block, /funnelTelemetry\.openOutgoing\(url, 'other', open\)/);
