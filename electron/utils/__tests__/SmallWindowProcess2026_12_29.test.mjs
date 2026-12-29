@@ -105,6 +105,24 @@ for (const [when, options] of [['while it is being asked', { throws: true }], ['
   });
 }
 
+// 3.3.5 on Windows, 2026-12-30: 5 of 80 quits. Electron had told every window to close, the pill was not gone
+// yet, and the window built then kept the app running: nothing on the screen, its database closed.
+for (const [when, pillOptions, ms] of [['before the pill has answered', { hangs: true }, 0], ['while the blank page loads', {}, 0], ['before the wait is over', { blank: 'never' }, 10]]) {
+  test(`the app quits ${when} and the pill is still there: no window is built, and no page stays`, async () => {
+    let quitting = false; const { p, s } = setup(pillOptions, { quitting: () => quitting }); const w = small();
+    s.open(w.spec); await tick(ms); quitting = true; await tick(80);
+    assert.deepEqual(w.built, []); assert.ok(p.contents.pages.every((page) => page.closed));
+  });
+}
+
+test('the app is quitting already: nothing is asked, nothing is built, and a page asked for before is refused', async () => {
+  let quitting = true; const { p, s } = setup({}, { quitting: () => quitting }); const w = small();
+  s.open(w.spec); await tick(); assert.equal(p.asked.length, 0); assert.deepEqual(w.built, []);
+  quitting = false; const late = setup({ hangs: true }, { quitting: () => quitting }); late.s.open(w.spec); quitting = true;
+  const [, frameName] = /, "([^"]*)"\)/.exec(late.p.asked[0].code);
+  assert.deepEqual(late.s.answer(late.p.contents, { url: 'about:blank', frameName }), { action: 'deny' });
+});
+
 test('clicked while the blank page loads: the window built for the click stays the only one, the page is closed', async () => {
   const { p, s } = setup(); const w = small(); s.open(w.spec); await tick(); assert.equal(p.contents.pages.length, 1);
   w.spec.build(); // the click
