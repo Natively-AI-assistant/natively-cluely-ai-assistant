@@ -45,7 +45,10 @@ const svgUrl = (inside: string) => `url('data:image/svg+xml,${encodeURIComponent
 const NOISE = svgUrl('<filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".8"/></filter><rect width="24" height="16" filter="url(#n)"/>');
 const GREY_NOISE = svgUrl('<filter id="g"><feTurbulence type="fractalNoise" baseFrequency=".8"/><feColorMatrix type="saturate" values="0"/></filter><rect width="24" height="16" filter="url(#g)"/>');
 const STOPS = '<stop stop-color="#89a"/><stop offset="1" stop-color="#345"/>', STOPS_8 = '<stop stop-color="#89a"/><stop offset=".2" stop-color="#789"/><stop offset=".4" stop-color="#678"/><stop offset=".6" stop-color="#567"/><stop offset="1" stop-color="#345"/>';
+const STOPS_10 = Array.from({ length: 10 }, (_, i) => `<stop offset="${i / 10}" stop-color="#${3 + i % 5}${4 + i % 5}${5 + i % 5}"/>`).join('');
 const DRAWN = svgUrl(`<defs><radialGradient id="r">${STOPS}</radialGradient><linearGradient id="l">${STOPS}</linearGradient><linearGradient id="m">${STOPS_8}</linearGradient></defs><rect width="24" height="16" fill="url(#r)"/><rect width="20" height="12" rx="5" fill="url(#r)" opacity=".5"/><rect width="16" height="9" rx="4" fill="url(#l)"/><rect width="12" height="8" rx="3" fill="url(#m)"/>`);
+/** A logo in long gradients (Gmail's): a round shape, and one with a dent, which is filled in two steps. */
+const LOGO = '<svg width="14" height="14" viewBox="0 0 24 24"><path fill="url(#fx-m)" d="M14 2h8v14a4 4 0 0 1-4 4h-4z"/><path fill="url(#fx-w)" d="M2 4q2-4 5 0l5 6 5-6q3-4 5 0L12 20z"/></svg>';
 const ROUND = 'border-radius:5px;';
 
 const box = (style: string, inside = '') => `<i style="${style}">${inside}</i>`;
@@ -110,7 +113,7 @@ function curved({ photo, picture }: Pictures): Cell[] {
     [band('rotate(3deg)'), 60, 30], [`<img src="${picture}" width="60" height="30" style="transform:translate(.3px,.4px)">`, 61, 31],
     [clipped(box(`${ROUND}background:${LINE};${OVER}`)), 60, 30], [clipped(box(`${image}${OVER}mix-blend-mode:overlay;opacity:.3`)), 60, 30],
     [box(`${ROUND}box-shadow:inset 0 2px 60px #000`), 60, 30], [GROUP_IN_TWO], [box(`${ROUND}background:${svgUrl('<rect width="24" height="16" fill="#89a"/>')} center/cover;opacity:.5`)],
-    [icon], [clipped(icon)], [text()], [clipped(text())],
+    [icon], [clipped(icon)], [LOGO], [text()], [clipped(text())],
     ...['background:#456;', `background:${LINE};`, image, `background:url(${photo}) 0/20px;`, tile(LINE)].flatMap((f): Cell[] => [[box(f)], [box(ROUND + f)]]),
     [box(`${ROUND}background:${SPOT}`)], [box(`${ROUND}background:${SPOT};opacity:.5`)], [box(`${ROUND}${image}opacity:.5`)], [box(`${image}opacity:.5`)], [box(`${ROUND}${tile(LINE)}opacity:.5`)],
     [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(`${ROUND}background:${SPOT};${OVER}`))], [clipped(box(`${ROUND}background:${SPOT};${OVER}opacity:.5`))], [clipped(box(`${ROUND}${image}${OVER}opacity:.5`))],
@@ -128,7 +131,7 @@ const WAVE = `M0 60${Array.from({ length: 60 }, (_, i) => `q3.3 ${i % 2 ? 40 : -
 const drawing = (inside: string) => `<svg style="position:absolute;inset:0" width="100%" height="100%" viewBox="0 0 400 300" preserveAspectRatio="none">${inside}</svg>`;
 const CLIPPED_WAVE = `<div style="position:absolute;inset:4px;border-radius:20px;overflow:hidden">${drawing(`<path d="${WAVE}" fill="#345"/><path d="${WAVE}" fill="url(#fx-l)"/>`)}</div>`;
 const HOLED = `<path fill-rule="evenodd" d="${WAVE}M60 90H340V250H60Z" fill="#345"/>`;
-const PATHS = drawing(`<defs><linearGradient id="fx-l">${STOPS}</linearGradient><linearGradient id="fx-m">${STOPS_8}</linearGradient></defs>`
+const PATHS = drawing(`<defs><linearGradient id="fx-l">${STOPS}</linearGradient><linearGradient id="fx-m">${STOPS_8}</linearGradient><linearGradient id="fx-w">${STOPS_10}</linearGradient></defs>`
   + '<path d="M0 0C120 300 280 -40 400 300" fill="none" stroke="#456" stroke-width="3"/><path d="M0 300C120 0 280 340 400 0" fill="none" stroke="url(#fx-l)" stroke-width="3"/>'
   + `<path d="${WAVE}" fill="#345"/><path d="${WAVE}" fill="url(#fx-l)"/><path d="${WAVE}" fill="url(#fx-m)"/>${HOLED}<path d="M200 10L390 290H10Z" fill="url(#fx-l)"/>`)
   + CLIPPED_WAVE;
@@ -144,7 +147,7 @@ const BEND_MAP = `data:image/svg+xml,${encodeURIComponent('<svg viewBox="0 0 60 
 function again({ photo, picture }: Pictures): Cell[] {
   const image = `background:url(${picture}) 0/20px;`;
   return [
-    ['<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/></svg>'], [text()], [box('background:#456')], [box(`${ROUND}background:#456`)],
+    ['<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/></svg>'], [LOGO], [text()], [box('background:#456')], [box(`${ROUND}background:#456`)],
     [box(`background:${LINE}`)], [box(`${ROUND}background:${LINE}`)], [box(`${ROUND}background:${SPOT}`)], [box(`${ROUND}background:${SPOT};opacity:.5`)], [clipped(box(`background:${SPOT};${OVER}`))],
     [clipped(box(FAINT_SPOT))], [box(`${ROUND}background:url(${photo}) 0/20px`)], [clipped(text('position:absolute;left:-3px;top:-3px'))],
     ['<svg width="20" height="12"><path d="M2 2L18 3L12 10Z" fill="url(#fx-l)"/><path d="M2 10q5 -8 14 -1" fill="none" stroke="url(#fx-l)" stroke-width="2"/></svg>'],
@@ -223,10 +226,24 @@ export interface Pictures {
   photo: string;
   /** Any picture with a transparent ground. */
   picture: string;
+  /** Any film: its first picture is drawn, it never plays. */
+  film?: string;
 }
 
 const SIZE = `width:${SHEET_PX.width}px;height:${SHEET_PX.height}px`;
 const SHEET = `position:absolute;left:0;top:0;${SIZE};contain:strict;will-change:transform;`;
+
+/**
+ * A film is laid down by Chromium itself, from its own planes: filling a round frame, over a corner of one, and clear
+ * of any. touch() makes it half transparent and full again. A sheet of their own, over the others, because a film that
+ * is covered is left out; and a faint one, so that it is put together on its own, as the launcher is: outside of that a
+ * full film goes to the screen by itself, by no program.
+ */
+function films(film: string): string {
+  const still = `<video src="${film}" preload="auto" muted playsinline style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:fill"></video>`;
+  const cells = [clipped(still), clipped(box(OVER, still)), still].map((inside, i) => `<div style="position:absolute;left:${270 + 42 * i}px;top:174px;width:32px;height:16px">${inside}</div>`);
+  return `<div style="${SHEET}opacity:.99">${cells.join('')}</div>`;
+}
 
 export function paletteMarkup(pictures: Pictures): string {
   const sheet = (inside: string) => `<div style="${SHEET}">${inside}</div>`;
@@ -241,7 +258,8 @@ export function paletteMarkup(pictures: Pictures): string {
     // Cards are drawn into a canvas as they lie on the page (cardPicture.ts), with a photo in round corners.
     // With a large curve in it all of a canvas is drawn with four samples, so there is one without.
     + canvas(`<img src="${pictures.photo}" width="40" height="24" style="border-radius:6px">${['exclude', 'intersect'].flatMap((how) => [LINE, LINE_8].map((g, i) => `<b style="position:absolute;left:${44 + 24 * i}px;top:0;width:20px;height:12px;${ROUND}background:#456;padding:1px;mask:${g},linear-gradient(#000 0 0) content-box;mask-composite:${how}"></b>`)).join('')}`)
-    + canvas(`<b style="position:absolute;width:40px;height:24px;border-radius:6px;background:url(${pictures.photo}) center/cover"></b><b style="position:absolute;left:50px;width:40px;height:24px;border-radius:6px;overflow:hidden"><b style="position:absolute;${OVER}border-radius:4px;background:url(${pictures.photo}) center/cover"></b></b><b style="position:absolute;left:100px;width:40px;height:24px;border-radius:6px;overflow:hidden"><b style="position:absolute;${OVER}background:${LINE}"></b></b>${drawing(`<path d="${WAVE}" fill="#345"/>`)}`)
+    + canvas(`<b style="position:absolute;width:40px;height:24px;border-radius:6px;background:url(${pictures.photo}) center/cover"></b><b style="position:absolute;left:50px;width:40px;height:24px;border-radius:6px;overflow:hidden"><b style="position:absolute;${OVER}border-radius:4px;background:url(${pictures.photo}) center/cover"></b></b><b style="position:absolute;left:100px;width:40px;height:24px;border-radius:6px;overflow:hidden"><b style="position:absolute;${OVER}background:${LINE}"></b></b><b style="position:absolute;left:150px">${LOGO}</b>${drawing(`<path d="${WAVE}" fill="#345"/>`)}`)
+    + (pictures.film ? films(pictures.film) : '')
     + '</div>';
 }
 
@@ -291,8 +309,8 @@ export function putUpPalette(pictures: Pictures, under: HTMLElement = document.b
   let turn = false, bent = false;
   return {
     // The canvas waits for the first of these as well: by then its pictures are there.
-    touch() { turn = !turn; (palette.querySelector('.fx-touch') as HTMLElement).style.background = turn ? '#235' : '#234'; drawCanvas(palette, turn); if (!bent) { bent = true; palette.querySelector('feImage')?.setAttribute('href', BEND_MAP); } },
-    remove: () => palette.remove(),
+    touch() { turn = !turn; (palette.querySelector('.fx-touch') as HTMLElement).style.background = turn ? '#235' : '#234'; for (const film of palette.querySelectorAll('video')) film.style.opacity = turn ? '.5' : '1'; drawCanvas(palette, turn); if (!bent) { bent = true; palette.querySelector('feImage')?.setAttribute('href', BEND_MAP); } },
+    remove() { for (const film of palette.querySelectorAll('video')) { film.removeAttribute('src'); film.load(); } palette.remove(); },
   };
 }
 
