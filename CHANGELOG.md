@@ -20,6 +20,7 @@ A lighter app: less memory in a meeting, quicker answers, lower cost with your o
 - **Screenshots on Windows** — 155 ms instead of 1,213, and the app stands still for 44 ms instead of 1,077 (medians of 20).
 - **Stop on Windows** — the main window no longer waits for the audio stream to close.
 - **Microphone list on Windows** — 2 ms instead of 0.2 seconds.
+- **Device lists** — Settings makes the microphone and speaker lists beside the app on macOS and Windows, so a sound device that is slow to answer no longer holds every window (10 to 12 s, three times, in one report from a Mac).
 - **First opening** — more kinds of drawing are built under the resting logo, so past meetings, search, the chat, Plans, Unlock Pro, Connections, Setup & Help and the light theme open without a stop. On an M4 with nothing built yet, 3.3.4 stopped 9 and 10 times after the logo had left, for up to 0.42 seconds; now not once in three starts. The logo leaves after about 8.1 seconds instead of 6.7, on the very first start only.
 - **End of a meeting** — the live search index is no longer brought up to date right before it is deleted.
 - **Holiday artwork** — the snow rests under Settings, Modes and Profile, and the offer card while another app is in front.
@@ -30,7 +31,7 @@ A lighter app: less memory in a meeting, quicker answers, lower cost with your o
 - **Settings on a new Mac** — with the microphone permission still undecided, listing the microphones asked macOS for it and the app stood still until the user had answered (8 to 177 s in four reports). The list no longer opens the devices: no question, and 1 ms instead of 99.
 - **Wrong speaker** — on a new microphone connection the other side's words out of the speakers were taken for the user's.
 - **Quit** — a helper process that the app itself ends no longer closes the database during the quit.
-- **Diagnostics** — a freeze report says whether the app was busy or waiting and names the call it was stuck in, an answer you stopped is no longer counted as an AI error, a microphone that stopped delivering has a code, and a report Chromium writes without a crash is not counted as one.
+- **Diagnostics** — a freeze report says whether the app was busy or waiting, names the call it was stuck in and where in the program files the main thread stood, and says whether the computer was in use, idle, locked or just awake; a crashed window or helper says how long it had lived, and the search process is named; an answer you stopped is no longer counted as an AI error, a microphone that stopped delivering has a code, and a report Chromium writes without a crash is not counted as one.
 - **Homebrew script** — starts again.
 
 ## [3.3.4] - 2026-12-29
