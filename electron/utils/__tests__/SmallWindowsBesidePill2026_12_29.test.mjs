@@ -177,6 +177,45 @@ for (const platform of ['darwin', 'win32']) {
   });
 }
 
+// ------------------------------------------------ the click beside an open menu
+for (const platform of ['darwin', 'win32']) {
+  function menu() {
+    const { WindowHelper } = loadHelper('WindowHelper.js', platform); const self = Object.create(WindowHelper.prototype); const opened = [];
+    const main = new FakeWindow({ width: 732, height: 300 }); main.visible = true;
+    Object.assign(self, { overlayWindow: main, pillWindow: null, toggleWindow: null, popoverCatcher: null, contentProtection: true, overlayPopoversOpen: new Set(['model']), appState: {}, smallWindows: { open: (spec) => opened.push(spec) } });
+    self.syncPopoverCatcher();
+    return { self, main, opened };
+  }
+  /** The blank page of the pill's process: runs what it is given, as the real one does. */
+  const blankPage = (works = true) => givenPage({ ran: [], executeJavaScript(code) { this.ran.push(code); return works ? Promise.resolve(1) : Promise.reject(new Error('gone')); } });
+
+  test(`${platform}: the window that waits for a click beside an open menu uses the pill's process, loads nothing and closes the menu`, async () => {
+    const { self, opened } = menu(); assert.equal(self.popoverCatcher, null); assert.equal(opened.length, 1);
+    const [spec] = opened; assert.equal(spec.name, 'popover-catcher'); assert.equal(spec.needed(), true);
+    const page = blankPage(); const before = created.length; spec.build(page); const catcher = self.popoverCatcher;
+    assert.equal(created.length, before + 1); assert.equal(catcher.options.webContents, page); assert.deepEqual(catcher.options.webPreferences, spec.webPreferences); assert.equal(spec.needed(), false);
+    assert.equal(catcher.options.focusable, false); assert.ok(catcher.isVisible(), 'the menu is open, so it comes up at once'); assert.ok(!catcher.calls.includes('loadURL')); assert.ok(catcher.calls.includes('setContentProtection'));
+    const heard = {}; let closed = 0; const body = { style: {} };
+    new Function('window', 'document', page.ran.join(';'))({ addEventListener: (type, f, capture) => { heard[type] = [f, capture]; }, electronAPI: { dismissOverlayPopovers: () => { closed++; } } }, { body });
+    heard.mousedown[0](); assert.equal(closed, 1); assert.equal(heard.mousedown[1], true); assert.match(body.style.cssText, /background:\s*transparent/);
+    self.syncPopoverCatcher(); assert.equal(opened.length, 1, 'there already: not asked for again');
+  });
+
+  test(`${platform}: closed again before it was there: it stays hidden`, () => {
+    const { self, opened } = menu(); self.overlayPopoversOpen.clear(); opened[0].build(blankPage()); assert.equal(self.popoverCatcher.isVisible(), false);
+  });
+
+  test(`${platform}: in a process of its own it loads its one line as before`, () => {
+    const { self, opened } = menu(); opened[0].build(); assert.ok(self.popoverCatcher.calls.includes('loadURL')); assert.equal('webContents' in self.popoverCatcher.options, false); assert.ok(self.popoverCatcher.isVisible());
+  });
+
+  test(`${platform}: its page is gone, or never heard the line: it does not stay to swallow clicks`, async () => {
+    const crash = menu(); const page = blankPage(); crash.opened[0].build(page); page.emit('render-process-gone', {}, { reason: 'crashed' }); await new Promise((r) => setTimeout(r, 10)); assert.equal(crash.self.popoverCatcher, null);
+    crash.self.syncPopoverCatcher(); assert.equal(crash.opened.length, 2, 'the next menu gets a new one');
+    const deaf = menu(); deaf.opened[0].build(blankPage(false)); await new Promise((r) => setTimeout(r, 10)); assert.equal(deaf.self.popoverCatcher, null);
+  });
+}
+
 test("the app's one window.open rule asks the small windows first and still denies the rest", () => {
   const main = readSource('electron/main.ts');
   const rule = main.slice(main.indexOf('contents.setWindowOpenHandler('), main.indexOf("contents.on('will-navigate'"));

@@ -23,7 +23,7 @@ import { raiseAboveOverlay } from './utils/overlayStackOrder';
 import { HOVER_PROBE_INTERVAL_MS, hoverProbePoint, shouldProbeHover } from './utils/overlayHoverProbe';
 import { setVisibleOnAllWorkspacesKeepingDock } from './utils/macDockPolicy';
 import { clearStaleHover } from './utils/overlayAuxHover';
-import { revivePages } from './utils/rendererLiveness';
+import { onRendererGone, revivePages } from './utils/rendererLiveness';
 import { OverlayPageLoads } from './utils/overlayPageLoads';
 import { resizeEnvelopeFor, OVERLAY_PANEL_INSET } from '../src/lib/overlayCustomSize.mjs';
 import { decideLauncherClose } from '../src/lib/launcherCloseDecision.mjs';
@@ -78,6 +78,18 @@ function traceOverlayResize(event: string, data: Record<string, unknown>): void 
 const startUrl = isDev
   ? DEV_SERVER_URL
   : `file://${path.join(__dirname, '../../dist/index.html')}`;
+
+// The window behind an open menu (createPopoverCatcher).
+const CATCHER_WEB_PREFERENCES: Electron.WebPreferences = {
+  nodeIntegration: false,
+  contextIsolation: true,
+  preload: path.join(__dirname, 'preload.js'),
+};
+const CATCHER_STYLE = 'margin:0;width:100vw;height:100vh;background:transparent';
+const CATCHER_LINE =
+  'window.addEventListener("mousedown",function(){' +
+  'window.electronAPI&&window.electronAPI.dismissOverlayPopovers&&window.electronAPI.dismissOverlayPopovers()' +
+  '},true)';
 
 export class WindowHelper {
   private launcherWindow: BrowserWindow | null = null;
@@ -1788,11 +1800,21 @@ export class WindowHelper {
       return;
     }
 
-    if (!this.popoverCatcher || this.popoverCatcher.isDestroyed()) {
-      this.createPopoverCatcher();
-    }
     const catcher = this.popoverCatcher;
-    if (!catcher || catcher.isDestroyed()) return;
+    if (!catcher || catcher.isDestroyed()) {
+      // In the pill's page process (utils/smallWindowProcess.ts), so some
+      // milliseconds later; it then comes through here again.
+      this.smallWindows.open({
+        name: 'popover-catcher',
+        webPreferences: CATCHER_WEB_PREFERENCES,
+        needed: () => !this.popoverCatcher || this.popoverCatcher.isDestroyed(),
+        build: (page) => {
+          this.createPopoverCatcher(page);
+          this.syncPopoverCatcher();
+        },
+      });
+      return;
+    }
 
     // Cover the FULL bounds of the display the overlay sits on (not just the
     // work area — a click on the Dock strip should also dismiss).
@@ -1819,9 +1841,9 @@ export class WindowHelper {
     }
   }
 
-  private createPopoverCatcher(): void {
+  private createPopoverCatcher(given?: Electron.WebContents): void {
     const isMac = process.platform === 'darwin';
-    this.popoverCatcher = new BrowserWindow({
+    const catcher = new BrowserWindow(aroundPage({
       width: 100,
       height: 100,
       show: false,
@@ -1836,37 +1858,44 @@ export class WindowHelper {
       movable: false,
       skipTaskbar: true,
       hasShadow: false,
-      webPreferences: {
-        nodeIntegration: false,
-        contextIsolation: true,
-        preload: path.join(__dirname, 'preload.js'),
-      },
+      webPreferences: CATCHER_WEB_PREFERENCES,
       ...(isMac ? { type: 'panel' as const } : {}),
-    });
-    this.popoverCatcher.setContentProtection(this.contentProtection);
+    }, given));
+    this.popoverCatcher = catcher;
+    catcher.setContentProtection(this.contentProtection);
     // Without it Windows takes the click away before the page sees it: the open
     // menu stayed, and nothing behind this window could be clicked.
-    deliverClicksUnactivated(this.popoverCatcher);
+    deliverClicksUnactivated(catcher);
     if (isMac) {
-      setVisibleOnAllWorkspacesKeepingDock(this.popoverCatcher, true, true);
-      this.popoverCatcher.setHiddenInMissionControl(true);
+      setVisibleOnAllWorkspacesKeepingDock(catcher, true, true);
+      catcher.setHiddenInMissionControl(true);
       // relativeLevel -1: below the other 'floating' Natively windows, above
       // normal app windows — clicks on Natively still hit Natively; clicks
       // anywhere else hit the catcher.
-      this.popoverCatcher.setAlwaysOnTop(true, 'floating', -1);
+      catcher.setAlwaysOnTop(true, 'floating', -1);
     }
-    // Minimal self-contained page: one capture-phase mousedown → dismiss IPC.
-    // The app preload runs on data: URLs, so window.electronAPI is available.
-    const page =
-      '<!doctype html><html><body style="margin:0;width:100vw;height:100vh;background:transparent">' +
-      '<script>window.addEventListener("mousedown",function(){' +
-      'window.electronAPI&&window.electronAPI.dismissOverlayPopovers&&window.electronAPI.dismissOverlayPopovers()' +
-      '},true)</script></body></html>';
-    this.popoverCatcher
-      .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page))
-      .catch((e) => console.error('[WindowHelper] popover catcher load failed:', e));
-    this.popoverCatcher.on('closed', () => {
-      this.popoverCatcher = null;
+    const remove = () => {
+      if (!catcher.isDestroyed()) catcher.destroy();
+    };
+    // Without a page it would swallow clicks and close nothing. The next menu
+    // builds a new one.
+    onRendererGone(catcher, remove);
+    // One capture-phase mousedown → dismiss IPC; the app preload runs on
+    // about:blank and data: pages too, so window.electronAPI is there. The page
+    // from the pill's process is blank and loaded: it only needs the line.
+    if (given) {
+      given.executeJavaScript(`document.body.style.cssText = '${CATCHER_STYLE}'; ${CATCHER_LINE}; 1`).catch((e) => {
+        console.error('[WindowHelper] popover catcher script failed:', e);
+        remove();
+      });
+    } else {
+      const page = `<!doctype html><html><body style="${CATCHER_STYLE}"><script>${CATCHER_LINE}</script></body></html>`;
+      catcher
+        .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page))
+        .catch((e) => console.error('[WindowHelper] popover catcher load failed:', e));
+    }
+    catcher.on('closed', () => {
+      if (this.popoverCatcher === catcher) this.popoverCatcher = null;
     });
   }
 
