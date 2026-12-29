@@ -813,6 +813,29 @@ describe('user-facing grading and diagnostics', () => {
     assert.equal(telemetryFor(sample({ sampleClass: 'timeout' })).name, 'provider_error');
     assert.equal(telemetryFor(sample({ sampleClass: 'rate_limit' })).name, 'provider_error');
   });
+
+  test('an answer that was cancelled, or that arrived in full after a wake-up, is no provider error', () => {
+    // 3.3.4: 23 of 33 provider_error reports were these. answer_finished says how the user's answer ended.
+    assert.equal(telemetryFor(sample({ sampleClass: 'user_cancelled', totalMs: null })), null);
+    assert.equal(telemetryFor(sample({ sampleClass: 'user_cancelled' })), null);
+    for (const sampleClass of ['app_resumed', 'network_switch', 'calibration']) {
+      const done = telemetryFor(sample({ sampleClass }));
+      assert.equal(done.name, 'llm_completed', sampleClass);
+      assert.equal(done.properties.sample_class, sampleClass);
+      assert.equal(done.properties.total_ms, 3000);
+    }
+    // Cut off by the sleep or the change of network: reported, as something to expect.
+    for (const sampleClass of ['app_resumed', 'network_switch']) {
+      const cut = telemetryFor(sample({ sampleClass, totalMs: null }));
+      assert.equal(cut.name, 'provider_error', sampleClass);
+      assert.equal(cut.properties.expected, true);
+    }
+    for (const sampleClass of ['timeout', 'stall', 'rate_limit', 'server_error', 'client_error', 'connection_failure', 'unknown']) {
+      const failed = telemetryFor(sample({ sampleClass, totalMs: null }));
+      assert.equal(failed.name, 'provider_error', sampleClass);
+      assert.ok(!('expected' in failed.properties), sampleClass);
+    }
+  });
 });
 
 // ───────────────────────────────────────────────────────────────────────────
