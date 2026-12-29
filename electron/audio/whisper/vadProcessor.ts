@@ -14,7 +14,7 @@ export interface SpeechSegment {
   durationMs: number;
 }
 
-const WINDOW_SIZE = 480;       // 30ms at 16kHz
+export const WINDOW_SIZE = 480;       // 30ms at 16kHz
 const MIN_SPEECH_FRAMES = 4;   // ~120ms minimum to avoid transcribing tiny noise bursts
 const MAX_SPEECH_MS = 15000;
 // softCommit: how far back a quiet place is looked for, and how long it has to be quiet.

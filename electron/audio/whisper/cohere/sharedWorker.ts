@@ -22,6 +22,17 @@
 // wait (`waitsBehindOtherChannel`). `npm run bench:cohere-sharing` repeats
 // the comparison on the machine it is run on.
 //
+// Since live passes got shorter (settledSpeech.ts) and waiting threads sleep, the
+// two channels hardly wait for one another. Nano in the app's own helper processes,
+// Apple M4, 2026-12-29, both sides talking without a pause for 17 s:
+//
+//                                     own copies before   own copies   one copy
+//     memory                          1165 MB             1272 MB      634 MB
+//     processor time                  73.9 s              38.3 s       34.3 s
+//     last final after speech ends    605 / 339 ms        619 / 351    563 / 353
+//
+// Not measured since then with the 2B model, or on a Windows PC.
+//
 // Between meetings: the copy warmed at launch, and the copy of every later
 // meeting, is kept for a minute after the meeting ends and then given back
 // (ModelPreloader.meetingEnded), so an idle app does not hold 0.8 GB (Nano)

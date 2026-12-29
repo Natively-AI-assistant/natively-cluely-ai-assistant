@@ -49,6 +49,10 @@ import { resampleToF32 } from './whisper/audioResampler';
 import { VadProcessor } from './whisper/vadProcessor';
 import { filterHallucination } from './whisper/hallucinationFilter';
 import { agreedPrefix } from './whisper/agreementPrefix';
+import {
+    asShownBefore, quietestPlace, splitWhereSettled, withoutLoop,
+    SETTLE_AFTER_SAMPLES, SETTLE_KEEP_SAMPLES, SETTLE_MIN_SAMPLES, SETTLE_RETRY_SAMPLES,
+} from './whisper/settledSpeech';
 import { isGlossaryEcho } from './sttContextTerms';
 import { getModelSizeMb, purgeCorruptModel } from './whisper/modelManager';
 import { clearLoadSentinel, modelPreloader, writeLoadSentinel } from './whisper/modelPreloader';
@@ -373,6 +377,20 @@ export class LocalWhisperSTT extends EventEmitter {
     // "stable" interim. The lastEmittedText is what we've already shown.
     private lastPartialText = '';
     private lastEmittedText = '';
+    // Long speech (whisper/settledSpeech.ts): the words of the open segment that are
+    // settled, and how many of its samples they stand for. Live passes get the sound
+    // after them; the final still gets the whole segment.
+    private readonly settlesLongSpeech: boolean;
+    private readonly cutsLoops: boolean;
+    private settledText = '';
+    private settledSamples = 0;
+    /** The pass on its way asks for the words before this sample, to settle them; 0: an ordinary one. */
+    private settling = 0;
+    /** No new try before the open segment is this long. */
+    private settleFrom = 0;
+    /** The end of the sound the last live text came from. */
+    private liveSamples = 0;
+    private livePassSamples = 0;
     private streamingTaskInFlight = false;
     private streamingTaskId: string | null = null;
     /** Log-throttle state for a deterministic worker error repeating per audio window. */
@@ -399,6 +417,13 @@ export class LocalWhisperSTT extends EventEmitter {
         this.streamingIntervalBaseMs = profile.intervalMs;
         this.streamingMinAudioMs = profile.minAudioMs;
         this.skipAgreement = profile.skipAgreement;
+        // Cohere: a pass costs as much as the sound is long, and the live text stays as good (seven
+        // talks, Nano, 2026-12-29: 0.8 % of the words shown were wrong before, 0.9 % now, a quarter
+        // less processor time). Not Moonshine: a small gain, and 6.2 % wrong instead of 5.1 %. Not
+        // Whisper: its encoder costs the same for one second as for thirty. Nemotron gets each
+        // sound once. Parakeet was not measured.
+        this.settlesLongSpeech = LocalWhisperSTT.isCohereModelId(modelId);
+        this.cutsLoops = this.settlesLongSpeech || modelId.toLowerCase().includes('moonshine');
         this.streamingNextDelayMs = this.streamingIntervalBaseMs;
         console.log(`[LocalWhisperSTT] streaming profile for ${modelId}: interval=${profile.intervalMs}ms minAudio=${profile.minAudioMs}ms skipAgreement=${profile.skipAgreement}`);
     }
@@ -1076,7 +1101,9 @@ export class LocalWhisperSTT extends EventEmitter {
             copy = open.samples.slice(this.nemotronSentSamples, this.nemotronSentSamples + aligned);
             this.nemotronSentSamples += aligned;
         } else {
-            copy = open.samples.slice();
+            this.settling = this.placeToSettle(open.samples);
+            this.livePassSamples = open.samples.length;
+            copy = open.samples.slice(this.settledSamples, this.settling || undefined);
         }
         // Logged BEFORE arming, deliberately: LocalWhisperStuckWorker.test.mjs
         // asserts armStreamingWatchdog() and worker.postMessage sit within 200
@@ -1094,6 +1121,37 @@ export class LocalWhisperSTT extends EventEmitter {
             { type: 'transcribe', taskId, audio: copy, language: this.language, streaming: true, nemotronReset, channelId: this.nemotronChannelId },
             [copy.buffer]
         );
+    }
+
+    /**
+     * Where the open segment can be settled now, or 0. A sentence of 13 s without a pause was
+     * transcribed from its start seventeen times: 1.8 processor cores for as long as somebody
+     * talked (Cohere Nano, Apple M4, 2026-12-29).
+     */
+    private placeToSettle(samples: Float32Array): number {
+        if (!this.settlesLongSpeech || !this.lastPartialText.includes(' ')) return 0;
+        if (samples.length - this.settledSamples <= SETTLE_AFTER_SAMPLES || samples.length < this.settleFrom) return 0;
+        return quietestPlace(samples, this.settledSamples + SETTLE_MIN_SAMPLES, this.liveSamples - SETTLE_KEEP_SAMPLES);
+    }
+
+    /** The words of the first part have come. Whatever they are, the live text goes on at once. */
+    private settle(heard: string): void {
+        const cut = this.settling;
+        this.settling = 0;
+        const parts = splitWhereSettled(this.lastPartialText, heard);
+        if (parts) {
+            this.settledText = this.withSettled(parts.done);
+            this.settledSamples = cut;
+            this.lastPartialText = parts.rest;
+        } else {
+            this.settleFrom = this.livePassSamples + SETTLE_RETRY_SAMPLES;
+        }
+        this.streamingTick();
+    }
+
+    /** A live text of the open part, behind the words that are settled. */
+    private withSettled(text: string): string {
+        return this.settledText ? `${this.settledText} ${text.trim()}`.trim() : text;
     }
 
     private recordStreamingStall(): void {
@@ -1133,7 +1191,8 @@ export class LocalWhisperSTT extends EventEmitter {
         this.streamingStallCount = 0;
         this.streamingNextDelayMs = this.streamingIntervalBaseMs;
 
-        const cleaned = this.cleanResult(text);
+        let cleaned = this.cleanResult(text);
+        if (this.settling > 0) { this.settle(cleaned); return; }
         if (this.isNemotronModel) {
             // Mirrors the `← result` log so the partial path is no longer the
             // one silent leg. Distinguishes engine-returned-nothing from
@@ -1153,6 +1212,9 @@ export class LocalWhisperSTT extends EventEmitter {
             );
         }
         if (!cleaned) return;
+        if (this.cutsLoops) cleaned = withoutLoop(cleaned);
+        if (this.settledText) cleaned = asShownBefore(cleaned.trim(), this.lastPartialText);
+        this.liveSamples = this.livePassSamples;
 
         // Streaming-class models (Moonshine) produce stable, deterministic
         // output — emit each partial directly. Skipping LA-2's two-pass
@@ -1182,7 +1244,7 @@ export class LocalWhisperSTT extends EventEmitter {
             return;
         }
 
-        const agreed = this.longestCommonPrefix(this.lastPartialText, cleaned);
+        const agreed = this.withSettled(this.longestCommonPrefix(this.lastPartialText, cleaned));
         this.lastPartialText = cleaned;
 
         if (agreed.length > this.lastEmittedText.length) {
@@ -1251,6 +1313,8 @@ export class LocalWhisperSTT extends EventEmitter {
     private resetAgreementState(): void {
         this.lastPartialText = '';
         this.lastEmittedText = '';
+        this.settledText = '';
+        this.settledSamples = this.settling = this.settleFrom = this.liveSamples = 0;
         // Invalidate any in-flight streaming task so its late `partial`
         // response is dropped by the taskId guard below instead of mutating
         // the next segment's agreement baseline.
