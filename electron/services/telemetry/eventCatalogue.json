@@ -2928,7 +2928,7 @@
         },
         "error_code": {
           "type": "string",
-          "meaning": "Our code for what went wrong, for example 'native_module_missing' (the audio module did not load), 'input_device_not_found' (the chosen microphone is gone), 'output_device_failed', 'wasapi_init_failed', 'wasapi_timeout', 'sck_stopped', 'mic_stream_error', 'chromium_no_track', 'permission_denied', or 'capture_error' for one without a code of its own."
+          "meaning": "Our code for what went wrong, for example 'native_module_missing' (the audio module did not load), 'input_device_not_found' (the chosen microphone is gone), 'output_device_failed', 'wasapi_init_failed', 'wasapi_timeout', 'sck_stopped', 'mic_stream_error', 'chromium_no_track', 'permission_denied', 'mic_stopped_delivering' (nothing came from it for a few seconds, it is opened again), or 'capture_error' for one without a code of its own."
         },
         "error_message": {
           "type": "string",
@@ -3443,7 +3443,7 @@
         },
         "exception": {
           "type": "string",
-          "meaning": "macOS: the Mach exception ('EXC_BAD_ACCESS', 'EXC_CRASH' for an abort, 'EXC_BREAKPOINT' for a trap, 'EXC_BAD_INSTRUCTION', 'EXC_ARITHMETIC', 'EXC_RESOURCE', 'EXC_GUARD'). Windows: the exception's own name ('EXCEPTION_ACCESS_VIOLATION', 'STATUS_STACK_BUFFER_OVERRUN' (a deliberate stop, a fast fail), 'EXCEPTION_STACK_OVERFLOW', 'STATUS_HEAP_CORRUPTION', 'EXCEPTION_ILLEGAL_INSTRUCTION', 'EXCEPTION_BREAKPOINT', 'STATUS_NO_MEMORY', 'CPP_EXCEPTION', ...). 'dump_without_crash': written without a crash (a window ended because it stopped answering). 'code_0x...' (Windows) or 'exc_N' (macOS) for a code without a name."
+          "meaning": "'dump_without_crash': Chromium wrote a report and went on, nothing crashed (seen as the app closes for an update). macOS: the Mach exception ('EXC_BAD_ACCESS', 'EXC_CRASH' for an abort, 'EXC_BREAKPOINT' for a trap, 'EXC_BAD_INSTRUCTION', 'EXC_ARITHMETIC', 'EXC_RESOURCE', 'EXC_GUARD'). Windows: the exception's own name ('EXCEPTION_ACCESS_VIOLATION', 'STATUS_STACK_BUFFER_OVERRUN' (a deliberate stop, a fast fail), 'EXCEPTION_STACK_OVERFLOW', 'STATUS_HEAP_CORRUPTION', 'EXCEPTION_ILLEGAL_INSTRUCTION', 'EXCEPTION_BREAKPOINT', 'STATUS_NO_MEMORY', 'CPP_EXCEPTION', ...). 'dump_without_crash': written without a crash (a window ended because it stopped answering). 'code_0x...' (Windows) or 'exc_N' (macOS) for a code without a name."
         },
         "exception_kind": {
           "type": "string",
@@ -3549,6 +3549,14 @@
         "freeze_sec": {
           "type": "number",
           "meaning": "How long it did not answer, seconds (one decimal)."
+        },
+        "cpu_used_sec": {
+          "type": "number",
+          "meaning": "Processor time the main process used during the freeze, all its threads, seconds. About as much as freeze_sec: it was busy. Next to none: it waited for the system, or the system held it back (watch_late_sec)."
+        },
+        "watch_late_sec": {
+          "type": "number",
+          "meaning": "The longest the watching thread itself was woken too late during the freeze, seconds. Near 0: only the main thread stood still. 1 and more: the system held the whole app back (a starved computer, or macOS resting an app in the background), so nobody may have seen a freeze."
         },
         "meeting": {
           "type": "boolean",
