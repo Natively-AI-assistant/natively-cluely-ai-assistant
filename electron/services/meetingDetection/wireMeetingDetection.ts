@@ -51,6 +51,8 @@ export interface MeetingDetectionDeps {
     native: NativeSignals | null;
     self: SelfIdentity;
     isMeetingActive: () => boolean;
+    /** A call was found, whether or not it is offered: a meeting may start soon. */
+    onCallSeen?: () => void;
     /** The user is muted in the meeting app, by its window or page (MeetingMuteSync) or because the others are still heard. */
     muted?: () => boolean;
     /** Undetectable's native-prompt gate, or a disguise. */
@@ -145,6 +147,7 @@ export function wireMeetingDetection(deps: MeetingDetectionDeps): MeetingDetecto
             offers.callBack(id);
         },
         onDetected: (d) => {
+            try { deps.onCallSeen?.(); } catch (e) { console.warn('[MeetingDetection] onCallSeen failed:', (e as Error)?.message); }
             if (d.call) {
                 if (callOf.has(d.id) && callOf.get(d.id) !== d.call) offers.otherCall(d.id);
                 callOf.set(d.id, d.call);
