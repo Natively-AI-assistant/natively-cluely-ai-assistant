@@ -2657,6 +2657,8 @@ export function initializeIpcHandlers(appState: AppState): void {
   // The launcher's question field was opened (the overlay and a meeting do this themselves).
   safeHandle('prepare-first-answer', async () => {
     (require('./llm/answerPathWarmup') as typeof import('./llm/answerPathWarmup')).scheduleAnswerPathWarmup();
+    // A search model that left the memory takes 0.2 to 0.4 s to come back: it is there when the question is typed.
+    (require('./utils/modelWorkerHost') as typeof import('./utils/modelWorkerHost')).wakeRestingModels();
   });
 
   safeHandle('show-overlay', async () => {
