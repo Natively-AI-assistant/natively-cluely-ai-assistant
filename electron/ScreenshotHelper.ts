@@ -314,7 +314,7 @@ async function getDisplaysIntersectingSelection(
     captures.push({
       display,
       intersection,
-      imageBuffer: cropped.toPNG()
+      imageBuffer: await pngOf(cropped)
     });
   }
   

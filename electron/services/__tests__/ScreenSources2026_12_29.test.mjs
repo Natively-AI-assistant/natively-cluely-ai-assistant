@@ -101,8 +101,9 @@ test('Windows: a picture is packed off the main thread, with every point its own
   assert.deepEqual([...data], [255, 0, 0, 0, 255, 0, 0, 0, 255, 90, 90, 90]);
 });
 
-test('Windows: a picture that cannot be packed that way is packed as before', async () => {
-  for (const over of [{ toBitmap: () => Buffer.alloc(3) }, { toBitmap() { throw new Error('no'); } }]) {
+test('Windows: a picture with see-through parts, or one that cannot be packed that way, is packed as before', async () => {
+  const seeThrough = Buffer.from(FOUR.bgra); seeThrough[7] = 128;
+  for (const over of [{ toBitmap: () => seeThrough }, { toBitmap: () => Buffer.alloc(3) }, { toBitmap() { throw new Error('no'); } }]) {
     const shot = picture(over);
     assert.equal(String(await pngOf(shot, 'win32')), 'from electron');
     assert.equal(shot.packed, 1);

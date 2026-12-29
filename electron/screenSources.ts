@@ -30,14 +30,15 @@ export async function getScreenSources(
 /**
  * The picture as a PNG file. Windows: packed on a side thread, the very same pixels.
  * nativeImage.toPNG() packs on the main process's thread and held the whole app for
- * 0.12-0.2 s with a full screen (2026-12-29). macOS: toPNG(), unchanged.
+ * 0.12-0.2 s with a full screen (2026-12-29). A picture with see-through parts (a pasted
+ * one) keeps them: toPNG(). macOS: toPNG(), unchanged.
  */
 export async function pngOf(picture: Electron.NativeImage, platform: NodeJS.Platform = process.platform): Promise<Buffer> {
   if (platform === "win32") {
     try {
       const { width, height } = picture.getSize()
       const bgra = picture.toBitmap()
-      if (width > 0 && bgra.length === width * height * 4) {
+      if (width > 0 && bgra.length === width * height * 4 && isOpaque(bgra)) {
         return await sharp(bgra, { raw: { width, height, channels: 4 } })
           .removeAlpha()
           .recomb([[0, 0, 1], [0, 1, 0], [1, 0, 0]]) // blue first -> red first
@@ -49,6 +50,11 @@ export async function pngOf(picture: Electron.NativeImage, platform: NodeJS.Plat
     }
   }
   return picture.toPNG()
+}
+
+function isOpaque(bgra: Buffer): boolean {
+  for (let i = 3; i < bgra.length; i += 4) if (bgra[i] !== 255) return false
+  return true
 }
 
 async function copyMonitors(displays: Electron.Display[], box: Size, findGrab: () => GrabMonitor | undefined): Promise<ScreenSource[] | null> {
