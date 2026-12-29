@@ -6,14 +6,15 @@
 // (macOS, 2026-12-29); asked to let go it holds 116 to 121 MB. The call returns
 // at once, and the way back drew every frame in time.
 //
-// Not at once after hiding: Cmd/Ctrl+B is often pressed twice, and a screenshot
-// hides the windows for a moment. No platform branch: the same Electron calls
-// on macOS and Windows.
+// Not at once: Cmd/Ctrl+B is often pressed twice, a screenshot hides the windows
+// for a moment, and people switch between apps. No platform branch: the same
+// Electron calls on macOS and Windows. Only macOS reports a window that others
+// cover as hidden; Windows does so for a hidden or minimized one.
 
 import type { BrowserWindow } from 'electron';
 
 /** How long a window has to be out of sight first. */
-export const HIDDEN_PAGE_REST_MS = 10_000;
+export const HIDDEN_PAGE_REST_MS = 60_000;
 const CHANNEL = 'release-page-memory';
 
 type Page = Pick<BrowserWindow, 'isDestroyed' | 'isVisible' | 'isMinimized' | 'webContents'>;

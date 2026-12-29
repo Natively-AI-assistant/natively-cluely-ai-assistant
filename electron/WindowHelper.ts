@@ -1212,6 +1212,10 @@ export class WindowHelper {
       }
     });
 
+    // Fully covered by another window: macOS counts it as hidden, and Electron tells it here only.
+    this.launcherWindow.on('hide', () => this.hiddenPages.windowsChanged());
+    this.launcherWindow.on('show', () => this.hiddenPages.windowsChanged());
+
     this.launcherWindow.on('move', () => {
       if (this.launcherAnimating) return;
       if (this.launcherWindow) {
