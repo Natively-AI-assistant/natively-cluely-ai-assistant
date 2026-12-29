@@ -406,6 +406,12 @@ export declare function getInputDevices(): Array<AudioDeviceInfo>
 export declare function getMicUsers(): Array<MicUser> | null
 
 export declare function getOutputDevices(): Array<AudioDeviceInfo>
+/**
+ * get_input_devices / get_output_devices on a worker thread. The first list
+ * after a start loads Windows' audio system, 65-92 ms (2026-12-29). JS asks for
+ * it on Windows only.
+ */
+export declare function listDevices(outputs: boolean): Promise<Array<AudioDeviceInfo>>
 
 /**
  * macOS: the "System Audio Recording" grant the Core Audio tap needs:

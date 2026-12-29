@@ -17908,11 +17908,11 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
 
   safeHandle('get-input-devices', async () => {
-    return AudioDevices.getInputDevices();
+    return AudioDevices.list('input');
   });
 
   safeHandle('get-output-devices', async () => {
-    return AudioDevices.getOutputDevices();
+    return AudioDevices.list('output');
   });
 
   safeHandle('start-audio-test', async (event, deviceId?: string) => {
