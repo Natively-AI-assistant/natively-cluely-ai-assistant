@@ -94,6 +94,7 @@ function flat({ photo, picture }: Pictures): Cell[] {
     [BESIDE, 46], [box('border-radius:2px;background:#456;box-shadow:0 1px 8px #000'), 120, 60],
     // Rims and fades: a second picture cut out of the first.
     ...['exclude', 'intersect'].flatMap((how) => ['linear-gradient(#000 0 0)', LINE_8, `${LINE} 0/${TILE}`, `${LINE_8} 0/${TILE}`, DRAWN].map((m): Cell => [box(`${ROUND}background:#456;padding:1px;mask:${m},linear-gradient(#000 0 0) content-box;mask-composite:${how}`)])),
+    ...['exclude', 'intersect'].map((how): Cell => [box(`background:#456;padding:1px;mask:${LINE},linear-gradient(#000 0 0) content-box;mask-composite:${how}`)]),
     [box(`background:#456;mask-image:${LINE}`)], [box(`${ROUND}opacity:.5;${image}mix-blend-mode:soft-light`)],
     [box('filter:brightness(1.1)', box(image))], [box('filter:saturate(1.2) brightness(.9)', box(image))],
   ];
@@ -184,6 +185,11 @@ function layers({ picture }: Pictures): Cell[] {
   // The glow under the pointer in a glass button.
   out.push([`<div style="position:absolute;inset:0;border-radius:99px;overflow:hidden;backdrop-filter:blur(8px);background:rgba(60,70,90,.4)">${box(`will-change:opacity;opacity:.5;border-radius:inherit;background:${SPOT}`)}</div>`, 20, 12]);
   out.push([layer('transform:scale(.97)') + layer('mix-blend-mode:plus-lighter;opacity:.5', layer('transform:scale(.97)')), 20, 12]);
+  // The cut edge of a strip of a card, which is a canvas (useGenieCard.ts), at its real size: a small canvas gets no picture of its own.
+  out.push([cut(layer(turned, '<canvas class="fx-strip" width="1200" height="20" style="position:absolute;left:0;top:-4px;width:60px;height:10px"></canvas>')), 20, 12]);
+  // The last step of a slide, next to nothing away from its place, on one side of a round frame in a round frame (a tab of Settings).
+  for (const y of [0.0002, -0.0002]) out.push([layer(round, layer(`${round}inset:2px;`, layer(`inset:5px 0 0 0;transform:translateY(${y}px)`))), 32, 16]);
+  out.push([layer('inset:2px;transform:translateY(0.0002px);opacity:.5'), 32, 16]);
   // The refracting glass over notes and in the guide (GlassSurface.tsx).
   const bend = (at = '') => `<div style="position:absolute;inset:0;${ROUND}overflow:hidden;backdrop-filter:url(#fx-bend) saturate(1.3);${at}"></div>`;
   out.push([BEND + bend(), 20, 12], [bend('transform:scale(.97);will-change:transform'), 20, 12]);
@@ -235,7 +241,9 @@ type ElementContext = CanvasRenderingContext2D & { drawElementImage?: (element: 
 
 /** What the winter scene and the cards draw on a canvas: light added to light, gradients in the canvas's own colours, pictures. */
 function drawCanvas(palette: HTMLElement, afresh: boolean): void {
-  const [plain, x] = [...palette.querySelectorAll('canvas')].map((c) => c.getContext('2d') as ElementContext | null);
+  const strip = palette.querySelector('.fx-strip') as HTMLCanvasElement | null, cut = strip?.getContext('2d');
+  if (strip && cut) { cut.fillStyle = afresh ? '#456' : '#467'; cut.fillRect(0, 0, strip.width, strip.height); }
+  const [plain, x] = [...palette.querySelectorAll('canvas:not(.fx-strip)')].map((c) => (c as HTMLCanvasElement).getContext('2d') as ElementContext | null);
   if (!plain || !x) return;
   const card = (on: ElementContext) => { try { if (on.canvas.firstElementChild) on.drawElementImage?.(on.canvas.firstElementChild, 0, 0); } catch { /* not laid out yet */ } };
   const line = x.createLinearGradient(0, 0, 400, 0), spot = x.createRadialGradient(60, 60, 0, 60, 60, 50);
