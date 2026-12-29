@@ -153,6 +153,11 @@ const CHILD_SERVICE = new Map([
   ['Audio Service', 'audio'],
   ['Video Capture', 'video_capture'],
 ])
+/** One of the processes this app starts itself, by the name it gave it. */
+export function isOwnHelper(details) {
+  return String(details?.name || '').startsWith('Natively ')
+}
+
 const CHILD_REASONS = new Set(['crashed', 'oom', 'abnormal-exit', 'launch-failed', 'integrity-failure', 'killed', 'clean-exit', 'memory-eviction'])
 
 /** The child_gone props for one child-process-gone `details`; null when there is nothing to say. */

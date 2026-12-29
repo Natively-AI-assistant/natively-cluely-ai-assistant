@@ -18,6 +18,8 @@ export function crashEventProps(
   live?: { meeting: boolean; models: string[]; modelIds?: string[] } | null,
 ): Record<string, string | number | boolean | string[]>;
 export function crashLogLine(summary: MinidumpSummary, fileName: string): string;
+/** One of the processes this app starts itself, by the name it gave it. */
+export function isOwnHelper(details: { name?: string } | null | undefined): boolean;
 export function childGoneProps(
   details: { type?: string; reason?: string; exitCode?: number; name?: string } | null | undefined,
   live?: { meeting: boolean; modelIds?: string[]; lastEvents?: string[] } | null,
