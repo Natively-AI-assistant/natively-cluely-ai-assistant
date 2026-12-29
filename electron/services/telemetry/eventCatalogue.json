@@ -801,7 +801,7 @@
     },
     {
       "name": "llm_completed",
-      "tells": "An AI stream finished normally: time to first token and total time.",
+      "tells": "An AI stream finished: time to first token and total time. Its times count as the provider's speed only when sample_class is normal or cold_start.",
       "relay": false,
       "fields": {
         "provider": {
@@ -848,7 +848,7 @@
     },
     {
       "name": "provider_error",
-      "tells": "An AI request failed. From the text race: every provider failed (stage 'race_exhausted') and the app fell back to Gemini. From the performance recorder: a stream that ended without a usable answer, and sample_class says how.",
+      "tells": "An AI request failed. From the text race: every provider failed (stage 'race_exhausted') and the app fell back to Gemini. From the performance recorder: a stream that ended before the answer was complete, and sample_class says how (not one the user stopped: answer_finished tells those; one cut off by sleep or a change of network is marked expected).",
       "fields": {
         "path": {
           "type": "string",
@@ -3570,6 +3570,11 @@
         "phase": {
           "type": "string",
           "meaning": "The app's phase: a startup phase name, 'running' or 'quitting'."
+        },
+        "slow_calls": {
+          "type": "string",
+          "meaning": "The calls the main thread was stuck in during the freeze and for how many seconds each: 'native:' names a function of our native module (sound devices, displays, the hardware id: it waits for the system), any other name is a window request (IPC channel) whose first part ran that long. Never its arguments. Empty: something else held it.",
+          "list": true
         },
         "ipc_before": {
           "type": "string",
