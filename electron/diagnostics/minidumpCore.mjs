@@ -60,6 +60,14 @@ export const WINDOWS_EXCEPTIONS = Object.freeze({
   0xc0000139: 'STATUS_ENTRYPOINT_NOT_FOUND',
 })
 
+/**
+ * What Crashpad writes as the exception when Chromium asks for a dump and goes
+ * on (DumpWithoutCrashing): nothing crashed. 'CPsx' on macOS, on Windows its own number.
+ */
+export const DUMP_WITHOUT_CRASH = 'dump_without_crash'
+const SIMULATED_MACOS = 0x43507378
+const SIMULATED_WINDOWS = 0x0517a7ed
+
 /** Mach exception types (macOS). */
 export const MACH_EXCEPTIONS = Object.freeze({
   1: 'EXC_BAD_ACCESS',
@@ -391,7 +399,9 @@ function scanStack(mods, stack, regs) {
 const hex = (n) => `0x${BigInt(n).toString(16)}`
 
 function describeException(os, ex) {
-  if (!ex) return { exception: 'dump_without_crash', detail: null, near_null: null }
+  if (!ex || (os === OS.MACOS && ex.code === SIMULATED_MACOS) || (os === OS.WIN32_NT && ex.code === SIMULATED_WINDOWS)) {
+    return { exception: DUMP_WITHOUT_CRASH, detail: null, near_null: null }
+  }
   if (os === OS.WIN32_NT) {
     const name = WINDOWS_EXCEPTIONS[ex.code] || `code_${hex(ex.code)}`
     let detail = null

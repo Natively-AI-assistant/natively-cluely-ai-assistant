@@ -38,6 +38,7 @@ import { noteStartedFrom, repairInstallDirAccess, type InstallDirInput } from ".
 import { createWindowlessMeetingWatch } from "./utils/windowlessMeeting"
 import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
 import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate, isOwnHelper } from "./diagnostics/crashReportsCore.mjs"
+import { DUMP_WITHOUT_CRASH } from "./diagnostics/minidumpCore.mjs"
 import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
 import { lastEvents } from "./diagnostics/eventTrail"
 import { askWindowForGraphics, memoryNow } from "./diagnostics/computer"
@@ -12579,7 +12580,7 @@ function scheduleCrashScan(delayMs: number): void {
         report: (props) => {
           try {
             if (!nativeCrashRepeats(props)) return;
-            require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'native_crash', status: 'error', properties: props });
+            require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'native_crash', ...(props.exception === DUMP_WITHOUT_CRASH ? {} : { status: 'error' }), properties: props });
           } catch { /* telemetry only */ }
         },
         log: (line) => logToFile(line),
@@ -12616,10 +12617,10 @@ function startFreezeWatchSafely(): void {
       runStartedAt: new Date(RUN_STARTED_AT_MS).toISOString(),
       version: app.getVersion(),
       initialState: freezeStateOf(getDiagnosticState()),
-      onFreeze: (ms, state, suspects) => {
+      onFreeze: (ms, state, suspects, how) => {
         const sec = Math.round(ms / 100) / 10;
         logToFile(`[FreezeWatch] the main process did not answer for ${sec} s (meeting=${state.meeting}, models=${state.models.join(',') || 'none'}, phase=${state.phase}${suspects.length ? `; began as ${suspects.join(', ')} started` : ''})`);
-        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, ipc_before: suspects, last_events: lastEvents(), ...memoryNow() };
+        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, cpu_used_sec: Math.round(how.cpuMs / 100) / 10, watch_late_sec: Math.round(how.lateMs / 100) / 10, ipc_before: suspects, last_events: lastEvents(), ...memoryNow() };
         recordFreezeLocally(userDataDir, seen);
         try {
           require('./services/telemetry/TelemetryService').telemetryService.track({

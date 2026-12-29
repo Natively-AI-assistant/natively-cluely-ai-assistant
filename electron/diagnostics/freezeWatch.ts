@@ -15,7 +15,10 @@
  *     userData up to date, so a freeze the user ends by force is read at the
  *     next launch (app_run_ended frozen / freeze_sec);
  *   - when the beat comes back, the main thread is told how long it lasted
- *     (the main_freeze diagnostic) and the marker is removed.
+ *     (the main_freeze diagnostic) and the marker is removed. With it goes how
+ *     much processor time the whole main process used meanwhile and how late
+ *     this worker itself was woken: about as much as the freeze lasted = busy,
+ *     next to none = it waited for the system, late = the system held the app back.
  * Both carry what the app was doing (meeting, local models, phase), which the
  * main thread hands the worker whenever it changes.
  *
@@ -42,6 +45,14 @@ export interface FreezeState {
   /** Which models they are (diagnosticState modelIds). */
   modelIds?: string[];
   phase: string;
+}
+
+/** What tells a busy main process from a waiting one, and both from one the system held back. */
+export interface FreezeKind {
+  /** Processor time the main process used during the freeze, all its threads. */
+  cpuMs: number;
+  /** The longest the watching thread itself was woken too late meanwhile. */
+  lateMs: number;
 }
 
 export interface FreezeMarker {
@@ -77,6 +88,9 @@ let floor = lastTick;
 let from = 0;
 let marked = false;
 let lastWrite = 0;
+const cpuMs = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
+let cpuAt = cpuMs();
+let late = 0;
 parentPort.on('message', (m) => { if (m && m.type === 'state') state = m.state; });
 function removeMarker() { try { fs.rmSync(w.markerFile, { force: true }); } catch {} }
 function writeMarker(now) {
@@ -90,6 +104,7 @@ function writeMarker(now) {
 function reset(now) {
   if (marked) removeMarker();
   from = 0; marked = false; floor = now;
+  cpuAt = cpuMs(); late = 0;
 }
 const timer = setInterval(() => {
   const now = mono();
@@ -102,9 +117,12 @@ const timer = setInterval(() => {
     if (!from) from = last;
     if (silent >= w.markerMs && (!marked || now - lastWrite >= w.rewriteMs)) { writeMarker(now); marked = true; }
   } else if (from) {
-    parentPort.postMessage({ type: 'freeze', ms: Math.max(0, last - from), from, state });
+    parentPort.postMessage({ type: 'freeze', ms: Math.max(0, last - from), from, state,
+      cpuMs: Math.max(0, cpuMs() - cpuAt), lateMs: Math.max(late, gap - w.tickMs) });
     reset(now);
+    return;
   }
+  if (silent < w.tickMs) { cpuAt = cpuMs(); late = 0; } else late = Math.max(late, gap - w.tickMs);
 }, w.tickMs);
 parentPort.on('close', () => clearInterval(timer));
 `;
@@ -186,8 +204,8 @@ export interface FreezeWatchOptions {
   runStartedAt: string;
   version: string;
   initialState: FreezeState;
-  /** `suspects`: IPC channels begun just before the freeze (suspectsFor). */
-  onFreeze: (ms: number, state: FreezeState, suspects: string[]) => void;
+  /** `suspects`: IPC channels begun just before the freeze (suspectsFor). `how`: busy, waiting or held back (FreezeKind). */
+  onFreeze: (ms: number, state: FreezeState, suspects: string[], how: FreezeKind) => void;
   log?: (line: string) => void;
   /** Tests only: shorter thresholds. */
   timing?: { reportMs?: number; markerMs?: number; tickMs?: number; beatMs?: number };
@@ -229,7 +247,7 @@ export function startFreezeWatch(opts: FreezeWatchOptions): boolean {
       reports++;
       let suspects: string[] = [];
       try { suspects = suspectsFor(Number(m.from) || 0); } catch { /* */ }
-      try { opts.onFreeze(Number(m.ms) || 0, m.state, suspects); } catch { /* diagnostics only */ }
+      try { opts.onFreeze(Number(m.ms) || 0, m.state, suspects, { cpuMs: Number(m.cpuMs) || 0, lateMs: Number(m.lateMs) || 0 }); } catch { /* diagnostics only */ }
     });
     w.on('error', (err) => opts.log?.(`[FreezeWatch] worker failed: ${(err as Error)?.message ?? err}`));
     // Only this worker's own exit clears the slot: a stopped one exits after a new one may have started.

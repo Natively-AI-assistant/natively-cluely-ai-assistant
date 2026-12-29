@@ -41,7 +41,7 @@ function start(dir, freezes) {
   return FW.startFreezeWatch({
     userDataDir: dir, pid: process.pid, runStartedAt: new Date().toISOString(), version: '3.3.3',
     initialState: STATE, timing: TIMING,
-    onFreeze: (ms, state, suspects) => freezes.push({ ms, state, suspects }),
+    onFreeze: (ms, state, suspects, how) => freezes.push({ ms, state, suspects, how }),
   });
 }
 
@@ -63,6 +63,24 @@ test('a freeze is reported once the main thread answers again: how long, what ra
   assert.deepEqual(freezes[0].state, { meeting: true, models: ['embed', 'stt_whisper'], phase: 'running' });
   assert.deepEqual(freezes[0].suspects, ['export-debug-logs']);
   assert.equal(fs.existsSync(path.join(dir, FW.FREEZE_MARKER_FILE)), false);
+});
+
+// 2026-12-29: 42 of 63 freezes told from Macs came while the app did nothing. The
+// report now says whether the main process worked, or waited for the system.
+test('a freeze says whether the main process was busy or waited', { timeout: 15_000 }, async () => {
+  const freezes = [];
+  start(userData(), freezes);
+  await sleep(200);
+  busy(1000);
+  await sleep(300);
+  // Held in one system call: as long, and hardly any processor time.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+  await sleep(300);
+  assert.equal(freezes.length, 2, JSON.stringify(freezes));
+  const [worked, waited] = freezes.map((f) => f.how);
+  assert.ok(worked.cpuMs >= 500, `busy: ${JSON.stringify(worked)}`);
+  assert.ok(waited.cpuMs < worked.cpuMs / 2, `waiting ${JSON.stringify(waited)} against busy ${JSON.stringify(worked)}`);
+  for (const how of [worked, waited]) assert.ok(how.lateMs >= 0 && how.lateMs < 1000, JSON.stringify(how));
 });
 
 test('a stall shorter than the threshold is not a freeze', { timeout: 15_000 }, async () => {
@@ -155,10 +173,12 @@ test('a freeze marker is not another run\'s, and not said of a run that quit', (
 });
 
 test('the main_freeze event fits its catalogue entry', () => {
-  const props = { freeze_sec: 12.4, meeting: true, models: ['stt_whisper'], phase: 'running', ipc_before: ['export-debug-logs'] };
+  const props = { freeze_sec: 12.4, meeting: true, models: ['stt_whisper'], phase: 'running', cpu_used_sec: 0.2, watch_late_sec: 0, ipc_before: ['export-debug-logs'] };
   const { droppedFields, event } = filterByCatalogue({ name: 'main_freeze', properties: props }, CATALOGUE);
   assert.deepEqual(droppedFields, []);
   assert.equal(event.properties.ipc_before, 'export-debug-logs');
+  assert.equal(event.properties.cpu_used_sec, 0.2);
+  assert.equal(event.properties.watch_late_sec, 0);
 });
 
 test('wiring: started after startup, the IPC handlers note their channel, deliberate dialogs hold the watch', () => {
