@@ -221,3 +221,72 @@ test("the app's one window.open rule asks the small windows first and still deni
   const rule = main.slice(main.indexOf('contents.setWindowOpenHandler('), main.indexOf("contents.on('will-navigate'"));
   assert.match(rule, /smallWindows\.answer\(contents, details\)[\s\S]*sendLinkOutside\(details\.url, 'window\.open'\);\s*return \{ action: 'deny' \};/);
 });
+
+// The area picker covers every screen, and a window that waits unseen keeps its
+// pictures (three of the window, one of the page's canvas): 84 MB reserved on a
+// 13 inch Retina Mac, some 20 MB really in use. On macOS it waits at one pixel. Windows
+// keeps its size: a resize there is not always placed where asked (mixed scale
+// factors) and what it would save has not been measured.
+const FULL = { x: 0, y: 0, width: 1440, height: 900 };
+const ONE_PIXEL = { ...FULL, width: 1, height: 1 };
+function picker(platform) {
+  const helper = new (loadHelper('CropperWindowHelper.js', platform).CropperWindowHelper)();
+  helper.preload();
+  const win = created.at(-1);
+  const ready = () => { win.emit('ready-to-show'); ipc.emit('cropper-ready', { sender: win.webContents }); };
+  return { helper, win, ready };
+}
+// The size it had at each step that can be seen from outside.
+function sizes(win) {
+  const seen = [];
+  for (const step of ['show', 'showInactive', 'hide']) {
+    const real = win[step].bind(win);
+    win[step] = () => { seen.push([step, win.getBounds()]); real(); };
+  }
+  return seen;
+}
+
+test('macOS: the area picker waits at one pixel, is full size when it is shown and small again once hidden', async () => {
+  const { helper, win, ready } = picker('darwin');
+  assert.deepEqual(win.getBounds(), ONE_PIXEL);
+  const seen = sizes(win);
+  ready();
+  assert.deepEqual(win.getBounds(), ONE_PIXEL, 'being ready is no reason to grow');
+  for (let time = 1; time <= 2; time++) {
+    const selection = helper.showCropper(5000);
+    assert.deepEqual(win.getBounds(), FULL, `selection ${time}`);
+    ipc.emit('cropper-confirmed', { sender: win.webContents }, { x: 100, y: 50, width: 300, height: 200 });
+    assert.deepEqual(await selection, { x: 100, y: 50, width: 300, height: 200 });
+    assert.deepEqual(win.getBounds(), ONE_PIXEL, `after selection ${time}`);
+  }
+  assert.deepEqual(seen, [['show', FULL], ['hide', FULL], ['show', FULL], ['hide', FULL]], 'never resized while it can be seen');
+  helper.dispose();
+});
+
+test('macOS: an area picker asked for while it still loads comes up full size', async () => {
+  const { helper, win, ready } = picker('darwin');
+  const seen = sizes(win);
+  const selection = helper.showCropper(5000);
+  assert.deepEqual(seen, []);
+  ready();
+  assert.deepEqual(seen, [['show', FULL]]);
+  ipc.emit('cropper-cancelled', { sender: win.webContents });
+  assert.equal(await selection, null);
+  assert.deepEqual(win.getBounds(), ONE_PIXEL);
+  helper.dispose();
+});
+
+test('Windows: the area picker keeps its full size while it waits', async () => {
+  const { helper, win, ready } = picker('win32');
+  assert.deepEqual(win.getBounds(), FULL);
+  ready();
+  const seen = sizes(win);
+  const selection = helper.showCropper(5000);
+  win.calls.length = 0;
+  ipc.emit('cropper-cancelled', { sender: win.webContents });
+  assert.equal(await selection, null);
+  assert.deepEqual(seen, [['showInactive', FULL], ['hide', FULL]]);
+  assert.deepEqual(win.getBounds(), FULL);
+  assert.ok(!win.calls.includes('setBounds'));
+  helper.dispose();
+});

@@ -149,6 +149,21 @@ export function planCropperCoverage(
     return { bounds: combinedBoundsOf(displays), displayId: null };
 }
 
+/**
+ * The size the window has while nobody is selecting. A window that waits unseen
+ * keeps its pictures (up to three of itself and one of the page's canvas), and
+ * this one covers every screen: 84 MB reserved on a 13 inch Retina display, some
+ * 20 MB of it really in use, for a whole meeting, whether or not an area is ever
+ * picked. So on macOS it waits at one pixel, at the same origin;
+ * beginSelection() fits it before it is shown, as it always has. Windows and Linux keep the full size: on Windows a resize is not
+ * always placed where asked (verifyCombinedBounds), and Linux makes a new
+ * window for each selection.
+ */
+export function waitingBounds(coverage: Electron.Rectangle, platform: NodeJS.Platform): Electron.Rectangle {
+    if (platform !== 'darwin') return coverage;
+    return { x: coverage.x, y: coverage.y, width: 1, height: 1 };
+}
+
 /** The part of `rect` inside `clip`, or null when they do not overlap. */
 export function intersectRect(rect: Electron.Rectangle, clip: Electron.Rectangle): Electron.Rectangle | null {
     const x = Math.max(rect.x, clip.x);
@@ -888,7 +903,8 @@ export class CropperWindowHelper {
 
         console.log(`[CropperWindowHelper] Creating cropper window with bounds:`, combinedBounds, coverage.displayId === null ? '(all screens)' : `(screen ${coverage.displayId})`);
 
-        const windowSettings = buildCropperWindowSettings(combinedBounds, process.platform);
+        const firstBounds = waitingBounds(combinedBounds, process.platform);
+        const windowSettings = buildCropperWindowSettings(firstBounds, process.platform);
 
         const win = new BrowserWindow(aroundPage(windowSettings, page))
         require('./preloadBridgeGuard').attachPreloadBridgeGuard(win, 'cropper')
@@ -930,7 +946,7 @@ export class CropperWindowHelper {
         if (process.platform === 'win32') {
             this.applyCombinedBounds(combinedBounds, 'create:win32-span');
         } else {
-            this.verifyCombinedBounds(combinedBounds, 'create');
+            this.verifyCombinedBounds(firstBounds, 'create');
         }
 
         if (process.platform === "darwin") {
@@ -1052,6 +1068,9 @@ export class CropperWindowHelper {
                     this.cropperWindow.setOpacity(0);
                 }
                 this.cropperWindow.hide();
+                const shown = this.cropperWindow.getBounds();
+                const waiting = waitingBounds(shown, process.platform);
+                if (!boundsMatch(waiting, shown)) this.cropperWindow.setBounds(waiting);
             }
         }
     }
