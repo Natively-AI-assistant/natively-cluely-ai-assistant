@@ -1920,6 +1920,8 @@ export class AppState {
   private _macDockIconOverridden = false; // app.dock.setIcon() has replaced the bundle icon (see utils/disguiseIcon.ts)
   private _ollamaBootstrapPromise: Promise<void> | null = null;
   private screenshotCaptureInProgress: boolean = false;
+  /** From the hide for a picture until the windows are back: on Windows that is before it is saved. */
+  private screenshotWindowsAway: boolean = false;
   private localWhisperRecoveryNotice: LocalWhisperRecoveryNotice | null = null;
   // Family-keyed stash for the generalized ONNX load-sentinel recovery
   // notices (intent / embeddings / reranker). Whisper keeps its dedicated
@@ -10488,8 +10490,8 @@ export class AppState {
     if (win && !win.isDestroyed()) win.webContents.send('stealth:mirror-notice', kind);
   }
 
-  public isScreenshotCaptureInProgress(): boolean {
-    return this.screenshotCaptureInProgress;
+  public areWindowsAwayForScreenshot(): boolean {
+    return this.screenshotWindowsAway;
   }
 
   private createScreenshotCaptureSession(
@@ -10656,6 +10658,7 @@ export class AppState {
 
     const session = this.createScreenshotCaptureSession(captureKind, restoreFocus);
     this.screenshotCaptureInProgress = true;
+    this.screenshotWindowsAway = true;
     // The phone mirror's Show / Hide button ignores this hide, and a tap
     // during it waits for the restore (#667).
     this.phoneVisibility?.holdStart();
@@ -10676,6 +10679,7 @@ export class AppState {
         if (!session.restored) this.restoreWindowsAfterScreenshot(session);
       } finally {
         this.screenshotCaptureInProgress = false;
+        this.screenshotWindowsAway = false;
         this.phoneVisibility?.holdEnd();
       }
     }
@@ -10689,6 +10693,7 @@ export class AppState {
   private screenshotPictureTaken(session: ScreenshotCaptureSession, platform: NodeJS.Platform = process.platform): void {
     if (platform !== 'win32' || session.restored) return;
     session.restored = true;
+    this.screenshotWindowsAway = false; // the mirror guard looks at the windows again
     this.restoreWindowsAfterScreenshot(session);
   }
 
@@ -10833,7 +10838,7 @@ export class AppState {
   }
 
   public async takeSelectiveScreenshot(restoreFocus: boolean = true): Promise<string> {
-    return this.withScreenshotCaptureSession('selective', restoreFocus, async (session) => {
+    return this.withScreenshotCaptureSession('selective', restoreFocus, async () => {
       let captureArea: Electron.Rectangle | undefined;
 
       if (process.platform === 'win32' || process.platform === 'darwin') {
@@ -10850,7 +10855,9 @@ export class AppState {
         if (process.platform === 'win32') await new Promise(resolve => setTimeout(resolve, 40));
       }
 
-      return this.screenshotHelper.takeSelectiveScreenshot(captureArea, () => this.screenshotPictureTaken(session))
+      // The windows come back once it is saved: the overlay does not hold a question
+      // for this picture (NativelyInterface tracks the other two kinds only).
+      return this.screenshotHelper.takeSelectiveScreenshot(captureArea)
     })
   }
 
@@ -13815,7 +13822,7 @@ if (process.env.THINKING_MATRIX === '1') {
       },
       isUndetectable: () => appState.getUndetectable(),
       anyWindowVisible: () => appState.isAnyMirrorHideableWindowVisible(),
-      isBusy: () => appState.isScreenshotCaptureInProgress(),
+      isBusy: () => appState.areWindowsAwayForScreenshot(),
       hideAll: () => appState.hideWindowsForMirroring(),
       restore: (session) => appState.restoreWindowsAfterMirroring(session),
       merge: (earlier, later) => appState.mergeMirroringHides(earlier, later),
