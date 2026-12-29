@@ -540,6 +540,7 @@ function windowHelperFixture(platform) {
     isWindowVisible: true,
     visibilityListener: null,
     launcherWindow: fakeWindow('launcher'),
+    hiddenPages: { windowsChanged() {} },
     overlayWindow: fakeWindow('overlay'),
     pillWindow: null,
     toggleWindow: null,

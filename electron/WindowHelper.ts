@@ -32,6 +32,7 @@ import { probeAccelerator } from './services/acceleratorValidation';
 import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
 import { SmallWindowProcess, aroundPage } from './utils/smallWindowProcess';
+import { HiddenPageMemory } from './utils/hiddenPageMemory';
 
 /**
  * The window diagnostics (telemetry/settingsWindowsShortcuts.ts): overlay_visibility,
@@ -141,6 +142,11 @@ export class WindowHelper {
   private toggleWindow: BrowserWindow | null = null;
   /** Toggle, quick settings, model picker and cropper run in the pill's page process. */
   public readonly smallWindows = new SmallWindowProcess(() => this.pillWindow);
+  // The start window whenever it is hidden; the meeting's own windows only once
+  // the meeting is over: hidden in a running one, their next answer must come as
+  // fast as ever. The pill's page stands for all the small ones, they share it.
+  private readonly hiddenPages = new HiddenPageMemory(() =>
+    this.appState.getIsMeetingActive() ? [this.launcherWindow] : [this.launcherWindow, this.overlayWindow, this.pillWindow]);
   // Pill content size as reported by its renderer (w-fit). Fallback covers
   // the first frames before the first report.
   private pillSize: { width: number; height: number } = { width: 200, height: 44 };
@@ -1484,6 +1490,8 @@ export class WindowHelper {
   }
 
   private setWindowVisible(visible: boolean): void {
+    // Every show and hide comes through here, also when the flag stays as it was.
+    this.hiddenPages.windowsChanged();
     if (this.isWindowVisible === visible) return;
     this.isWindowVisible = visible;
     this.notifyVisibilityListener();
