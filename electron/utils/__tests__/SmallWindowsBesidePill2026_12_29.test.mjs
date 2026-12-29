@@ -210,9 +210,11 @@ for (const platform of ['darwin', 'win32']) {
   });
 
   test(`${platform}: its page is gone, or never heard the line: it does not stay to swallow clicks`, async () => {
-    const crash = menu(); const page = blankPage(); crash.opened[0].build(page); page.emit('render-process-gone', {}, { reason: 'crashed' }); await new Promise((r) => setTimeout(r, 10)); assert.equal(crash.self.popoverCatcher, null);
+    // Not a fixed wait: on a busy computer 10 ms are over before the window is taken away.
+    const gone = async (self) => { for (let i = 0; i < 500 && self.popoverCatcher; i++) await new Promise((r) => setTimeout(r, 10)); };
+    const crash = menu(); const page = blankPage(); crash.opened[0].build(page); page.emit('render-process-gone', {}, { reason: 'crashed' }); await gone(crash.self); assert.equal(crash.self.popoverCatcher, null);
     crash.self.syncPopoverCatcher(); assert.equal(crash.opened.length, 2, 'the next menu gets a new one');
-    const deaf = menu(); deaf.opened[0].build(blankPage(false)); await new Promise((r) => setTimeout(r, 10)); assert.equal(deaf.self.popoverCatcher, null);
+    const deaf = menu(); deaf.opened[0].build(blankPage(false)); await gone(deaf.self); assert.equal(deaf.self.popoverCatcher, null);
   });
 }
 

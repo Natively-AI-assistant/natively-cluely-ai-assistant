@@ -7,10 +7,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const { shareMicUsers, withSharedMicUsers, MIC_USERS_FRESH_MS } = await import(path.join(root, 'dist-electron/electron/services/meetingDetection/sharedMicUsers.js'));
+const { shareMicUsers, withSharedMicUsers, MIC_USERS_FRESH_MS } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/meetingDetection/sharedMicUsers.js')).href);
 
 const setup = (answers = () => [{ pid: 1 }]) => {
     const s = { t: 1000, asked: 0 };
