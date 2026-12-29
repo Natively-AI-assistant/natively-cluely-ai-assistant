@@ -601,6 +601,7 @@ module.exports.isAccessibilityGranted = nativeBinding.isAccessibilityGranted
 module.exports.isImeKeyboardActive = nativeBinding.isImeKeyboardActive
 module.exports.probeOutputRoutes = nativeBinding.probeOutputRoutes
 module.exports.getPlayingApps = nativeBinding.getPlayingApps
+module.exports.listDevices = nativeBinding.listDevices
 module.exports.readCallTree = nativeBinding.readCallTree
 module.exports.requestCalendarAccess = nativeBinding.requestCalendarAccess
 module.exports.screenCaptureDisplaysAvailable = nativeBinding.screenCaptureDisplaysAvailable

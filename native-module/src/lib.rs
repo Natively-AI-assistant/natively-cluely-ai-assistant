@@ -1145,6 +1145,34 @@ pub fn get_output_devices() -> Vec<AudioDeviceInfo> {
     }
 }
 
+pub struct ListDevicesTask {
+    outputs: bool,
+}
+
+impl napi::Task for ListDevicesTask {
+    type Output = Vec<AudioDeviceInfo>;
+    type JsValue = Vec<AudioDeviceInfo>;
+
+    fn compute(&mut self) -> napi::Result<Self::Output> {
+        let outputs = self.outputs;
+        // napi catches no panic here, and one would end the app.
+        std::panic::catch_unwind(|| if outputs { get_output_devices() } else { get_input_devices() })
+            .map_err(|_| napi::Error::from_reason("the device list failed"))
+    }
+
+    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> napi::Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// get_input_devices / get_output_devices on a worker thread: on macOS a device
+/// that is slow to answer held the main thread for 10 to 12 s (2026-12-29). JS
+/// asks for it on macOS only.
+#[napi(ts_return_type = "Promise<Array<AudioDeviceInfo>>")]
+pub fn list_devices(outputs: bool) -> napi::bindgen_prelude::AsyncTask<ListDevicesTask> {
+    napi::bindgen_prelude::AsyncTask::new(ListDevicesTask { outputs })
+}
+
 /// macOS: whether ScreenCaptureKit can currently enumerate a display (false
 /// while every display is asleep — the state in which an SCK stream stops
 /// with -3815 and a rebuild would fail "No displays found"). Always true on

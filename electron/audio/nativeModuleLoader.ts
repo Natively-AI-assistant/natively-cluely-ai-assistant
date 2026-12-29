@@ -17,6 +17,8 @@ export interface NativeModule {
   deactivateDodoKey?: (licenseKey: string, instanceId: string) => Promise<string>;
   getInputDevices(): Array<AudioDeviceInfo>;
   getOutputDevices(): Array<AudioDeviceInfo>;
+  /** Either list, made on a worker thread. */
+  listDevices?: (outputs: boolean) => Promise<Array<AudioDeviceInfo>>;
   // Default-output device id for the system default route. Optional because
   // existing shipped binaries don't have it — main.ts checks `typeof` before
   // calling. Requires a binary rebuild (cargo build --release).

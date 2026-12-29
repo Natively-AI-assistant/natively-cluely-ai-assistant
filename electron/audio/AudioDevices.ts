@@ -51,4 +51,24 @@ export class AudioDevices {
             return [];
         }
     }
+
+    /**
+     * The same lists for a window that asks. macOS: made on a worker thread. Every device
+     * is asked, and one that is slow to answer held the app for 10 to 12 s each time
+     * Settings opened (2026-12-29). Windows, and whenever that fails: as above.
+     */
+    public static async list(
+        kind: 'input' | 'output',
+        platform: NodeJS.Platform = process.platform,
+        native: { listDevices?: (outputs: boolean) => Promise<AudioDevice[]> } | null = NativeModule,
+    ): Promise<AudioDevice[]> {
+        if (platform === 'darwin' && typeof native?.listDevices === 'function') {
+            try {
+                return filterSelectableDevices(await native.listDevices(kind === 'output'));
+            } catch (e) {
+                console.warn(`[AudioDevices] The ${kind} list failed on the worker thread, asking again:`, e);
+            }
+        }
+        return kind === 'output' ? AudioDevices.getOutputDevices() : AudioDevices.getInputDevices();
+    }
 }
