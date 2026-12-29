@@ -117,8 +117,18 @@ before(async () => {
 after(() => removeTreeWithLinks(dir, ['node_modules']));
 
 test('the live line: while the other side speaks nothing in it runs without end', () => {
-  const speaking = line({ text: 'So tell me about a time', isActive: true });
-  assert.match(speaking, /data-testid="speaking-light"/, 'the dot keeps its place at the end of the words');
+  const speaking = line({ text: 'So tell me about a time' });
+  assert.match(speaking, /So tell me about a time/);
   assert.doesNotMatch(speaking, /animate-/);
-  assert.doesNotMatch(line({ text: 'So tell me about a time', isActive: false }), /speaking-light/);
+});
+
+// The dot after the newest word was never seen (the line's fade left 2 to 5 % of it). Taken
+// away by the owner on 29 December, and with it a render of the whole overlay at the start
+// and at the end of every sentence, and a hop of the words by the dot's 11 px.
+test('no speaking light: the words keep its 11 px, and no state of the overlay follows the speaker', () => {
+  const speaking = line({ text: 'So tell me about a time' });
+  assert.doesNotMatch(speaking, /speaking-light|emerald|rounded-full/);
+  assert.match(speaking, /pr-\[11px\]/, 'the newest word stands where it stood beside the dot');
+  const overlay = fs.readFileSync(path.join(ROOT, 'src/components/NativelyInterface.tsx'), 'utf8');
+  assert.doesNotMatch(overlay, /InterviewerSpeaking|interviewerSpeakingRef/);
 });
