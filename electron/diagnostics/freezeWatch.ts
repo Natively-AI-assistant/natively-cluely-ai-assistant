@@ -53,6 +53,8 @@ export interface FreezeKind {
   cpuMs: number;
   /** The longest the watching thread itself was woken too late meanwhile. */
   lateMs: number;
+  /** The calls it was stuck in and for how many seconds, 'native:MicrophoneCapture.start=18.1' (timeCall). */
+  calls: string[];
 }
 
 export interface FreezeMarker {
@@ -151,6 +153,38 @@ export function suspectsFor(fromMono: number, entries: { label: string; at: numb
   return out.slice(-4);
 }
 
+// What the main thread waited in: a call into the system (the native module) or
+// the part of an IPC handler that runs before its first await. suspectsFor says
+// what began beside a freeze; this says what lasted through it. On globalThis:
+// the build gives several bundles their own copy of this module.
+interface SlowCall { label: string; at: number; ms: number }
+const SLOW_CALL_MS = 1_000;
+const slowCalls: { watching: boolean; list: SlowCall[] } =
+  ((globalThis as any).__nativelySlowCallsV1__ ??= { watching: false, list: [] });
+
+/** Runs `fn`, and remembers it by name when it held this thread for a second or more. */
+export function timeCall<T>(label: string, fn: () => T): T {
+  if (!slowCalls.watching) return fn();
+  const at = Number(monoNow());
+  try {
+    return fn();
+  } finally {
+    const ms = Number(monoNow()) - at;
+    if (ms >= SLOW_CALL_MS) {
+      slowCalls.list.push({ label: String(label).slice(0, 60), at, ms });
+      if (slowCalls.list.length > RECENT_MAX) slowCalls.list.shift();
+    }
+  }
+}
+
+/** The slow calls that ran during a freeze, in the order they ended, each with its seconds. */
+export function slowCallsDuring(fromMono: number, ms: number, calls: SlowCall[] = slowCalls.list): string[] {
+  return calls
+    .filter((c) => c.at <= fromMono + ms && c.at + c.ms >= fromMono)
+    .slice(-4)
+    .map((c) => `${c.label}=${Math.round(c.ms / 100) / 10}`);
+}
+
 let worker: Worker | null = null;
 let beatMs = FREEZE_BEAT_MS;
 let beats: BigInt64Array | null = null;
@@ -241,13 +275,16 @@ export function startFreezeWatch(opts: FreezeWatchOptions): boolean {
       },
     });
     worker = w;
+    slowCalls.watching = true;
     w.unref();
     w.on('message', (m: any) => {
       if (m?.type !== 'freeze' || reports >= MAX_FREEZE_REPORTS_PER_RUN) return;
       reports++;
       let suspects: string[] = [];
+      let calls: string[] = [];
       try { suspects = suspectsFor(Number(m.from) || 0); } catch { /* */ }
-      try { opts.onFreeze(Number(m.ms) || 0, m.state, suspects, { cpuMs: Number(m.cpuMs) || 0, lateMs: Number(m.lateMs) || 0 }); } catch { /* diagnostics only */ }
+      try { calls = slowCallsDuring(Number(m.from) || 0, Number(m.ms) || 0); } catch { /* */ }
+      try { opts.onFreeze(Number(m.ms) || 0, m.state, suspects, { cpuMs: Number(m.cpuMs) || 0, lateMs: Number(m.lateMs) || 0, calls }); } catch { /* diagnostics only */ }
     });
     w.on('error', (err) => opts.log?.(`[FreezeWatch] worker failed: ${(err as Error)?.message ?? err}`));
     // Only this worker's own exit clears the slot: a stopped one exits after a new one may have started.
@@ -281,6 +318,7 @@ export function holdFreezeWatch<T>(fn: () => T): T {
 export function stopFreezeWatch(): void {
   try { if (beatTimer) clearInterval(beatTimer); } catch { /* */ }
   beatTimer = null;
+  slowCalls.watching = false;
   if (beats) Atomics.store(beats, 1, 1n);
   try { void worker?.terminate(); } catch { /* */ }
   worker = null;
@@ -294,4 +332,5 @@ export function __resetFreezeWatchForTests(): void {
   reports = 0;
   previous = undefined;
   recent.length = 0;
+  slowCalls.list.length = 0;
 }

@@ -12619,8 +12619,8 @@ function startFreezeWatchSafely(): void {
       initialState: freezeStateOf(getDiagnosticState()),
       onFreeze: (ms, state, suspects, how) => {
         const sec = Math.round(ms / 100) / 10;
-        logToFile(`[FreezeWatch] the main process did not answer for ${sec} s (meeting=${state.meeting}, models=${state.models.join(',') || 'none'}, phase=${state.phase}${suspects.length ? `; began as ${suspects.join(', ')} started` : ''})`);
-        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, cpu_used_sec: Math.round(how.cpuMs / 100) / 10, watch_late_sec: Math.round(how.lateMs / 100) / 10, ipc_before: suspects, last_events: lastEvents(), ...memoryNow() };
+        logToFile(`[FreezeWatch] the main process did not answer for ${sec} s (meeting=${state.meeting}, models=${state.models.join(',') || 'none'}, phase=${state.phase}${suspects.length ? `; began as ${suspects.join(', ')} started` : ''}${how.calls.length ? `; stuck in ${how.calls.join(', ')}` : ''})`);
+        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, cpu_used_sec: Math.round(how.cpuMs / 100) / 10, watch_late_sec: Math.round(how.lateMs / 100) / 10, slow_calls: how.calls, ipc_before: suspects, last_events: lastEvents(), ...memoryNow() };
         recordFreezeLocally(userDataDir, seen);
         try {
           require('./services/telemetry/TelemetryService').telemetryService.track({

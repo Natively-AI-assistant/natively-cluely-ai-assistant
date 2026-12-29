@@ -1,6 +1,6 @@
 // ipcHandlers.ts
 
-import { holdFreezeWatch, noteWorkStart } from './diagnostics/freezeWatch';
+import { holdFreezeWatch, noteWorkStart, timeCall } from './diagnostics/freezeWatch';
 import { CRASH_HISTORY_FILE } from './diagnostics/crashReports';
 import * as crypto from 'crypto';
 import { prewarmPreparedJpeg } from './services/screen/preparedJpeg';
@@ -463,9 +463,10 @@ export function initializeIpcHandlers(appState: AppState): void {
   const registeredHandlers = new Map<string, (event: any, ...args: any[]) => any>();
   // Each call notes its channel (never its arguments) for the freeze watch:
   // a main-thread freeze that began as a handler started names it
-  // (diagnostics/freezeWatch.ts noteWorkStart).
+  // (diagnostics/freezeWatch.ts noteWorkStart), and so does one its first,
+  // synchronous part lasted through (timeCall).
   const notingWork = <F extends (event: any, ...args: any[]) => any>(channel: string, fn: F): F =>
-    ((event: any, ...args: any[]) => { noteWorkStart(channel); return fn(event, ...args); }) as F;
+    ((event: any, ...args: any[]) => { noteWorkStart(channel); return timeCall(channel, () => fn(event, ...args)); }) as F;
   const safeHandle = (
     channel: string,
     listener: (event: any, ...args: any[]) => Promise<any> | any,

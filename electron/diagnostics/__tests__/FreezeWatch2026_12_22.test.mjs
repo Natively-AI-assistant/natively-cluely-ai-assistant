@@ -83,6 +83,37 @@ test('a freeze says whether the main process was busy or waited', { timeout: 15_
   for (const how of [worked, waited]) assert.ok(how.lateMs >= 0 && how.lateMs < 1000, JSON.stringify(how));
 });
 
+test('a freeze names the calls it was stuck in, and for how long', { timeout: 15_000 }, async () => {
+  const freezes = [];
+  // Not watching yet: the call just runs.
+  assert.equal(FW.timeCall('native:early', () => 7), 7);
+  start(userData(), freezes);
+  await sleep(200);
+  assert.equal(FW.timeCall('quick', () => 'answer'), 'answer');
+  assert.throws(() => FW.timeCall('get-input-devices', () => FW.timeCall('native:getInputDevices', () => { busy(1200); throw new Error('no device'); })), /no device/);
+  await sleep(300);
+  assert.equal(freezes.length, 1);
+  assert.equal(freezes[0].how.calls.length, 2, JSON.stringify(freezes[0].how.calls));
+  assert.match(freezes[0].how.calls[0], /^native:getInputDevices=1\.[2-9]$/);
+  assert.match(freezes[0].how.calls[1], /^get-input-devices=1\.[2-9]$/);
+  // The next one was in none of them.
+  busy(1200);
+  await sleep(300);
+  assert.deepEqual(freezes[1].how.calls, []);
+});
+
+test('slow calls: only those that ran during the freeze, the last four', () => {
+  const calls = [
+    { label: 'before', at: 1_000, ms: 2_000 },
+    { label: 'native:getOutputDevices', at: 9_900, ms: 1_500 },
+    { label: 'native:MicrophoneCapture.start', at: 11_500, ms: 18_140 },
+    { label: 'after', at: 31_000, ms: 1_200 },
+  ];
+  assert.deepEqual(FW.slowCallsDuring(10_000, 20_000, calls), ['native:getOutputDevices=1.5', 'native:MicrophoneCapture.start=18.1']);
+  const many = Array.from({ length: 6 }, (_, i) => ({ label: `c${i}`, at: 10_000 + i, ms: 1_000 }));
+  assert.deepEqual(FW.slowCallsDuring(10_000, 20_000, many), ['c2=1', 'c3=1', 'c4=1', 'c5=1']);
+});
+
 test('a stall shorter than the threshold is not a freeze', { timeout: 15_000 }, async () => {
   const freezes = [];
   start(userData(), freezes);
@@ -173,12 +204,13 @@ test('a freeze marker is not another run\'s, and not said of a run that quit', (
 });
 
 test('the main_freeze event fits its catalogue entry', () => {
-  const props = { freeze_sec: 12.4, meeting: true, models: ['stt_whisper'], phase: 'running', cpu_used_sec: 0.2, watch_late_sec: 0, ipc_before: ['export-debug-logs'] };
+  const props = { freeze_sec: 12.4, meeting: true, models: ['stt_whisper'], phase: 'running', cpu_used_sec: 0.2, watch_late_sec: 0, ipc_before: ['export-debug-logs'], slow_calls: ['native:MicrophoneCapture.start=18.1', 'start-meeting=18.2'] };
   const { droppedFields, event } = filterByCatalogue({ name: 'main_freeze', properties: props }, CATALOGUE);
   assert.deepEqual(droppedFields, []);
   assert.equal(event.properties.ipc_before, 'export-debug-logs');
   assert.equal(event.properties.cpu_used_sec, 0.2);
   assert.equal(event.properties.watch_late_sec, 0);
+  assert.equal(event.properties.slow_calls, 'native:MicrophoneCapture.start=18.1,start-meeting=18.2');
 });
 
 test('wiring: started after startup, the IPC handlers note their channel, deliberate dialogs hold the watch', () => {
@@ -187,11 +219,13 @@ test('wiring: started after startup, the IPC handlers note their channel, delibe
   assert.match(main, /name: 'main_freeze',\n[^\n]*\n\s+\.\.\.\(ms >= 10_000 \? \{ status: 'error' \} : \{\}\),/);
   assert.match(main, /holdFreezeWatch\(\(\) => dialog\.showErrorBox\('Natively — display error', crashLoopDialogMessage\(gpuOutcome\)\)\)/);
   const ipc = read('electron/ipcHandlers.ts');
-  assert.match(ipc, /\(\(event: any, \.\.\.args: any\[\]\) => \{ noteWorkStart\(channel\); return fn\(event, \.\.\.args\); \}\) as F;/);
+  assert.match(ipc, /\(\(event: any, \.\.\.args: any\[\]\) => \{ noteWorkStart\(channel\); return timeCall\(channel, \(\) => fn\(event, \.\.\.args\)\); \}\) as F;/);
   assert.match(ipc, /ipcMain\.handle\(channel, notingWork\(channel, listener\)\);/);
   assert.match(ipc, /listener = notingWork\(channel, listener\);\n\s+ipcMain\.on\(channel, listener\);/);
   assert.match(ipc, /holdFreezeWatch\(\(\) => dialog\.showMessageBoxSync\(win, lanBindDialogOptions\)\)/);
   assert.match(read('electron/services/FunnelTelemetry.ts'), /takePreviousRunFreeze\(app\.getPath\('userData'\)\)/);
+  assert.match(main, /slow_calls: how\.calls,/);
+  assert.match(read('electron/audio/nativeModuleLoader.ts'), /cached = nameNativeCalls\(mod\);/);
   // Every synchronous dialog in the main process holds the watch, or runs before it starts.
   for (const rel of ['electron/main.ts', 'electron/ipcHandlers.ts']) {
     const src = read(rel);
