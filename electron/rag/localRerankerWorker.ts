@@ -1,6 +1,7 @@
 // electron/rag/localRerankerWorker.ts
 //
-// Worker-thread host for LocalReranker's cross-encoder ONNX inference.
+// LocalReranker's cross-encoder ONNX inference, in a process of its own or in a
+// worker thread (utils/modelWorkerHost.ts).
 // Mirrors
 // electron/rag/providers/localEmbeddingWorker.ts.
 //
@@ -17,7 +18,7 @@
 //     -> { type: 'result', requestId, scores: number[] } | { type: 'error', requestId, error }
 
 import * as path from 'path';
-import { parentPort } from 'worker_threads';
+import { parentPort as threadPort } from 'worker_threads';
 import { getBoundedOnnxSessionOptions } from '../utils/onnxThreadConfig';
 import {
   hasSentenceTransformerHead, loadSentenceTransformerHead, scoreWithHead,
@@ -25,8 +26,11 @@ import {
 } from './sentenceTransformerHead';
 import { trustSystemCertificates } from '../utils/systemCertificates';
 import { collectGarbageHere, unloadWhenUnused } from '../utils/workerMemory';
+import { announceToHost, endOnUncaughtError, hostPortFor } from '../utils/workerHostPort';
 
-if (!parentPort) throw new Error('localRerankerWorker must be run as a Worker thread');
+const parentPort = hostPortFor(threadPort, process as { parentPort?: any });
+endOnUncaughtError(parentPort);
+if (!parentPort) throw new Error('localRerankerWorker must be run as a Worker thread or a utility process');
 
 // A non-bundled reranker downloads on this thread, and the CA list is per thread.
 trustSystemCertificates();
@@ -133,7 +137,7 @@ async function disposeAll(): Promise<void> {
 let queue: Promise<void> = Promise.resolve();
 
 // Unused, it is let go like the search model (localEmbeddingWorker.ts); the next question
-// has it back in 0.1 to 0.3 s. Measured on macOS 27: 20 MB return at once, the other 100 stay
+// has it back in 0.1 to 0.3 s. A process of its own is ended before that (ModelRest). In a thread, measured on macOS 27: 20 MB return at once, the other 100 stay
 // with the process as empty blocks for whatever it needs next. On the queue as well, so that
 // it cannot go from under a ranking.
 const unused = unloadWhenUnused(() => {
@@ -229,3 +233,6 @@ async function handleMessage(msg: any): Promise<void> {
     });
   }
 }
+
+// Last: every listener is attached by now.
+announceToHost(parentPort);
