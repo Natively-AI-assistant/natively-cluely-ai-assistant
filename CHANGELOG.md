@@ -29,7 +29,7 @@ A lighter app: less memory in a meeting, quicker answers, lower cost with your o
 - **Crash on macOS 13** — ScreenCaptureKit can report a stopped audio stream without an error; its text was read all the same and the app ended.
 - **Wrong speaker** — on a new microphone connection the other side's words out of the speakers were taken for the user's.
 - **Quit** — a helper process that the app itself ends no longer closes the database during the quit.
-- **Diagnostics** — a freeze report says whether the app was busy or waiting, a microphone that stopped delivering has a code, and a report Chromium writes without a crash is not counted as one.
+- **Diagnostics** — a freeze report says whether the app was busy or waiting and names the call it was stuck in, an answer you stopped is no longer counted as an AI error, a microphone that stopped delivering has a code, and a report Chromium writes without a crash is not counted as one.
 - **Homebrew script** — starts again.
 
 ## [3.3.4] - 2026-12-29
