@@ -3766,6 +3766,20 @@ body {
   container-name: overlay-shell;
 }
 
+/* The meeting card fills its transparent window, so no part of the page is ever
+   behind it: a backdrop-filter here has nothing to blur (the desktop is out of
+   the page's reach) and still had the whole card drawn again for every frame,
+   whatever moved in it (29 % of a graphics core for one pulsing dot, 14 %
+   without). will-change keeps the one thing it did do: the card stays the
+   backdrop root, so the glass inside it is drawn against the card as before.
+   Same picture to the last value in all four themes. The popups, the pill and
+   the settings previews keep their blur: they do not carry these classes. */
+[data-shell-card].overlay-shell-surface.overlay-shell-container {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  will-change: opacity;
+}
+
 .overlay-input-placeholder-compact { display: none; }
 
 @container overlay-shell (max-width: 560px) {
