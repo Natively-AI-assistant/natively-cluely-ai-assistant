@@ -9,7 +9,7 @@ A lighter app: less memory in a meeting, quicker answers, lower cost with your o
 - **Search models** — the bundled search model and the reranker run in processes of their own, which end after 5 unused minutes (15 in a meeting) and are back in 0.4 and 0.2 seconds.
 - **Local speech models** — one that nobody uses is unloaded after 15 minutes and loaded again when a call is detected. Nemotron stays loaded.
 - **Ollama** — a model is held through a meeting and given back five minutes after it, at once when the app quits or another model is chosen.
-- **Windows of the app** — the five small windows share one page process, the overlay loads a page of its own, and a page nobody can see gives its memory back after ten seconds.
+- **Windows of the app** — the five small windows share one page process, the overlay loads a page of its own, and a page nobody can see gives its memory back after a minute.
 
 ### Improved
 
