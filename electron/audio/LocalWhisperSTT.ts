@@ -131,6 +131,7 @@ function localSttMemoryRefusal(check: ModelMemoryCheck): Error {
 import { NEMOTRON_AUTO_LANG_ID, resolveNemotronLangId } from './whisper/nemotron/languageTable';
 import { acquireSharedNemotronWorker } from './whisper/nemotron/sharedWorkerRegistry';
 import { acquireSharedCohereWorker, cohereChannelsShareWorker, isSharedCohereWorkerRunning } from './whisper/cohere/sharedWorker';
+import { TINYASR_MEMORY_MARGIN_GB } from './whisper/tinyasr/packs';
 import { acquireSharedTinyAsrWorker, isSharedTinyAsrWorkerRunning } from './whisper/tinyasr/sharedWorker';
 // The engine's fixed audio window. Imported rather than duplicated as a local
 // literal so the streaming gate can never drift out of sync with the value
@@ -508,14 +509,22 @@ export class LocalWhisperSTT extends EventEmitter {
      * pack: some packs do three times the work of others.
      *
      * Eight times the pass keeps live text to about a ninth of one core while
-     * someone speaks, for every pack. Simulated over real speech in all 45
-     * languages (2026-12-30, Apple M5 Pro): 10 to 11% of a core, against 19 to
-     * 26% at a fixed 500 ms, with the first words at the same time. On a
-     * computer so slow that the limit of 3 s applies, live text keeps moving
-     * and costs more than that.
+     * someone speaks. Until the segment has text on screen (`textShown`) it is
+     * four times, or a slow computer shows its first words late. Simulated over
+     * real speech in all 45 languages (2026-12-30), for an Apple M5 Pro and
+     * for one three times slower, about an 11th-generation Intel i5:
+     *
+     *                      light packs      heavy packs
+     *   M5 Pro              9% of a core    11%
+     *   three times slower 12%              15%, first words after 2.5 s
+     *   ... always x8      12%              13%, first words after 2.9 s
+     *   ... fixed 500 ms   27%              36%, first words after 2.4 s
+     *
+     * The limit of 3 s keeps the text moving on a computer slower still, where
+     * it then costs more.
      */
-    static interimPauseMs(passMs: number, baseMs: number): number {
-        return Math.min(3000, Math.max(baseMs, passMs * 8));
+    static interimPauseMs(passMs: number, baseMs: number, textShown: boolean): number {
+        return Math.min(3000, Math.max(baseMs, passMs * (textShown ? 8 : 4)));
     }
 
     setSampleRate(rate: number): void { this.inputSampleRate = rate; }
@@ -1531,7 +1540,7 @@ export class LocalWhisperSTT extends EventEmitter {
             const joinsLoadedModel = (this.isCohereModel && isSharedCohereWorkerRunning(this.modelId))
                 || (this.isTinyAsrModel && isSharedTinyAsrWorkerRunning(this.modelId));
             if (!joinsLoadedModel) {
-                const memory = checkMemoryForModelSize(modelSizeMb);
+                const memory = checkMemoryForModelSize(modelSizeMb, this.isTinyAsrModel ? TINYASR_MEMORY_MARGIN_GB : undefined);
                 if (!memory.ok) throw localSttMemoryRefusal(memory);
             }
             const [family, acquireShared] = this.isTinyAsrModel ? ['TinyASR', acquireSharedTinyAsrWorker] as const
@@ -1862,7 +1871,7 @@ export class LocalWhisperSTT extends EventEmitter {
                     return;
                 }
                 this.handleStreamingPartial(msg.text);
-                if (msg.passMs !== undefined) this.pauseStreamingLoop(LocalWhisperSTT.interimPauseMs(msg.passMs, this.streamingIntervalBaseMs));
+                if (msg.passMs !== undefined) this.pauseStreamingLoop(LocalWhisperSTT.interimPauseMs(msg.passMs, this.streamingIntervalBaseMs, this.lastEmittedText !== ''));
             } else if (msg.type === 'result') {
                 if (msg.taskId?.startsWith('t')) this.finalTasksOutstanding = Math.max(0, this.finalTasksOutstanding - 1);
                 const text = this.cleanResult(msg.text);

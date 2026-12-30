@@ -52,6 +52,15 @@ export interface TinyAsrPack {
 
 /** Speech detection, needed by every pack. */
 export const TINYASR_VAD_FILE: TinyAsrFile = { path: 'models/silero_vad.onnx.gz', bytes: 1_936_861, unpackedBytes: 2_204_103 };
+/**
+ * Memory that must be free beside twice the pack's size before it is loaded, in
+ * place of the 0.5 GB every other local model is asked for. The whole helper
+ * process stays under 150 MB (peak, both channels talking, 2026-12-30), and this
+ * asks for about 0.33 GB. At 0.5 the check wanted 0.6 GB, which an 8 GB computer
+ * with a call and a browser open can be short of.
+ */
+export const TINYASR_MEMORY_MARGIN_GB = 0.25;
+
 /** Language identification, for packs with more than one app language. */
 export const TINYASR_LID_FILE: TinyAsrFile = { path: 'models/tinylid.bin.gz', bytes: 3_877_996, unpackedBytes: 4_443_098 };
 

@@ -72,6 +72,9 @@ impl TinyAsrModel {
     #[napi(catch_unwind)]
     pub fn transcribe(&self, audio: Float32Array, language: String, beam: u32) -> Result<Vec<TinyAsrWord>> {
         let mut pass = Transcription::new(&self.models, &language, beam as usize).map_err(Error::from_reason)?;
+        // The app has already cut the speech at its pauses (vadProcessor.ts), so
+        // asking at each one whether the speaker has finished is wasted passes.
+        pass.skip_end_of_turn();
         pass.push(&audio);
         pass.finish();
         Ok(pass.flatten().map(|w| TinyAsrWord { text: w.text, join: w.join }).collect())

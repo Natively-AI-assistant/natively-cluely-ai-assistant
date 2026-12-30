@@ -46,6 +46,7 @@ pub struct Transcription<'m> {
     pending: alloc::collections::VecDeque<Vec<Word>>, // multi-piece lookahead (~4 pieces) when tinypar is bound
     ctx_graph: Option<crate::context::ContextGraph>, // context biasing
     eof: bool,
+    asks_end: bool, // NATIVELY PATCH: see `skip_end_of_turn`
 }
 
 impl<'m> Transcription<'m> {
@@ -57,7 +58,7 @@ impl<'m> Transcription<'m> {
     pub fn new(m: &'m Models, lang: &str, beam: usize) -> Result<Transcription<'m>, String> {
         let lang = m.one_lang(lang)?;
         Ok(Transcription {
-            m, audio: Vec::new(), vf: Vec::new(), base_frame: 0, total_samples: 0, audio_eof: false,
+            m, audio: Vec::new(), vf: Vec::new(), base_frame: 0, total_samples: 0, audio_eof: false, asks_end: true,
             vad: VadState::new(), vad_in: false, vad_done: 0,
             lang, beam: beam.max(1), open0: 0, ctx: 0, eou_tried_to: 0, ended: true, last_end: 0.0,
             para: crate::tinypar::ParaState::new(), pending: alloc::collections::VecDeque::new(),
@@ -84,6 +85,13 @@ impl<'m> Transcription<'m> {
             return;
         }
         self.ctx_graph = self.m.asr.build_context_phrases(self.lang, phrases, score);
+    }
+
+    /// NATIVELY PATCH (NATIVELY.md): never ask the end-of-turn head. It costs an encoder pass over the piece so far at
+    /// every pause of 0.24 s, and one more when the audio ends inside a sentence. Without it a piece ends at 3 s of
+    /// silence or 20 s and is encoded once, and its last mark is the one the recognizer wrote.
+    pub fn skip_end_of_turn(&mut self) {
+        self.asks_end = false;
     }
 
     /// Append a chunk of 16 kHz mono f32 samples. Ignored after [`Self::finish`].
@@ -268,7 +276,7 @@ impl Transcription<'_> {
         // (the head needs it so: with 0.8 s more silence heard, its P falls from ~0.95 to ~0.4); the words come out
         // the same or better (FLEURS, LibriSpeech, Golos, VOA: WER within +-0.3 of decoding the piece again with the
         // silence added, no last words lost)
-        let share = self.m.asr.has_head();
+        let share = self.asks_end && self.m.asr.has_head(); // NATIVELY PATCH: asks_end
         loop {
             let Some(first) = self.speech_from(self.open0) else {
                 if !self.audio_eof && self.ctx == 0 {
@@ -290,7 +298,7 @@ impl Transcription<'_> {
                 quiet = if self.vf_at(b) { 0 } else { quiet + 1 };
                 b += 1;
                 // 0.24 s into a pause: has the speaker finished? (the turn so far, <= 30 s; ended at 0.48 s of silence)
-                if quiet == 6 && self.m.asr.has_head() {
+                if quiet == 6 && share { // NATIVELY PATCH: was has_head(), the same unless asks_end is off
                     if !self.audio_eof && b + 6 + tail_pad > n {
                         // Need 0.24 s to confirm the pause + 1.0 s lookahead for `spans` before running EOU.
                         return None;
@@ -358,7 +366,7 @@ impl Transcription<'_> {
                             last.w = crate::compat::cat_char(trim_trail(&last.w, &self.m.asr.langs[self.lang]), end_mark(&self.m.asr.langs[self.lang]));
                         }
                     }
-                } else if last && ws.last().is_some_and(|w| open_end(&w.w, &self.m.asr.langs[self.lang])) {
+                } else if self.asks_end && last && ws.last().is_some_and(|w| open_end(&w.w, &self.m.asr.langs[self.lang])) {
                     // the audio ends inside the sentence, with no mark or a plain full stop: the end-of-turn head (as
                     // live, on the turn with at least 0.24 s of silence after it) gives a full stop if the speaker had
                     // finished, "..." if not

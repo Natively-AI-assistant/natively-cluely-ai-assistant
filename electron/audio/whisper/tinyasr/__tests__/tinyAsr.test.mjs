@@ -9,6 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,15 +23,22 @@ const load = (rel) => import(pathToFileURL(dist(rel)).href);
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tiny asr é-'));
 test.after(() => fs.rmSync(userData, { recursive: true, force: true }));
+const workers = [];
+class FakeWorker extends EventEmitter {
+  constructor() { super(); this.posted = []; workers.push(this); }
+  postMessage(msg) { this.posted.push(msg); }
+  terminate() { return Promise.resolve(1); }
+}
 const origLoad = Module._load;
 Module._load = function patched(request, _p, _m) {
   if (request === 'electron') return { app: { getPath: () => userData, isReady: () => true } };
+  if (request === 'worker_threads') return { ...origLoad.apply(this, arguments), Worker: FakeWorker };
   return origLoad.apply(this, arguments);
 };
 
 const {
   isTinyAsrModelCached, resolveTinyAsrLanguage, tinyAsrFiles, tinyAsrInstalledPath, tinyAsrModelDir,
-  TINYASR_LID_FILE, TINYASR_PACKS, TINYASR_REVISION, TINYASR_VAD_FILE,
+  TINYASR_LID_FILE, TINYASR_MEMORY_MARGIN_GB, TINYASR_PACKS, TINYASR_REVISION, TINYASR_VAD_FILE,
 } = await load('audio/whisper/tinyasr/packs.js');
 const { TinyAsrEngine, acceptsTinyAsrLanguage, joinTinyAsrWords, resolveTinyAsrBinaryPath } = await load('audio/whisper/tinyasr/tinyAsrEngine.js');
 const { installTinyAsrFiles } = await load('audio/whisper/tinyasr/install.js');
@@ -42,6 +50,7 @@ const { classifyLocalModelLoadFailure } = await load('audio/whisper/loadFailure.
 const { speechModelAbout } = await load('audio/whisper/speechModelAbout.js');
 const { RECOGNITION_LANGUAGES } = await load('config/languages.js');
 const { LocalWhisperSTT } = await load('audio/LocalWhisperSTT.js');
+const { getMinFreeGBForModelSize } = await load('utils/onnxThreadConfig.js');
 
 const EN = 'TelegramMessenger/TinyASR/en-ru-uk';
 const JA = 'TelegramMessenger/TinyASR/ja';
@@ -287,9 +296,10 @@ test('interim text: the first words come early, and passes are spaced by what th
   for (const p of TINYASR_PACKS) {
     assert.deepEqual(LocalWhisperSTT.resolveStreamingProfile(p.id), { intervalMs: 500, minAudioMs: 400, skipAgreement: false });
   }
-  assert.equal(LocalWhisperSTT.interimPauseMs(30, 500), 500);
-  assert.equal(LocalWhisperSTT.interimPauseMs(200, 500), 1600);
-  assert.equal(LocalWhisperSTT.interimPauseMs(2000, 500), 3000, 'live text never stops');
+  assert.equal(LocalWhisperSTT.interimPauseMs(30, 500, true), 500);
+  assert.equal(LocalWhisperSTT.interimPauseMs(200, 500, true), 1600);
+  assert.equal(LocalWhisperSTT.interimPauseMs(200, 500, false), 800, 'half as long while nothing is on screen');
+  for (const shown of [true, false]) assert.equal(LocalWhisperSTT.interimPauseMs(2000, 500, shown), 3000, 'live text never stops');
 });
 
 test('a slow pass puts the next one off; speech after a pause does not wait for that', () => {
@@ -314,4 +324,41 @@ test('both channels share one loaded pack, and nothing is loaded before a meetin
   modelPreloader.preload(EN);
   assert.equal(modelPreloader.isWarm(EN), false);
   assert.equal(modelPreloader['loading'], false);
+});
+
+// The reading is forced through the documented override, so this is the same on
+// macOS (vm_stat) and Windows (os.freemem()); how each is read has its own tests.
+test('a full 8 GB computer: 0.4 GB free is enough for a pack, 0.2 GB is not', async () => {
+  for (const m of MODEL_CATALOG.filter((x) => x.id.startsWith('TelegramMessenger/TinyASR/'))) {
+    const floor = getMinFreeGBForModelSize(m.sizeMb, TINYASR_MEMORY_MARGIN_GB);
+    assert.ok(floor > 0.3 && floor < 0.4, `${m.id}: ${floor}`);
+  }
+  assert.equal(getMinFreeGBForModelSize(60), 0.62, 'other models keep their margin');
+
+  const pack = TINYASR_PACKS.find((p) => p.id === JA);
+  layOut(tinyAsrModelDir(getModelsDir(), JA), pack);
+  const start = async (gb) => {
+    process.env.NATIVELY_ONNX_AVAILABLE_MEM_GB = gb;
+    const stt = new LocalWhisperSTT(JA);
+    const errors = [];
+    stt.on('error', (e) => errors.push(e.message));
+    stt.setChannel('mic');
+    stt.start();
+    await sleep(50);
+    stt.stop();
+    return errors;
+  };
+  try {
+    const refused = await start('0.2');
+    assert.equal(refused.length, 1);
+    assert.match(refused[0], /insufficient available memory/);
+    assert.equal(workers.length, 0, 'nothing is started');
+
+    assert.deepEqual(await start('0.4'), []);
+    assert.equal(workers.length, 1);
+    assert.equal(workers[0].posted[0].type, 'init');
+  } finally {
+    delete process.env.NATIVELY_ONNX_AVAILABLE_MEM_GB;
+    deleteModel(JA);
+  }
 });
