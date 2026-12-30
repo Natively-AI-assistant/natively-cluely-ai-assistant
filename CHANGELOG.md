@@ -10,6 +10,7 @@ A lighter app: less memory in a meeting, quicker answers, lower cost with your o
 - **Local speech models** — one that nobody uses is unloaded after 15 minutes and loaded again when a call is detected. Nemotron stays loaded.
 - **Ollama** — a model is held through a meeting and given back five minutes after it, at once when the app quits or another model is chosen.
 - **Windows of the app** — the five small windows share one page process, the overlay loads a page of its own, and a page nobody can see gives its memory back after a minute.
+- **Antigravity and Codex logins** — Settings, AI Providers says under them that they are used at your own risk and that only the Natively API is recommended, in every app language.
 
 ### Improved
 
