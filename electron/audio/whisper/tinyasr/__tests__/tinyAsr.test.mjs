@@ -1,9 +1,9 @@
 // TinyASR: everything that can be checked without a language pack on disk. The
 // real-model check is integration.test.mjs.
 //
-// Nothing here depends on the operating system running the test, and the WASM
-// file is compiled and called for real, so a run on Windows x64 (build-smoke.yml)
-// shows that the one file the app ships works there too.
+// Nothing here depends on the operating system running the test. The checks that
+// call the native module are skipped where it has not been built
+// (npm run build:native).
 //
 // Runs against dist-electron/. Run via: npm run build:electron && npm test
 
@@ -29,10 +29,12 @@ Module._load = function patched(request, _p, _m) {
 };
 
 const {
-  isTinyAsrModelCached, resolveTinyAsrLanguage, tinyAsrFiles, tinyAsrModelDir,
+  isTinyAsrModelCached, resolveTinyAsrLanguage, tinyAsrFiles, tinyAsrInstalledPath, tinyAsrModelDir,
   TINYASR_LID_FILE, TINYASR_PACKS, TINYASR_REVISION, TINYASR_VAD_FILE,
 } = await load('audio/whisper/tinyasr/packs.js');
-const { TinyAsrEngine, acceptsTinyAsrLanguage, joinTinyAsrWords, resolveTinyAsrWasmPath } = await load('audio/whisper/tinyasr/tinyAsrEngine.js');
+const { TinyAsrEngine, acceptsTinyAsrLanguage, joinTinyAsrWords, resolveTinyAsrBinaryPath } = await load('audio/whisper/tinyasr/tinyAsrEngine.js');
+const { installTinyAsrFiles } = await load('audio/whisper/tinyasr/install.js');
+const { modelPreloader } = await load('audio/whisper/modelPreloader.js');
 const { MODEL_CATALOG, getModelsDir, getResumableDownloadFiles, isModelCached, deleteModel } = await load('audio/whisper/modelManager.js');
 const { getLocalModelLanguageSupport, isEnglishOnlyLocalModel } = await load('audio/whisper/modelLanguageSupport.js');
 const { buildWorkerInitMessage } = await load('audio/whisper/inferenceConfig.js');
@@ -43,15 +45,17 @@ const { LocalWhisperSTT } = await load('audio/LocalWhisperSTT.js');
 
 const EN = 'TelegramMessenger/TinyASR/en-ru-uk';
 const JA = 'TelegramMessenger/TinyASR/ja';
+const binary = resolveTinyAsrBinaryPath();
+const notBuilt = fs.existsSync(binary) ? false : `${binary} is not built`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The pack's files at their real sizes, without real content (sparse where the disk can). */
 function layOut(dir, pack) {
   for (const f of tinyAsrFiles(pack)) {
-    const p = path.join(dir, ...f.path.split('/'));
+    const p = tinyAsrInstalledPath(dir, f);
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, '');
-    fs.truncateSync(p, f.bytes);
+    fs.truncateSync(p, f.unpackedBytes);
   }
 }
 
@@ -114,8 +118,8 @@ test('installed means every file at its exact size; deleting one pack leaves the
   assert.equal(isModelCached(EN), true);
   assert.equal(isModelCached(JA), true);
 
-  const lid = path.join(tinyAsrModelDir(cache, EN), ...TINYASR_LID_FILE.path.split('/'));
-  fs.truncateSync(lid, TINYASR_LID_FILE.bytes - 1);
+  const lid = tinyAsrInstalledPath(tinyAsrModelDir(cache, EN), TINYASR_LID_FILE);
+  fs.truncateSync(lid, TINYASR_LID_FILE.unpackedBytes - 1);
   assert.equal(isTinyAsrModelCached(tinyAsrModelDir(cache, EN), EN), false, 'a short file');
   fs.rmSync(lid);
   assert.equal(isModelCached(EN), false, 'a missing file');
@@ -130,7 +134,7 @@ test('the worker is told to use the TinyASR engine on the CPU, on every platform
   const init = buildWorkerInitMessage(EN);
   assert.equal(init.sessionLayout, 'tinyasr');
   assert.deepEqual(init.executionProviders, ['cpu']);
-  assert.equal(speechModelAbout(EN, () => init).runtime, 'wasm');
+  assert.equal(speechModelAbout(EN, () => init).runtime, 'native');
 });
 
 // ── The engine ──────────────────────────────────────────────────────────────
@@ -154,47 +158,108 @@ test('Auto Detect: the first final decides, later ones need to be sure, short on
   assert.equal(acceptsTinyAsrLanguage(0.4, 48000, true), false);
 });
 
-test('the shipped WASM file compiles here, needs only a clock, and has the functions the engine calls', () => {
-  const wasm = new WebAssembly.Module(fs.readFileSync(dist('audio/whisper/tinyasr/tinyasr.wasm')));
-  assert.deepEqual(WebAssembly.Module.imports(wasm).map((i) => `${i.module}.${i.name}`), ['env.now']);
-  const names = new Set(WebAssembly.Module.exports(wasm).map((e) => e.name));
-  for (const name of ['memory', 'tinyasr_alloc', 'tinyasr_dealloc', 'tinyasr_load', 'tinyasr_file_new', 'tinyasr_file_push',
-    'tinyasr_file_finish', 'tinyasr_file_next', 'tinyasr_file_free', 'tinylid_load', 'tinylid_set_vad', 'tinylid_detect']) {
-    assert.ok(names.has(name), name);
+/** Stands in for the native class: notes what is asked of it. */
+function fakeNative(guesses = []) {
+  const calls = [];
+  return Object.assign(class {
+    constructor(...files) { calls.push(['load', ...files.map((f) => path.basename(f))]); }
+    loadLanguageId(file) { calls.push(['loadLanguageId', path.basename(file)]); }
+    detectLanguage(_audio, candidates) { calls.push(['detect', candidates.join()]); return guesses.shift() ?? null; }
+    transcribe(_audio, language, beam) { calls.push(['transcribe', language, beam]); return [{ text: 'word', join: false }]; }
+  }, { calls });
+}
+const guess = (language, probability) => ({ language, probability });
+const clip = new Float32Array(16000 * 3);
+
+test('the language identifier is loaded only when Auto Detect needs it', () => {
+  const Native = fakeNative([guess('ru', 0.9)]);
+  const engine = TinyAsrEngine.create('/models', EN, Native);
+  engine.transcribe(clip, 'uk', { channel: 'mic' });
+  engine.transcribe(clip, 'uk', { channel: 'mic', partial: true });
+  assert.deepEqual(Native.calls, [['load', 'en-ru-uk.tzf', 'silero_vad.onnx'], ['transcribe', 'uk', 4], ['transcribe', 'uk', 1]]);
+  assert.equal(engine.transcribe(clip, null, { channel: 'mic' }).language, 'ru');
+  assert.deepEqual(Native.calls.slice(3), [['loadLanguageId', 'tinylid.bin'], ['detect', 'en,ru,uk'], ['transcribe', 'ru', 4]]);
+
+  const One = fakeNative();
+  assert.equal(TinyAsrEngine.create('/models', JA, One).transcribe(clip, null, { channel: 'mic' }).language, 'ja');
+  assert.ok(!One.calls.some(([name]) => /detect|LanguageId/.test(name)), 'a pack with one language has nothing to detect');
+});
+
+test('Auto Detect keeps a language per channel, and asks again only while it is unsure', () => {
+  const Native = fakeNative([guess('ru', 0.4), guess('ru', 0.9), guess('ru', 0.9), guess('en', 0.9)]);
+  const engine = TinyAsrEngine.create('/models', EN, Native);
+  const detections = () => Native.calls.filter(([name]) => name === 'detect').length;
+  const partial = { channel: 'system', partial: true };
+  engine.transcribe(clip, null, partial);
+  engine.transcribe(clip, null, partial);
+  assert.equal(detections(), 2, 'unsure the first time');
+  assert.equal(engine.transcribe(clip, null, partial).language, 'ru');
+  assert.equal(detections(), 2, 'sure now');
+  engine.transcribe(clip, null, { channel: 'system' });
+  assert.equal(detections(), 3, 'a final always checks');
+  assert.equal(engine.transcribe(clip, null, { channel: 'mic' }).language, 'en');
+  assert.deepEqual([engine.autoLanguage('system'), engine.autoLanguage('mic')], ['ru', 'en']);
+  engine.forgetChannel('mic');
+  assert.deepEqual([engine.autoLanguage('system'), engine.autoLanguage('mic')], ['ru', null]);
+});
+
+test('the native module is found from the worker, in development and unpacked in the packaged app', () => {
+  const root = path.resolve('/apps/Natively é/resources');
+  const whisper = ['dist-electron', 'electron', 'audio', 'whisper'];
+  for (const [base, home] of [['repo', 'repo'], ['app.asar', 'app.asar.unpacked'], ['app.asar.unpacked', 'app.asar.unpacked']]) {
+    const folder = path.join(root, home, 'native-module');
+    const exists = (p) => path.dirname(p) === folder;
+    for (const from of [whisper, [...whisper, 'tinyasr']]) {
+      assert.equal(path.dirname(resolveTinyAsrBinaryPath(path.join(root, base, ...from), exists)), folder, `${base} ${from.at(-1)}`);
+    }
   }
 });
 
-test('the committed WASM file names no folder of the computer that built it', () => {
-  const bytes = fs.readFileSync(path.resolve(__dirname, '../tinyasr.wasm')).toString('latin1');
-  assert.doesNotMatch(bytes, /\/Users\/|\/home\/|\/private\/|[A-Z]:\\/);
-});
-
-test('the WASM file is found from the worker bundle and from the module itself', () => {
-  const beside = path.join('tinyasr', 'tinyasr.wasm');
-  assert.ok(resolveTinyAsrWasmPath(() => true).endsWith(beside));
-  assert.equal(path.basename(resolveTinyAsrWasmPath((p) => !p.endsWith(beside))), 'tinyasr.wasm');
-  // What the worker does: its own bundle sits one folder above.
-  assert.ok(fs.existsSync(path.join(path.dirname(dist('audio/whisper/whisperWorker.js')), beside)));
-});
-
-test('damaged files are reported as damaged on macOS and Windows, so that they are fetched again', () => {
-  const dir = tinyAsrModelDir(path.join(userData, 'damaged'), JA);
-  const write = (content) => {
-    for (const f of tinyAsrFiles(TINYASR_PACKS.find((p) => p.id === JA))) {
-      const p = path.join(dir, ...f.path.split('/'));
-      fs.mkdirSync(path.dirname(p), { recursive: true });
-      fs.writeFileSync(p, content);
+test('a pack is unpacked once, the gzipped files go, and a stopped or damaged install is finished later', async () => {
+  const dir = tinyAsrModelDir(path.join(userData, 'install é'), JA);
+  const files = tinyAsrFiles(TINYASR_PACKS.find((p) => p.id === JA));
+  const gz = (f) => path.join(dir, ...f.path.split('/'));
+  const asked = [];
+  const download = (content) => async (_dir, set) => {
+    asked.push(set.files.map((f) => f.path));
+    assert.equal(set.revision, TINYASR_REVISION);
+    for (const f of files.filter((x) => set.files.some((y) => y.path === x.path))) {
+      fs.mkdirSync(path.dirname(gz(f)), { recursive: true });
+      fs.writeFileSync(gz(f), content(f));
     }
   };
-  // Not gzip at all; gzip cut short; and good gzip around something else.
-  const good = zlib.gzipSync(Buffer.alloc(4096, 7));
-  for (const content of [Buffer.from('<html>proxy</html>'), good.subarray(0, good.length - 9), good]) {
-    write(content);
-    let message;
-    assert.throws(() => TinyAsrEngine.create(dir, JA), (e) => { message = `Failed to load model: ${e.message}`; return true; });
-    for (const platform of ['darwin', 'win32']) {
-      assert.equal(classifyLocalModelLoadFailure(message, { platform }), 'corrupt-files', message);
-    }
+  const good = (f) => zlib.gzipSync(Buffer.alloc(f.unpackedBytes), { level: 1 });
+  const [vad, model] = files;
+  const install = (content) => installTinyAsrFiles(dir, JA, () => {}, download(content));
+
+  // The model arrives damaged: cut short, not gzip, or gzip around something else.
+  for (const bad of [good(vad).subarray(0, 900), Buffer.from('<html>proxy</html>'), zlib.gzipSync('x')]) {
+    await assert.rejects(install((f) => (f === model ? bad : good(f))), (e) => {
+      for (const platform of ['darwin', 'win32']) {
+        assert.equal(classifyLocalModelLoadFailure(`Failed to load model: ${e.message}`, { platform }), 'corrupt-files', e.message);
+      }
+      return true;
+    });
+    assert.equal(isTinyAsrModelCached(dir, JA), false);
+    assert.equal(fs.existsSync(gz(model)), false, 'so that it is fetched again');
+  }
+  assert.deepEqual(asked, [files.map((f) => f.path), [model.path], [model.path]], 'only what is missing');
+
+  await install(good);
+  assert.equal(isTinyAsrModelCached(dir, JA), true);
+  assert.deepEqual(fs.readdirSync(path.dirname(gz(model))).sort(), ['ja.tzf', 'silero_vad.onnx']);
+  asked.length = 0;
+  await install(good);
+  assert.deepEqual(asked, [], 'a complete install asks for nothing');
+});
+
+test('the native module loads here, and calls damaged files damaged on macOS and Windows', { skip: notBuilt }, () => {
+  const dir = tinyAsrModelDir(path.join(userData, 'damaged'), JA);
+  layOut(dir, TINYASR_PACKS.find((p) => p.id === JA));
+  let message;
+  assert.throws(() => TinyAsrEngine.create(dir, JA), (e) => { message = `Failed to load model: ${e.message}`; return true; });
+  for (const platform of ['darwin', 'win32']) {
+    assert.equal(classifyLocalModelLoadFailure(message, { platform }), 'corrupt-files', message);
   }
 });
 
@@ -218,8 +283,35 @@ test('a language of the pack is kept; another one is reported and becomes Auto D
   assert.match(errors[0], /TinyASR.*"japanese".*automatic language detection/);
 });
 
-test('interim text: every 500 ms, with the two-pass agreement', () => {
+test('interim text: the first words come early, and passes are spaced by what they cost', () => {
   for (const p of TINYASR_PACKS) {
     assert.deepEqual(LocalWhisperSTT.resolveStreamingProfile(p.id), { intervalMs: 500, minAudioMs: 400, skipAgreement: false });
   }
+  assert.equal(LocalWhisperSTT.interimPauseMs(30, 500), 500);
+  assert.equal(LocalWhisperSTT.interimPauseMs(200, 500), 1600);
+  assert.equal(LocalWhisperSTT.interimPauseMs(2000, 500), 3000, 'live text never stops');
+});
+
+test('a slow pass puts the next one off; speech after a pause does not wait for that', () => {
+  const stt = new LocalWhisperSTT(EN);
+  stt['isActive'] = true;
+  stt['startStreamingLoop']();
+  try {
+    stt['pauseStreamingLoop'](1600);
+    assert.equal(stt['streamingNextDelayMs'], 1600);
+    stt['wakeStreamingLoop']();
+    assert.equal(stt['streamingNextDelayMs'], 500);
+  } finally {
+    stt['isActive'] = false;
+    stt['stopStreamingLoop']();
+  }
+});
+
+test('both channels share one loaded pack, and nothing is loaded before a meeting', () => {
+  const stt = new LocalWhisperSTT(EN);
+  assert.equal(stt['sharesWorker'], true);
+  assert.equal(stt['waitsBehindOtherChannel'], true, 'its time limits allow for the other channel');
+  modelPreloader.preload(EN);
+  assert.equal(modelPreloader.isWarm(EN), false);
+  assert.equal(modelPreloader['loading'], false);
 });

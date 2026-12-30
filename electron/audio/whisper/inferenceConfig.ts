@@ -196,7 +196,7 @@ export function buildWorkerInitMessage(
                 ? resolveParakeetExecutionProviders(executionProviders)
                 : sessionLayout === 'cohere-transcribe'
                     ? resolveCohereExecutionProviders(executionProviders)
-                    // TinyASR has no ONNX session; it runs on the CPU in WebAssembly.
+                    // TinyASR has no ONNX session; it runs on the CPU in the native module.
                     : sessionLayout === 'tinyasr'
                         ? ['cpu']
                         : executionProviders,

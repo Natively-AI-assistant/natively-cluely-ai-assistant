@@ -160,7 +160,6 @@
       "dist-electron/electron/services/documentTextThread.js",
       "dist-electron/electron/main.${platform}-${arch}.v8cache",
       "dist-electron/electron/audio/whisper/whisperWorker.js",
-      "dist-electron/electron/audio/whisper/tinyasr/tinyasr.wasm",
       "dist-electron/electron/llm/routing/routerWorker.js",
       "dist-electron/electron/rag/ggufRerankerWorker.js",
       "dist-electron/electron/rag/localRerankerWorker.js",
@@ -212,7 +211,6 @@
       "**/*.node",
       "**/*.dylib",
       "**/whisperWorker.js",
-      "**/tinyasr.wasm",
       "**/localEmbeddingWorker.js",
       "**/localRerankerWorker.js",
       "**/ggufRerankerWorker.js",
@@ -341,7 +339,7 @@
         "to": "natively.icns"
       },
       {
-        "from": "electron/audio/whisper/tinyasr/LICENSE",
+        "from": "native-module/vendor/tinyasr/LICENSE",
         "to": "licenses/tinyasr-LICENSE.txt"
       },
       {

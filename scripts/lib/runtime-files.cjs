@@ -18,10 +18,9 @@
  * fails when a shipped bundle names a built file that does not ship.
  */
 
-/** Under app.asar.unpacked: started as a worker or a utility process, or read by one from beside it. */
+/** Under app.asar.unpacked: started as a worker or a utility process. */
 const UNPACKED_SCRIPTS = [
   'dist-electron/electron/audio/whisper/whisperWorker.js',
-  'dist-electron/electron/audio/whisper/tinyasr/tinyasr.wasm',
   'dist-electron/electron/llm/routing/routerWorker.js',
   'dist-electron/electron/rag/ggufRerankerWorker.js',
   'dist-electron/electron/rag/localRerankerWorker.js',

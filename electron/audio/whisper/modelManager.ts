@@ -111,8 +111,8 @@ export const MODEL_CATALOG: WhisperModelInfo[] = [
 
   // ── TinyASR — Telegram's int4 Zipformer transducers, one ~30 MB pack per group
   //     of languages, Apache-2.0. The smallest downloads here for anything but
-  //     English. Runs in WebAssembly on the CPU, the same file on every platform
-  //     (tinyasr/tinyAsrEngine.ts). Not streaming: the open segment is
+  //     English. Runs on one CPU thread in the app's native module, the same code
+  //     on every platform (tinyasr/tinyAsrEngine.ts). Not streaming: the open segment is
   //     transcribed again for each interim line. Which packs, which languages
   //     and where `accuracy` comes from: tinyasr/packs.ts.
   ...TINYASR_PACKS.map((p): WhisperModelInfo => ({

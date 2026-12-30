@@ -3,7 +3,7 @@
 //
 // Skipped when a pack is not on this computer. It is looked for where the app
 // downloads it (<userData>/whisper-models/<model id>), or under
-// NATIVELY_TINYASR_MODELS_DIR/<model id>. Never downloads anything.
+// NATIVELY_TINYASR_MODELS_DIR/<model id>. Never downloads anything. Needs the native module (npm run build:native).
 //
 // Runs against dist-electron/. Run via: npm run build:electron && npm test
 
@@ -19,6 +19,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (...p) => path.resolve(__dirname, '../../../../../dist-electron/electron', ...p);
 const fixtures = path.resolve(__dirname, '../../__tests__/fixtures');
 const { isTinyAsrModelCached, tinyAsrModelDir } = await import(pathToFileURL(dist('audio/whisper/tinyasr/packs.js')).href);
+const { resolveTinyAsrBinaryPath } = await import(pathToFileURL(dist('audio/whisper/tinyasr/tinyAsrEngine.js')).href);
 
 // Electron's default userData folder, per platform (the test has no `app`).
 function defaultAppUserDataDir() {
@@ -29,7 +30,7 @@ function defaultAppUserDataDir() {
 const cacheDir = process.env.NATIVELY_TINYASR_MODELS_DIR || path.join(defaultAppUserDataDir(), 'whisper-models');
 const EN = 'TelegramMessenger/TinyASR/en-ru-uk';
 const FR = 'TelegramMessenger/TinyASR/fr-de';
-const missing = (id) => (isTinyAsrModelCached(tinyAsrModelDir(cacheDir, id), id) ? false : `${id} is not in ${cacheDir}`);
+const missing = (id) => (!fs.existsSync(resolveTinyAsrBinaryPath()) ? 'the native module is not built' : isTinyAsrModelCached(tinyAsrModelDir(cacheDir, id), id) ? false : `${id} is not in ${cacheDir}`);
 
 /** The data chunk of a 16 kHz mono PCM16 wav. */
 function readWav(name) {
@@ -46,18 +47,20 @@ async function withWorker(modelId, use) {
   try {
     await new Promise((resolve, reject) => {
       worker.on('error', reject);
+      let ready = 0;
       worker.on('message', (m) => {
-        if (m.type === 'ready') resolve();
+        if (m.type === 'ready') { if (++ready === 2) resolve(); }
         else if (m.taskId) waiting.get(m.taskId)?.(m);
         else if (m.type === 'error') reject(new Error(m.message));
       });
-      worker.postMessage({ type: 'init', modelId, cacheDir, sessionLayout: 'tinyasr', dtype: 'fp32' });
+      // Both at once, as at a meeting's start: the second joins the first one's model.
+      for (const channelId of ['mic', 'system']) worker.postMessage({ type: 'init', modelId, cacheDir, sessionLayout: 'tinyasr', channelId });
     });
     let n = 0;
-    await use((audio, language, streaming = false) => new Promise((resolve) => {
+    await use((audio, language, streaming = false, channelId = 'mic') => new Promise((resolve) => {
       const taskId = `t${n++}`;
       waiting.set(taskId, resolve);
-      worker.postMessage({ type: 'transcribe', taskId, audio, language, streaming });
+      worker.postMessage({ type: 'transcribe', taskId, audio, language, streaming, channelId });
     }));
   } finally {
     await worker.terminate();
@@ -91,6 +94,12 @@ test('English: Auto Detect, a pinned language, an interim pass, silence, and fin
     ]);
     assert.equal(order.indexOf('partial 1 skipped') >= 0, true, order.join(', '));
     assert.ok(order.indexOf('final 1') < order.indexOf('final 2'));
+
+    // The other channel's final does not throw this one's interim pass away.
+    const [mic, system] = await Promise.all([transcribe(audio, 'auto', true, 'mic'), transcribe(audio, 'auto', false, 'system')]);
+    assert.deepEqual([mic.channelId, mic.skipped, system.channelId], ['mic', undefined, 'system']);
+    assert.ok(mic.passMs > 0);
+    assert.equal(mic.text.slice(0, 5), system.text.slice(0, 5));
   });
 });
 

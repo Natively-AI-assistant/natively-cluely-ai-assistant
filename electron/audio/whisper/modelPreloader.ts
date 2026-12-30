@@ -455,6 +455,14 @@ class ModelPreloader {
             this.preloadNemotronViaRegistry(modelId, { label: 'Cohere Transcribe', acquire: acquireSharedCohereWorker });
             return;
         }
+        // TinyASR is not warmed. A pack loads in under 0.1 s, and speech heard
+        // while its worker starts is kept, so between meetings it uses no
+        // memory at all (tinyasr/sharedWorker.ts).
+        if (modelId.toLowerCase().includes('tinyasr')) {
+            this.dropOwnWorkers();
+            this.releaseNemotronWarmHold();
+            return;
+        }
         // Switching AWAY from Nemotron — drop the warm hold so the registry can
         // tear its worker down and free the ONNX slot for the incoming model.
         this.releaseNemotronWarmHold();

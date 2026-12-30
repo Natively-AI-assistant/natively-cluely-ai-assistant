@@ -44,7 +44,7 @@ export type WhisperModelId =
   | 'onnx-community/cohere-transcribe-2.0-nano-ONNX'
   | 'onnx-community/cohere-transcribe-2.0-ONNX'
   // TinyASR: Telegram's int4 Zipformer transducers, one ~30 MB pack per group of
-  // languages, run in WebAssembly instead of ONNX Runtime. See tinyasr/packs.ts.
+  // languages, run in the app's native module instead of ONNX Runtime. See tinyasr/packs.ts.
   | TinyAsrModelId;
 
 export type WhisperModelStatus = 'available' | 'missing' | 'downloading' | 'error';
@@ -88,7 +88,7 @@ export interface WhisperModelInfo {
    * `'cohere-transcribe'` is Cohere Transcribe 2: also an encoder and a merged
    * decoder, but run by its own engine (cohere/), not transformers.js.
    * `'tinyasr'` is a TinyASR language pack: no ONNX session, its own library
-   * compiled to WebAssembly (tinyasr/).
+   * in the app's native module (tinyasr/).
    */
   sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe' | 'tinyasr';
   /**
@@ -258,7 +258,7 @@ export type WorkerInMessage =
 export interface WorkerReadyResponse { type: 'ready'; channelId?: string; }
 export interface WorkerResultResponse { type: 'result'; taskId: string; text: string; channelId?: string; }
 /** `skipped`: the worker dropped this partial for a newer one or a final (whisperTaskQueue.ts). */
-export interface WorkerPartialResponse { type: 'partial'; taskId: string; text: string; channelId?: string; skipped?: boolean; }
+export interface WorkerPartialResponse { type: 'partial'; taskId: string; text: string; channelId?: string; skipped?: boolean; /** What the pass itself took, for a model that spaces its interim passes by it. */ passMs?: number; }
 export interface WorkerErrorResponse { type: 'error'; taskId?: string; message: string; channelId?: string; }
 export interface WorkerProgressResponse { type: 'progress'; modelId: string; progress: number; channelId?: string; }
 /** The oldest final waited `waitedMs` before it ran: the model is slower than speech here. */

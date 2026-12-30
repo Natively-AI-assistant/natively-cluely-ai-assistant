@@ -1,52 +1,47 @@
 // electron/audio/whisper/tinyasr/tinyAsrEngine.ts
 //
-// Runs one TinyASR language pack (packs.ts) through the library's C API,
-// compiled to WebAssembly (tinyasr.wasm, made by scripts/build-tinyasr-wasm.js).
+// Runs one TinyASR language pack (packs.ts) through the app's own native module
+// (native-module/src/tiny_asr.rs): one thread, no GPU, the same code on macOS
+// and Windows. It costs about half the CPU of the library's WebAssembly build
+// (2026-12-30, Apple M5 Pro).
 //
-// Why WebAssembly and not the native module: it is one file for macOS and
-// Windows, arm64 and x64, with nothing to compile, sign or unpack per system.
-// It costs about half the native speed and is still far ahead of speech: an 11 s
-// clip in ~0.27 s against ~0.14 s native, one thread, Apple M5 Pro (2026-12-30).
+// One engine serves both audio channels. The loaded pack is read-only; the only
+// thing kept per channel is the language Auto Detect heard there.
 //
 // Not streaming here: like Whisper and Parakeet, the open segment is transcribed
-// again for each interim line, with the library's full-context pass.
+// again for each interim line, with the library's full-context pass. Re-reading
+// only the last seconds of it was measured and dropped: it saved about a tenth
+// of the CPU and changed 3 to 5 more words in a hundred.
 
 import fs from 'fs';
 import path from 'path';
-import zlib from 'zlib';
-import { tinyAsrPack, TINYASR_LID_FILE, TINYASR_VAD_FILE, type TinyAsrPack } from './packs';
-
-/** The C API of include/tinyasr.h and include/tinylid.h that is used here. Pointers are byte offsets. */
-interface TinyAsrExports {
-  memory: { buffer: ArrayBuffer };
-  tinyasr_alloc(bytes: number): number;
-  tinyasr_dealloc(ptr: number, bytes: number): void;
-  tinyasr_load(asr: number, asrLen: number, vad: number, vadLen: number, err: number, errLen: number): number;
-  tinyasr_file_new(models: number, lang: number, beam: number, err: number, errLen: number): number;
-  tinyasr_file_push(file: number, pcm: number, samples: number): void;
-  tinyasr_file_finish(file: number): void;
-  tinyasr_file_next(file: number): number;
-  tinyasr_file_free(file: number): void;
-  tinylid_load(model: number, len: number): number;
-  tinylid_set_vad(model: number, vad: number, len: number): number;
-  tinylid_detect(model: number, pcm: number, samples: number, candidates: number, lang: number, langLen: number, p: number): number;
-}
-
-interface Loaded {
-  x: TinyAsrExports;
-  models: number;
-  /** 0 for a pack with one language, which has nothing to detect. */
-  lid: number;
-}
+import { getNativeBinaryName } from '../../nativeBinaryName';
+import { tinyAsrInstalledPath, tinyAsrPack, TINYASR_LID_FILE, TINYASR_VAD_FILE, type TinyAsrPack } from './packs';
 
 export interface TinyAsrWord { text: string; join?: boolean }
 
+/** The class of native-module/src/tiny_asr.rs. Every call blocks this thread. */
+interface NativeTinyAsrModel {
+  loadLanguageId(path: string): void;
+  detectLanguage(audio: Float32Array, candidates: string[]): { language: string; probability: number } | null;
+  transcribe(audio: Float32Array, language: string, beam: number): TinyAsrWord[];
+}
+export type NativeTinyAsrModelClass = new (modelPath: string, vadPath: string) => NativeTinyAsrModel;
+
+/** What Auto Detect knows about one channel. */
+interface ChannelLanguage {
+  /** The language of the last final. */
+  heard: string | null;
+  /** A sure guess from an interim pass of the open segment, before any final. */
+  sure: string | null;
+}
+
 const SAMPLE_RATE = 16_000;
-const ERR_BYTES = 512;
-const LANG_BYTES = 32;
-/** Beam width: 0 is the library's default (4); 1 is greedy, for interim lines. */
-const BEAM_FINAL = 0;
+/** Beam width: 4 is the library's default; 1 is greedy, for interim lines. */
+const BEAM_FINAL = 4;
 const BEAM_PARTIAL = 1;
+/** An interim guess this sure is not checked again before the final. */
+const SURE = 0.8;
 
 /**
  * Whether a final's detected language replaces the one heard before it: the
@@ -72,149 +67,87 @@ export function joinTinyAsrWords(words: readonly TinyAsrWord[]): string {
   return text.replace(/\s*(?:\.{3,}|…)\s*$/, '').trim();
 }
 
-/** tinyasr.wasm: beside this file, or in tinyasr/ beside the worker it is bundled into. */
-export function resolveTinyAsrWasmPath(exists: (p: string) => boolean = fs.existsSync): string {
-  const candidates = [path.join(__dirname, 'tinyasr', 'tinyasr.wasm'), path.join(__dirname, 'tinyasr.wasm')];
+/**
+ * The native module's file, found from the worker's own folder: the worker is a
+ * separate process or thread without Electron's `app`, which
+ * nativeModuleLoader.ts needs. Development and the packaged app have the same
+ * layout (dist-electron beside native-module); in the packaged app both are
+ * under app.asar.unpacked, where a .node file has to be.
+ */
+export function resolveTinyAsrBinaryPath(from: string = __dirname, exists: (p: string) => boolean = fs.existsSync): string {
+  const base = from.replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
+  // whisper/ (the worker's bundle) or whisper/tinyasr/ (this module by itself).
+  const candidates = [4, 5].map((up) => path.resolve(base, ...Array<string>(up).fill('..'), 'native-module', getNativeBinaryName()));
   return candidates.find((p) => exists(p)) ?? candidates[0];
 }
 
+function loadNativeClass(): NativeTinyAsrModelClass {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const cls = require(resolveTinyAsrBinaryPath()).TinyAsrModel;
+  // A development checkout whose native module is older than its source.
+  if (typeof cls !== 'function') throw new Error('the native module has no TinyASR; run npm run build:native');
+  return cls;
+}
+
 export class TinyAsrEngine {
-  private loaded: Loaded | null = null;
-  /** Auto Detect: the language of the last final. */
-  private heardLanguage: string | null = null;
+  private readonly channels = new Map<string, ChannelLanguage>();
+  private languageIdLoaded = false;
 
   private constructor(
     private readonly pack: TinyAsrPack,
     private readonly modelDir: string,
-    private readonly wasmPath: string,
+    private readonly model: NativeTinyAsrModel,
   ) {}
 
   /** Loads the pack from its folder. Throws when a file is missing or damaged. */
-  static create(modelDir: string, modelId: string, wasmPath: string = resolveTinyAsrWasmPath()): TinyAsrEngine {
+  static create(modelDir: string, modelId: string, Native: NativeTinyAsrModelClass = loadNativeClass()): TinyAsrEngine {
     const pack = tinyAsrPack(modelId);
     if (!pack) throw new Error(`Unknown TinyASR model: ${modelId}`);
-    const engine = new TinyAsrEngine(pack, modelDir, wasmPath);
-    engine.loaded = engine.load();
-    return engine;
+    const model = new Native(tinyAsrInstalledPath(modelDir, pack.model), tinyAsrInstalledPath(modelDir, TINYASR_VAD_FILE));
+    return new TinyAsrEngine(pack, modelDir, model);
   }
 
-  get autoLanguage(): string | null {
-    return this.heardLanguage;
+  /** Auto Detect: the language of the channel's last final. */
+  autoLanguage(channel: string): string | null {
+    return this.channels.get(channel)?.heard ?? null;
+  }
+
+  /** The channel has stopped; the loaded pack stays for the other one. */
+  forgetChannel(channel: string): void {
+    this.channels.delete(channel);
   }
 
   /**
    * One pass over a whole segment (16 kHz mono). `language` is a code of the
    * pack (resolveTinyAsrLanguage), or null to detect it.
    */
-  transcribe(audio: Float32Array, language: string | null, opts: { partial?: boolean } = {}): { text: string; language: string } {
-    const loaded = (this.loaded ??= this.load());
-    try {
-      const lang = language ?? this.detect(loaded, audio, opts.partial === true);
-      return { text: this.recognize(loaded, audio, lang, opts.partial ? BEAM_PARTIAL : BEAM_FINAL), language: lang };
-    } catch (e) {
-      // A trap leaves the instance's memory in an unknown state. Drop it; the
-      // next segment starts on a fresh one.
-      if (e instanceof WebAssembly.RuntimeError) this.loaded = null;
-      throw e;
-    }
+  transcribe(audio: Float32Array, language: string | null, opts: { partial?: boolean; channel: string }): { text: string; language: string } {
+    const lang = language ?? this.detect(audio, opts.partial === true, opts.channel);
+    const words = this.model.transcribe(audio, lang, opts.partial ? BEAM_PARTIAL : BEAM_FINAL);
+    return { text: joinTinyAsrWords(words), language: lang };
   }
 
-  private load(): Loaded {
-    const x = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(fs.readFileSync(this.wasmPath))), {
-      env: { now: () => performance.now() / 1000 },
-    }).exports as unknown as TinyAsrExports;
-
-    const vad = this.readModelFile(TINYASR_VAD_FILE.path);
-    const models = withBytes(x, this.readModelFile(this.pack.model.path), (asrPtr, asrLen) =>
-      withBytes(x, vad, (vadPtr, vadLen) =>
-        withError(x, (err) => x.tinyasr_load(asrPtr, asrLen, vadPtr, vadLen, err, ERR_BYTES), 'invalid model')));
-
-    let lid = 0;
-    if (this.pack.languages.length > 1) {
-      lid = withBytes(x, this.readModelFile(TINYASR_LID_FILE.path), (ptr, len) => x.tinylid_load(ptr, len));
-      if (!lid || withBytes(x, vad, (ptr, len) => x.tinylid_set_vad(lid, ptr, len)) !== 0) {
-        throw new Error(`invalid model ${TINYASR_LID_FILE.path}`);
-      }
-    }
-    return { x, models, lid };
-  }
-
-  private readModelFile(file: string): Uint8Array {
-    const packed = fs.readFileSync(path.join(this.modelDir, ...file.split('/')));
-    try {
-      return zlib.gunzipSync(packed);
-    } catch (e: any) {
-      // "invalid model" is what loadFailure.ts reads as damaged files.
-      throw new Error(`invalid model ${file}: ${e?.message ?? e}`);
-    }
-  }
-
-  private detect({ x, lid }: Loaded, audio: Float32Array, partial: boolean): string {
-    const first = this.pack.languages[0];
-    if (!lid) return first;
+  private detect(audio: Float32Array, partial: boolean, channel: string): string {
+    const [first] = this.pack.languages;
+    if (this.pack.languages.length === 1) return first;
+    let known = this.channels.get(channel);
+    if (!known) this.channels.set(channel, (known = { heard: null, sure: null }));
     // An interim line keeps the language of the last final, as Whisper's does.
-    if (partial && this.heardLanguage) return this.heardLanguage;
-    const found = withBytes(x, cString(this.pack.languages.join(',')), (candidates) =>
-      withBytes(x, asBytes(audio), (pcm) =>
-        withBytes(x, new Uint8Array(LANG_BYTES), (lang) =>
-          withBytes(x, new Uint8Array(4), (p) => {
-            // 0: no speech in the clip, or no candidate it knows.
-            if (x.tinylid_detect(lid, pcm, audio.length, candidates, lang, LANG_BYTES, p) !== 1) return null;
-            return { language: readString(x, lang), probability: new DataView(x.memory.buffer).getFloat32(p, true) };
-          }))));
-    if (!found || !this.pack.languages.includes(found.language)) return this.heardLanguage ?? first;
-    if (partial) return found.language;
-    if (acceptsTinyAsrLanguage(found.probability, audio.length, this.heardLanguage !== null)) this.heardLanguage = found.language;
-    return this.heardLanguage ?? first;
-  }
+    if (partial && (known.heard ?? known.sure)) return (known.heard ?? known.sure)!;
 
-  private recognize({ x, models }: Loaded, audio: Float32Array, language: string, beam: number): string {
-    const file = withBytes(x, cString(language), (lang) =>
-      withError(x, (err) => x.tinyasr_file_new(models, lang, beam, err, ERR_BYTES), 'TinyASR could not start'));
-    try {
-      withBytes(x, asBytes(audio), (pcm) => x.tinyasr_file_push(file, pcm, audio.length));
-      x.tinyasr_file_finish(file);
-      const words: TinyAsrWord[] = [];
-      for (let piece = x.tinyasr_file_next(file); piece; piece = x.tinyasr_file_next(file)) {
-        words.push(...(JSON.parse(readString(x, piece)) as TinyAsrWord[]));
-      }
-      return joinTinyAsrWords(words);
-    } finally {
-      x.tinyasr_file_free(file);
+    // Loaded on first use: with a language chosen in Settings it never is.
+    if (!this.languageIdLoaded) {
+      this.model.loadLanguageId(tinyAsrInstalledPath(this.modelDir, TINYASR_LID_FILE));
+      this.languageIdLoaded = true;
     }
+    const found = this.model.detectLanguage(audio, [...this.pack.languages]);
+    if (!found || !this.pack.languages.includes(found.language)) return known.heard ?? first;
+    if (partial) {
+      if (found.probability >= SURE) known.sure = found.language;
+      return found.language;
+    }
+    known.sure = null;
+    if (acceptsTinyAsrLanguage(found.probability, audio.length, known.heard !== null)) known.heard = found.language;
+    return known.heard ?? first;
   }
-}
-
-function asBytes(audio: Float32Array): Uint8Array {
-  return new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength);
-}
-
-function cString(s: string): Uint8Array {
-  return new TextEncoder().encode(`${s}\0`);
-}
-
-function readString(x: TinyAsrExports, ptr: number): string {
-  const memory = new Uint8Array(x.memory.buffer);
-  return new TextDecoder().decode(memory.subarray(ptr, memory.indexOf(0, ptr)));
-}
-
-/** Copies `bytes` into the module's memory for the length of one call. */
-function withBytes<T>(x: TinyAsrExports, bytes: Uint8Array, use: (ptr: number, len: number) => T): T {
-  const ptr = x.tinyasr_alloc(bytes.length);
-  if (!ptr) throw new Error('out of memory');
-  // Read `memory.buffer` after the allocation: growing the memory replaces it.
-  new Uint8Array(x.memory.buffer).set(bytes, ptr);
-  const result = use(ptr, bytes.length);
-  // Not in a finally: after a trap the module must not be called again.
-  x.tinyasr_dealloc(ptr, bytes.length);
-  return result;
-}
-
-/** Runs a constructor that returns NULL and a reason on failure. */
-function withError(x: TinyAsrExports, make: (err: number) => number, what: string): number {
-  return withBytes(x, new Uint8Array(ERR_BYTES), (err) => {
-    const made = make(err);
-    if (!made) throw new Error(`${what}: ${readString(x, err)}`);
-    return made;
-  });
 }

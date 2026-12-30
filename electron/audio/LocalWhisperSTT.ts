@@ -131,6 +131,7 @@ function localSttMemoryRefusal(check: ModelMemoryCheck): Error {
 import { NEMOTRON_AUTO_LANG_ID, resolveNemotronLangId } from './whisper/nemotron/languageTable';
 import { acquireSharedNemotronWorker } from './whisper/nemotron/sharedWorkerRegistry';
 import { acquireSharedCohereWorker, cohereChannelsShareWorker, isSharedCohereWorkerRunning } from './whisper/cohere/sharedWorker';
+import { acquireSharedTinyAsrWorker, isSharedTinyAsrWorkerRunning } from './whisper/tinyasr/sharedWorker';
 // The engine's fixed audio window. Imported rather than duplicated as a local
 // literal so the streaming gate can never drift out of sync with the value
 // NemotronEngine.pushAudio() actually buffers against. melFrontend has no
@@ -387,8 +388,8 @@ export class LocalWhisperSTT extends EventEmitter {
         this.isParakeetModel = LocalWhisperSTT.isParakeetModelId(modelId);
         this.isCohereModel = LocalWhisperSTT.isCohereModelId(modelId);
         this.isTinyAsrModel = LocalWhisperSTT.isTinyAsrModelId(modelId);
-        this.sharesWorker = this.isNemotronModel || (this.isCohereModel && cohereChannelsShareWorker());
-        this.waitsBehindOtherChannel = this.isCohereModel && this.sharesWorker;
+        this.sharesWorker = this.isNemotronModel || this.isTinyAsrModel || (this.isCohereModel && cohereChannelsShareWorker());
+        this.waitsBehindOtherChannel = this.sharesWorker && !this.isNemotronModel;
 
         // Tune the streaming loop for this specific model's characteristics.
         // Moonshine: ~100ms inference, deterministic single-pass output, no
@@ -489,14 +490,32 @@ export class LocalWhisperSTT extends EventEmitter {
                 ? { intervalMs: 750, minAudioMs: 500, skipAgreement: false }
                 : { intervalMs: 1500, minAudioMs: 800, skipAgreement: false };
         }
-        // TinyASR (tinyasr/tinyAsrEngine.ts): a pass over 5 s of audio takes
-        // ~0.2 s, so it can poll as often as Parakeet. LocalAgreement-2 stays
-        // on: a word cut by the end of the audio is guessed ("Kubernetes club"
+        // TinyASR (tinyasr/tinyAsrEngine.ts): the first passes of a sentence
+        // take 20 to 100 ms, so its first words come as soon as Parakeet's.
+        // Later passes read more audio and are spaced by what they took
+        // (interimPauseMs). LocalAgreement-2 stays on: a word cut by the end of the audio is guessed ("Kubernetes club"
         // for "Kubernetes cluster") and corrected by the next pass.
         if (LocalWhisperSTT.isTinyAsrModelId(modelId)) {
             return { intervalMs: 500, minAudioMs: 400, skipAgreement: false };
         }
         return { intervalMs: 1500, minAudioMs: 800, skipAgreement: false };
+    }
+
+    /**
+     * How long to wait after an interim pass that took `passMs`, for a worker
+     * that reports it (TinyASR). Each pass reads the whole open segment again,
+     * so without this the cost grows with the sentence and with the language
+     * pack: some packs do three times the work of others.
+     *
+     * Eight times the pass keeps live text to about a ninth of one core while
+     * someone speaks, for every pack. Simulated over real speech in all 45
+     * languages (2026-12-30, Apple M5 Pro): 10 to 11% of a core, against 19 to
+     * 26% at a fixed 500 ms, with the first words at the same time. On a
+     * computer so slow that the limit of 3 s applies, live text keeps moving
+     * and costs more than that.
+     */
+    static interimPauseMs(passMs: number, baseMs: number): number {
+        return Math.min(3000, Math.max(baseMs, passMs * 8));
     }
 
     setSampleRate(rate: number): void { this.inputSampleRate = rate; }
@@ -943,6 +962,14 @@ export class LocalWhisperSTT extends EventEmitter {
         if (!this.streamingTimer) return;
         clearTimeout(this.streamingTimer);
         this.streamingTimer = null;
+        this.scheduleNextStreamingTick();
+    }
+
+    /** The next interim pass starts no sooner than `ms` from now, unless speech starts again after a pause first. */
+    private pauseStreamingLoop(ms: number): void {
+        if (!this.streamingTimer) return;
+        clearTimeout(this.streamingTimer);
+        this.streamingNextDelayMs = ms;
         this.scheduleNextStreamingTick();
     }
 
@@ -1496,25 +1523,27 @@ export class LocalWhisperSTT extends EventEmitter {
             // modelPreloader.preload's own Nemotron guard) so there is never
             // a warm worker to take here in the first place.
             //
-            // Cohere Transcribe with shared channels takes the same route (see
-            // `sharesWorker`), with one difference: a channel that joins a
+            // TinyASR, and Cohere Transcribe with shared channels, take the same
+            // route (see `sharesWorker`), with one difference: a channel that joins a
             // worker which already exists loads nothing, so it is not asked for
             // free memory of its own. Not needing a second 2 GB is the point of
             // sharing. Nemotron keeps its check on every channel, as before.
-            const joinsLoadedModel = this.isCohereModel && isSharedCohereWorkerRunning(this.modelId);
+            const joinsLoadedModel = (this.isCohereModel && isSharedCohereWorkerRunning(this.modelId))
+                || (this.isTinyAsrModel && isSharedTinyAsrWorkerRunning(this.modelId));
             if (!joinsLoadedModel) {
                 const memory = checkMemoryForModelSize(modelSizeMb);
                 if (!memory.ok) throw localSttMemoryRefusal(memory);
             }
-            const family = this.isCohereModel ? 'Cohere Transcribe' : 'Nemotron';
-            const channelId = this.channelLabel || `${this.isCohereModel ? 'cohere' : 'nemotron'}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+            const [family, acquireShared] = this.isTinyAsrModel ? ['TinyASR', acquireSharedTinyAsrWorker] as const
+                : this.isCohereModel ? ['Cohere Transcribe', acquireSharedCohereWorker] as const
+                : ['Nemotron', acquireSharedNemotronWorker] as const;
+            const channelId = this.channelLabel || `${family.split(' ')[0].toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
             this.nemotronChannelId = channelId;
             const initMsg = buildWorkerInitMessage(this.modelId);
             const workerPath = resolveWhisperWorkerPath();
             console.log(`[LocalWhisperSTT] Acquiring shared ${family} worker for channel "${channelId}"`);
             writeLoadSentinel(this.modelId);
             this.workerSpawnedAt = Date.now();
-            const acquireShared = this.isCohereModel ? acquireSharedCohereWorker : acquireSharedNemotronWorker;
             const acquiring = acquireShared(
                 this.modelId,
                 channelId,
@@ -1833,6 +1862,7 @@ export class LocalWhisperSTT extends EventEmitter {
                     return;
                 }
                 this.handleStreamingPartial(msg.text);
+                if (msg.passMs !== undefined) this.pauseStreamingLoop(LocalWhisperSTT.interimPauseMs(msg.passMs, this.streamingIntervalBaseMs));
             } else if (msg.type === 'result') {
                 if (msg.taskId?.startsWith('t')) this.finalTasksOutstanding = Math.max(0, this.finalTasksOutstanding - 1);
                 const text = this.cleanResult(msg.text);

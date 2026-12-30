@@ -4,7 +4,7 @@
 
 ### Added
 
-- **TinyASR on your computer** — Telegram's small speech models, in Settings, Audio, Local Models: 23 language packs of 32 to 42 MB each, with automatic detection between the languages of a pack. They run on the processor in WebAssembly, the same file on macOS and Windows.
+- **TinyASR on your computer** — Telegram's small speech models, in Settings, Audio, Local Models: 23 language packs of 32 to 42 MB each, with automatic detection between the languages of a pack. They run on one processor core, never the graphics card. Both channels share one copy of about 95 MB, and nothing stays loaded between meetings.
 
 ## [3.3.4] - 2026-12-29
 
