@@ -67,7 +67,7 @@ export const LIVE_PROVIDER_FIRST_USEFUL_COMPLEX_TIMEOUT_MS = 8000;
  * ~8.5s on a 16GB MacBook Air, before a single token). With the 7s cap, every cold
  * local generation was aborted to zero tokens and the user saw the canned
  * "Let me come back to that in just a moment." fallback. 30s covers a cold load +
- * a slow first token; once the model is warm (we pin keep_alive from prewarm), the
+ * a slow first token; once the model is warm (a meeting holds it, ollamaHold), the
  * real first token still arrives in <1s and this ceiling is never reached — so the
  * cost is paid only on the genuine first cold call. This guards first-token only;
  * the inter-token stall guard (unchanged) still protects against a mid-stream hang.

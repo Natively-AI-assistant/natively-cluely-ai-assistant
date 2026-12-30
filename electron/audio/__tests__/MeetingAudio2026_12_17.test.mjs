@@ -225,6 +225,8 @@ describe('capture errors', () => {
       [`[SystemAudioCapture] FATAL: stream() failed: WASAPI init failed: ${NAME} (0x80070005)`, 'wasapi_init_failed', '0x80070005'],
       [`[SystemAudioCapture] Capture stream stopped by the system: WASAPI loopback read failed 20 times in a row (device invalidated or endpoint changed): ${NAME}`, 'wasapi_read_failed'],
       [`[SystemAudioCapture] Capture stream stopped by the system: ScreenCaptureKit stopped the system-audio stream (com.apple.ScreenCaptureKit.SCStreamErrorDomain code -3815): ${NAME} went away`, 'sck_stopped', '-3815'],
+      // macOS 13 can report the stop without an error (sck.rs, stop_reason).
+      ['[SystemAudioCapture] Capture stream stopped by the system: ScreenCaptureKit stopped the system-audio stream (macOS gave no error)', 'sck_stopped'],
       [`[SystemAudioCapture] FATAL: All init attempts failed: ScreenCaptureKit access denied: Error { ${NAME} }`, 'sck_access_denied'],
       [`[SystemAudioCapture] FATAL: stream() failed: SCK start failed: Error { ${NAME} }`, 'sck_start_failed'],
       [`[SystemAudioCapture] FATAL: stream() failed: ScreenCaptureKit add_stream_output failed: ${NAME}`, 'sck_output_failed'],
@@ -255,6 +257,8 @@ describe('capture errors', () => {
     for (const [message, code] of [
       ['Native audio engine unavailable — the audio capture module failed to load. Reinstall the app (dev: npm run build:native).', 'native_module_missing'],
       ['Failed: No input device found', 'no_input_device'],
+      // 2026-12-29: 4 of the first 47 installs of 3.3.4 said only "capture_error" for this one.
+      ['The microphone stopped delivering audio', 'mic_stopped_delivering'],
       ['Failed: The requested device is no longer available. For example, it has been unplugged.', 'mic_device_gone'],
       ['Failed: The requested stream configuration is not supported by the device.', 'mic_config_unsupported'],
       ['Failed: the audio backend failed while opening the microphone (device removed?)', 'mic_backend_failed'],

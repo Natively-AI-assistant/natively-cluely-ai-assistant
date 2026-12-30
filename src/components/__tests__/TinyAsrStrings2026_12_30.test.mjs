@@ -19,7 +19,7 @@ test('the TinyASR strings are on screen and translated into all five languages',
   assert.equal(table.TINY_ASR_EN.length, 2);
   assert.ok(read('components/LocalWhisperModelPanel.tsx').includes(`label: 'TinyASR', note: "${note}"`));
   assert.ok(read('components/SettingsOverlay.tsx').includes(`t("${hint}")`));
-  const i18n = read('i18n.tsx');
+  const i18n = read('i18n.tables.ts');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     const column = table[`TINY_ASR_${lang}`];
     for (const s of [note, hint]) assert.ok(column[s] && column[s] !== s, `${lang} missing: ${s}`);

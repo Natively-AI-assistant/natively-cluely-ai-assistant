@@ -11,6 +11,7 @@ import type { AppAPIConfig } from './EmbeddingProviderResolver';
 import { EmbeddingPipeline } from './EmbeddingPipeline';
 import { RAGRetriever } from './RAGRetriever';
 import { LiveRAGIndexer } from './LiveRAGIndexer';
+import { setMeetingProbe, wakeRestingModels } from '../utils/modelWorkerHost';
 import { buildRAGPrompt, NO_CONTEXT_FALLBACK, NO_GLOBAL_CONTEXT_FALLBACK } from './prompts';
 import { loadWholeMeetingContext } from './wholeMeetingContext';
 import type { ProviderDataScopePolicy } from '../llm/ProviderRouter';
@@ -156,6 +157,7 @@ export class RAGManager {
         this.embeddingPipeline = new EmbeddingPipeline(config.db, this.vectorStore);
         this.retriever = new RAGRetriever(this.vectorStore, this.embeddingPipeline);
         this.liveIndexer = new LiveRAGIndexer(this.vectorStore, this.embeddingPipeline);
+        setMeetingProbe(() => this.isMeetingLive());
         // The pipeline signals when it no longer runs on a stand-in; what was
         // deferred until then belongs here.
         this.embeddingPipeline.setPinnedSpaceRestoredHandler(() => {
@@ -514,6 +516,7 @@ export class RAGManager {
         // Set before the readiness check: a meeting is live whether or not it
         // can be indexed as it goes (see isMeetingLive).
         this._meetingLive = true;
+        wakeRestingModels();
         // The bundled local model counts as not ready until its first embed, so
         // a user on it gets no live semantic index, keywords only. Starting it
         // anyway was measured on 2026-10-15 (3-hour meeting, 15 questions, real
@@ -567,14 +570,16 @@ export class RAGManager {
     }
 
     /**
-     * Stop JIT indexing (flushes remaining segments).
-     * Call when the meeting session ends.
-     * NOTE: The post-meeting processMeeting() will later replace JIT chunks
-     * with the complete, properly indexed version.
+     * Stop JIT indexing. Call when the meeting session ends.
+     * NOTE: The post-meeting processMeeting() replaces the JIT chunks with the
+     * complete, properly indexed version and every caller deletes them, so what
+     * was not indexed yet is not embedded any more: that was one paid request
+     * per meeting, and with a slow provider the next meeting's start waited for
+     * it, up to a minute (2026-12-29).
      */
     async stopLiveIndexing(): Promise<void> {
         this._meetingLive = false;
-        await this.liveIndexer.stop();
+        await this.liveIndexer.stop({ flush: false });
     }
 
     // Process-wide, like _jobGuards: a manager constructed while a meeting is

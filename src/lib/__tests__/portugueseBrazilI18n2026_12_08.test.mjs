@@ -19,10 +19,10 @@ const read = (rel) => fs.readFileSync(path.join(SRC, rel), 'utf8');
 const tokens = (s) => (s.match(/\{[^}]*\}|%[sd]|<\/?[a-zA-Z][^>]*>|\n/g) ?? []).sort().join('|');
 
 test('pt is a supported language with its own native name', () => {
-  const dict = read('i18n.tsx');
+  const dict = read('i18n.tables.ts');
   assert.match(read('i18n.context.ts'), /export type Lang = [^;]*'pt'/);
-  assert.match(dict, /const SUPPORTED_LANGS: Lang\[\] = \[[^\]]*'pt'/);
-  assert.match(dict, /pt: 'Português \(Brasil\)'/);
+  assert.match(read('i18n.tsx'), /const SUPPORTED_LANGS: Lang\[\] = \[[^\]]*'pt'/);
+  assert.match(read('i18n.tsx'), /pt: 'Português \(Brasil\)'/);
   assert.match(dict, /pt: PT,/);
   assert.match(dict, /\.\.\.PT_GENERATED,/);
 });

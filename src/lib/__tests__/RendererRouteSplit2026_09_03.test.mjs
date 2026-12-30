@@ -104,10 +104,10 @@ test('the light-route list in main.tsx matches AuxRoot capabilities', () => {
 });
 
 test('the split panels keep the provider stack App gave them', () => {
-    // They render inside QueryClientProvider + ToastProvider + ErrorBoundary in
+    // They render inside ToastProvider + ErrorBoundary in
     // App, and the components rely on that. Splitting them out without the
     // providers would compile and then fail at runtime.
-    for (const needed of ['QueryClientProvider', 'ToastProvider', 'ToastViewport', 'ErrorBoundary']) {
+    for (const needed of ['ToastProvider', 'ToastViewport', 'ErrorBoundary']) {
         assert.match(
             auxSource,
             new RegExp(`\\b${needed}\\b`),
@@ -116,16 +116,16 @@ test('the split panels keep the provider stack App gave them', () => {
     }
 });
 
-test('the overlay is deliberately NOT split', () => {
+test('the overlay is deliberately not a light route', () => {
     // It renders NativelyInterface, whose import graph genuinely needs
-    // react-syntax-highlighter and katex to show meeting answers. Splitting it
-    // would either break rendering or just move the same weight.
+    // react-syntax-highlighter and katex to show meeting answers. Since
+    // 2026-12-29 it has a root of its own (OverlayRoot2026_12_29.test.mjs).
     const mainSrc = readFileSync(path.join(repoRoot, 'src/main.tsx'), 'utf8');
     const list = /LIGHT_ROUTES\s*=\s*\[([^\]]*)\]/s.exec(mainSrc)?.[1] ?? '';
     assert.doesNotMatch(
         list,
         /'overlay'/,
-        "the 'overlay' route must keep mounting App — it needs the markdown/katex surface",
+        "the 'overlay' route must keep OverlayRoot: it needs the markdown/katex surface and the translations",
     );
 });
 

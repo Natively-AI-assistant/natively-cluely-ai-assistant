@@ -33,7 +33,7 @@ test('every string in the row is translated, and the table has no leftover rows'
   assert.equal(used.length, 2, used.join(' | '));
   const table = await import(pathToFileURL(path.join(ROOT, 'src/i18n.overlayTextSize.ts')).href);
   assert.deepEqual([...table.OVERLAY_TEXT_SIZE_EN].sort(), [...used].sort());
-  const i18n = read('src/i18n.tsx');
+  const i18n = read('src/i18n.tables.ts');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     const column = table[`OVERLAY_TEXT_SIZE_${lang}`];
     for (const s of used) {

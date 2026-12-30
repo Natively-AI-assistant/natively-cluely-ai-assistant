@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { summarizeMinidump } from '../minidumpCore.mjs';
+import { DUMP_WITHOUT_CRASH, summarizeMinidump } from '../minidumpCore.mjs';
 import {
   crashEventProps, crashLogLine, crashSignature, dumpFolders, MAX_DUMP_AGE_MS, MAX_REPORTS_PER_LAUNCH, MIN_DUMP_AGE_MS,
   parseSeen, pickDumps, serializeSeen,
@@ -105,6 +105,19 @@ test('a window or helper from this run gets the app state now, and says so; a br
   const own = crashEventProps(summarizeMinidump(macDump()), NOW, { meeting: false, models: [] });
   assert.equal(own.meeting, true, 'the crashed app\'s own note wins');
   assert.equal(own.state_now, undefined);
+});
+
+// 2026-12-29: 3.3.4 told of three "crashes" on its first morning; two were these, written by 3.3.3 as it closed for the update.
+test('a dump Chromium wrote on its way, without a crash, is called one, and is no error', () => {
+  const mac = summarizeMinidump(macDump({ exception: { code: 0x43507378, flags: 0, address: 0n, params: [] } }));
+  const win = summarizeMinidump(winDump({ code: 0x0517a7ed, flags: 0, address: 0n, params: [] }));
+  for (const s of [mac, win]) {
+    assert.equal(s.exception, DUMP_WITHOUT_CRASH);
+    assert.equal(crashEventProps(s, NOW).exception, 'dump_without_crash');
+    assert.ok(s.module, 'where it was written is still told');
+  }
+  assert.notEqual(summarizeMinidump(macDump()).exception, DUMP_WITHOUT_CRASH);
+  assert.notEqual(summarizeMinidump(winDump({ code: 0xc0000005, flags: 0, address: 0n, params: [0n, 0x10n] })).exception, DUMP_WITHOUT_CRASH);
 });
 
 test('no frame: the signature falls back to the exception', () => {
@@ -276,10 +289,10 @@ test('main.ts: the reporter starts after the single-instance exit, before app re
   assert.ok(lockExit > 0 && start > lockExit, 'after the lock');
   assert.ok(ready > 0 && start < ready, 'module scope, before initializeApp awaits ready');
   assert.match(main, /markStartupComplete\(\);\n\s+updateDiagnosticState\(\{ phase: 'running' \}\);\n[\s\S]{0,200}startFreezeWatchSafely\(\);\n\s+scheduleCrashScan\(30_000\);/);
-  assert.match(main, /tellRendererGone\(urlNow, details\);\n[^\n]*\n\s+if \(isProcessCrashReason\(details\?\.reason\)\) scheduleCrashScan\(20_000\);/);
+  assert.match(main, /tellRendererGone\(urlNow, details, webContents\);\n[^\n]*\n\s+if \(isProcessCrashReason\(details\?\.reason\)\) scheduleCrashScan\(20_000\);/);
   // A helper's crash: child_gone at once, then the scan (ModelWorkerHost2026_12_22 pins child_gone).
-  assert.match(main, /recordGpuFallbackSafely\('gpu_crash_loop'\);\n\s+\}\n\s+if \(isProcessCrashReason\(details\?\.reason\)\) \{[\s\S]{0,600}?scheduleCrashScan\(20_000\);\n\s+\}/);
-  assert.match(main, /telemetryService\.track\(\{ name: 'native_crash', status: 'error', properties: props \}\)/);
+  assert.match(main, /recordGpuFallbackSafely\('gpu_crash_loop'\);\n\s+\}\n\s+if \(isProcessCrashReason\(details\?\.reason\)\) \{[\s\S]{0,800}?scheduleCrashScan\(20_000\);\n\s+\}/);
+  assert.match(main, /telemetryService\.track\(\{ name: 'native_crash', \.\.\.\(props\.exception === DUMP_WITHOUT_CRASH \? \{\} : \{ status: 'error' \}\), properties: props \}\)/);
   assert.match(main, /updateDiagnosticState\(\{ meeting: true \}\)/);
   assert.match(main, /updateDiagnosticState\(\{ meeting: false \}\)/);
   assert.match(main, /noteAudioStarting\(channel, true\)/);

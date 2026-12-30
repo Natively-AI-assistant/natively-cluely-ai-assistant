@@ -20,11 +20,12 @@
 // EmbeddingProviderResolver.ts require no changes.
 import path from 'path';
 import fs from 'fs';
-import { Worker } from 'worker_threads';
+import type { Worker } from 'worker_threads';
 import { app } from 'electron';
 import { IEmbeddingProvider } from './IEmbeddingProvider';
 import { embeddingSpaceKey } from '../embeddingSpace';
 import { acquireOnnxSlot, acquireOnnxSlotWithin, checkMemoryForOnnxSession, describeModelMemoryShortfall } from '../../utils/onnxThreadConfig';
+import { ModelRest, SEARCH_WORKER, spawnModelWorker } from '../../utils/modelWorkerHost';
 import { MAX_WORKER_DEATHS_IN_A_ROW, retireOnnxWorkerAndWait, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
 import {
     clearLoadSentinel as clearOnnxLoadSentinel,
@@ -128,6 +129,20 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
   private loadingPromise: Promise<void> | null = null; // prevents concurrent init races
   private loaded = false;
   private slotRelease: (() => void) | null = null;
+  /** Ends the process when nobody asks. The model then still counts as loaded and keeps its slot: the next text has it back. */
+  private readonly rest = new ModelRest({
+    worker: () => (this.loaded ? this.worker : null),
+    busy: () => this.pendingRequests.size > 0,
+    end: (worker: Worker) => {
+      console.log('[LocalEmbeddingProvider] Not used for a while: the search model leaves the memory until the next question.');
+      this.worker = null;
+      this.loaded = false;
+      void retireOnnxWorkerAndWait(worker, WORKER_EXIT_WAIT_MS);
+    },
+    wake: () => {
+      this.ensureLoaded().catch((e) => console.warn('[LocalEmbeddingProvider] The search model did not come back:', e?.message ?? e));
+    },
+  });
   private lastWorkerStatus: LocalWorkerStatus | null = null;
   private nonRecoverableLoadError: Error | null = null;
   /** Deaths of a worker whose model was ready, since the last vector. */
@@ -250,7 +265,8 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
       // ORT abort that kills the process before the JS `ready` arrives
       // leaves a recoverable breadcrumb for the next launch's consume.
       writeOnnxLoadSentinel('embeddings', this.model);
-      const spawned = trackOnnxWorker(new Worker(this.getWorkerPath()), 'embed');
+      // llama.cpp stays in a thread: it has not been measured in a process.
+      const spawned = trackOnnxWorker(spawnModelWorker(this.getWorkerPath(), this.runtime === 'gguf' ? { ...SEARCH_WORKER, fork: null } : SEARCH_WORKER), 'embed');
       describeLocalModel(spawned, embedModelAbout(this.catalogId));
       this.worker = spawned;
       liveProviders().add(this);
@@ -290,7 +306,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
         this.noteWorkerDeath(`Worker error before ready: ${err?.message || err}`);
         this.loaded = false;
         this.loadingPromise = null;
-        if (this.slotRelease) { this.slotRelease(); this.slotRelease = null; }
+        if (this.slotRelease && !this.rest.resting) { this.slotRelease(); this.slotRelease = null; } // else see ensureLoaded
         this.rejectAllPending(err);
       });
 
@@ -308,7 +324,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
         this.worker = null;
         this.loaded = false;
         this.loadingPromise = null;
-        if (this.slotRelease) { this.slotRelease(); this.slotRelease = null; }
+        if (this.slotRelease && !this.rest.resting) { this.slotRelease(); this.slotRelease = null; } // else see ensureLoaded
         this.rejectAllPending(new Error(`Worker exited with code ${code}`));
       });
 
@@ -348,6 +364,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
     const worker = this.worker;
     this.worker = null;          // new work resolves against the new config
     this.loadingPromise = null;
+    this.rest.stop();
 
     // slotRelease is NOT called here. The slot must be held until the worker
     // actually finishes draining — releasing it early would let a replacement
@@ -493,8 +510,8 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
   }
 
   /**
-   * The worker died by itself. Before the model was ready that is a broken file: no further worker is started for
-   * it. After that it says nothing about the model, and the next text starts a new one, unless that has now
+   * The worker died by itself. Before the model was ever ready that is a broken file: no further worker is started
+   * for it. After that, also on its way back from a rest, it says nothing about the model, and the next text starts a new one, unless that has now
    * happened three times in a row without a vector between. (Asked after `loaded` was cleared, every death
    * counted as a failed load: one error ended on-device search until a restart, and the app said its files are
    * missing and asked to be installed again, 2026-12-25.)
@@ -502,7 +519,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
   private noteWorkerDeath(message: string): void {
     this.deathsInARow += 1;
     if (this.nonRecoverableLoadError) return;
-    if (!this.loaded || this.deathsInARow >= MAX_WORKER_DEATHS_IN_A_ROW) this.latchNonRecoverableLoadError(message);
+    if ((!this.loaded && !this.rest.resting) || this.deathsInARow >= MAX_WORKER_DEATHS_IN_A_ROW) this.latchNonRecoverableLoadError(message);
   }
 
   /**
@@ -571,7 +588,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
    * retrieval instead of stalling a live query.
    */
   isLoaded(): boolean {
-    return this.loaded;
+    return this.loaded || this.rest.resting;
   }
 
   private async ensureLoaded(): Promise<void> {
@@ -597,8 +614,10 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
     // behavior); a later, less-pressured moment will retry automatically.
     // MODEL-AWARE since 2026-09-22: the shared floor plus this model's own
     // extra footprint (the floor alone is blind to model size).
+    // One that rests was loaded before: it comes back without asking, as it did
+    // when its own thread unloaded it.
     const memory = checkMemoryForOnnxSession(this.extraMemoryHeadroomGB);
-    if (!memory.ok) {
+    if (!memory.ok && !this.rest.resting) {
       throw new Error(
         `insufficient available memory (${describeModelMemoryShortfall(memory)} for ${this.hfModelId}, measured by ${memory.source}) — skipping local embedder load`,
       );
@@ -613,7 +632,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
     // reranker / router load queued forever with no log. Assigning the promise
     // first makes the guard hold for every concurrent caller.
     this.loadingPromise = (async () => {
-      const releaseSlot = this.slotWaitMs !== undefined
+      const releaseSlot = this.slotRelease ? this.slotRelease : this.slotWaitMs !== undefined
         ? await acquireOnnxSlotWithin('normal', 1, this.slotWaitMs, 'local-embedding probe')
         : await acquireOnnxSlot('normal');
       try {
@@ -632,8 +651,18 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
         );
         this.loaded = true;
         this.slotRelease = releaseSlot;
+        this.rest.used();
       } catch (e) {
-        releaseSlot();
+        if (this.rest.failed(this.nonRecoverableLoadError !== null)) {
+          // On its way back: its place is kept, and the next question starts a new process.
+          this.slotRelease = releaseSlot;
+          const left = this.worker;
+          this.worker = null;
+          if (left) void retireOnnxWorkerAndWait(left, WORKER_EXIT_WAIT_MS);
+        } else {
+          this.slotRelease = null;
+          releaseSlot();
+        }
         throw e;
       }
     })();
@@ -692,6 +721,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
 
   private async embedRawOnce(texts: string[]): Promise<number[][]> {
     await this.ensureLoaded();
+    this.rest.used();
     const result = await this.postToWorker<{ vectors: number[][]; dimensions?: number }>(
       {
         type: 'embed',
@@ -741,6 +771,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
    */
   async shutdownForQuit(maxWaitMs: number): Promise<'idle' | 'drained' | 'timed-out'> {
     this.closingForQuit = true;
+    this.rest.stop();
     const worker = this.worker;
     if (!worker) return 'idle';
     const hadWork = this.pendingRequests.size > 0;

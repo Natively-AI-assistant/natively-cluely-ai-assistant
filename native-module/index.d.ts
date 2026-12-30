@@ -418,6 +418,20 @@ export declare function getInputDevices(): Array<AudioDeviceInfo>
 export declare function getMicUsers(): Array<MicUser> | null
 
 export declare function getOutputDevices(): Array<AudioDeviceInfo>
+/**
+ * get_input_devices / get_output_devices on a worker thread: on macOS a device
+ * that is slow to answer held the main thread for 10 to 12 s (2026-12-29). JS
+ * asks for it on macOS only.
+ */
+export declare function listDevices(outputs: boolean): Promise<Array<AudioDeviceInfo>>
+/**
+ * Where the main thread stands now, nearest first: names of functions and
+ * positions in program files, never a value. Asked from the freeze watch's
+ * thread; null on the main thread itself, or before noteMainThread.
+ */
+export declare function mainThreadStack(): Array<string> | null
+/** Tells mainThreadStack which thread to look at. Called once, on the main thread. */
+export declare function noteMainThread(): void
 
 /**
  * macOS: the "System Audio Recording" grant the Core Audio tap needs:

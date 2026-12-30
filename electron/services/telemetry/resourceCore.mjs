@@ -33,7 +33,7 @@ export const MEMORY_STEPS_MB = Object.freeze([MEMORY_HIGH_MB, 3072, 6144, 10240]
 const round1 = (n) => Math.round(n * 10) / 10
 
 /** The app's own helpers by the name they were started with (utilityProcess serviceName, the same on both systems). */
-const HELPER_FIELD = new Map([['Natively Speech', 'speech_mb'], ['Natively Auto Answer', 'auto_answer_mb']])
+const HELPER_FIELD = new Map([['Natively Speech', 'speech_mb'], ['Natively Search', 'search_mb'], ['Natively Auto Answer', 'auto_answer_mb']])
 
 /**
  * Where the memory is, from the same app.getAppMetrics(): MB per part of the

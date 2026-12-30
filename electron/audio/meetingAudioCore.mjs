@@ -145,6 +145,8 @@ const OURS = [
   [exactly('Capture already running'), 'already_running'],
   [exactly('Input missing', 'Failed to get consumer', 'SCK callback fired with neither content nor error', 'SCK content lock poisoned', 'SCK lock poisoned', 'SCK wait poisoned'), 'native_internal'],
   [exactly('No input device found'), 'no_input_device'],
+  // MicrophoneCapture's own watch: nothing came for a few seconds, the microphone is opened again.
+  [exactly('The microphone stopped delivering audio'), 'mic_stopped_delivering'],
   // What cpal says when a microphone cannot be opened (native-module/vendor/cpal/src/error.rs), and what we say when it panics.
   [exactly('The requested device is no longer available. For example, it has been unplugged.'), 'mic_device_gone'],
   [exactly('The requested stream configuration is not supported by the device.', 'The requested stream type is not supported by the device.'), 'mic_config_unsupported'],

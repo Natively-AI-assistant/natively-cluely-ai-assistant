@@ -45,6 +45,7 @@ const { LocalEmbeddingProvider } = require(
 // prototype and populate only the fields dispose() touches.
 function bareProvider() {
     const provider = Object.create(LocalEmbeddingProvider.prototype);
+    provider.rest = { stop() {}, used() {}, resting: false }; // the wait of a loaded model (ModelRest)
     provider.worker = null;
     provider.loadingPromise = null;
     provider.pendingRequests = new Map();
@@ -107,7 +108,7 @@ test('dispose() rejects pending work only when there is no worker left to answer
 
     let rejected;
     const orphaned = new Promise((resolve, reject) => {
-        provider.pendingRequests.set(1, { resolve, reject, timer: setTimeout(() => {}, 60_000) });
+        provider.pendingRequests.set(1, { resolve, reject, timer: setTimeout(() => {}, 60_000).unref() });
     }).catch((e) => { rejected = e; });
 
     await provider.dispose('replaced by a new embedding configuration');
@@ -177,7 +178,7 @@ test('dispose() lets an IN-FLIGHT embed finish instead of failing it', async () 
 
     let settled = 'pending';
     const inFlight = new Promise((resolve, reject) => {
-        provider.pendingRequests.set(1, { resolve, reject, timer: setTimeout(() => {}, 60_000) });
+        provider.pendingRequests.set(1, { resolve, reject, timer: setTimeout(() => {}, 60_000).unref() });
     }).then(() => { settled = 'resolved'; }, () => { settled = 'rejected'; });
 
     const disposing = provider.dispose('replaced by a new embedding configuration');

@@ -5,7 +5,7 @@ import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
-    MessagesSquare, ALargeSmall, Feather, Gauge,
+    MemoryStick, KeyRound, Feather, Gauge,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -109,10 +109,14 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // instead of 1,949 on a Mac, 869 instead of 2,887 on Windows) and the first start
 // and popups without a standstill (measured on an M4). "Your own AI first" and
 // "Active window screenshot" moved out to keep five.
+// 3.3.5 (2026-12-29), patch rows for the same heading: memory in a meeting (1,004 to
+// 881 MB on one Mac) and, with an own key, the connection that stays open (5519f87cb)
+// and the prompt that is reused (12269c80e, 401f8a6de). "Earlier answers stay" and
+// "Text size" moved out to keep five.
 const WHATS_NEW: AboutItem[] = [
     { title: 'Sharper Auto Answer model', body: 'It catches more of the questions meant for you, and decides before it starts writing. In Intelligence.', Icon: AutoAnswerIcon },
-    { title: 'Earlier answers stay', body: 'Ask a new question while one is still being answered, and both answers keep going. In the overlay.', Icon: MessagesSquare },
-    { title: 'Text size', body: 'Larger or smaller answers, code and transcript, and an open overlay follows at once. In Overlay.', Icon: ALargeSmall },
+    { title: 'Less memory in meetings', body: 'Search and speech models on your computer leave the memory when nobody uses them.', Icon: MemoryStick },
+    { title: 'Your own key, quicker and cheaper', body: 'The connection stays open between questions, and more of each prompt is reused.', Icon: KeyRound },
     { title: 'Less than half the size', body: 'Natively takes far less room on your disk, and nothing you use was taken out.', Icon: Feather },
     { title: 'Smooth from the first start', body: 'The home screen and the popups come in smoothly, also the first time you open them.', Icon: Gauge },
 ];

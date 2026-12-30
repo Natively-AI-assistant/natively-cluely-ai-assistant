@@ -1,6 +1,6 @@
 // ipcHandlers.ts
 
-import { holdFreezeWatch, noteWorkStart } from './diagnostics/freezeWatch';
+import { holdFreezeWatch, noteWorkStart, timeCall } from './diagnostics/freezeWatch';
 import { CRASH_HISTORY_FILE } from './diagnostics/crashReports';
 import * as crypto from 'crypto';
 import { prewarmPreparedJpeg } from './services/screen/preparedJpeg';
@@ -463,9 +463,10 @@ export function initializeIpcHandlers(appState: AppState): void {
   const registeredHandlers = new Map<string, (event: any, ...args: any[]) => any>();
   // Each call notes its channel (never its arguments) for the freeze watch:
   // a main-thread freeze that began as a handler started names it
-  // (diagnostics/freezeWatch.ts noteWorkStart).
+  // (diagnostics/freezeWatch.ts noteWorkStart), and so does one its first,
+  // synchronous part lasted through (timeCall).
   const notingWork = <F extends (event: any, ...args: any[]) => any>(channel: string, fn: F): F =>
-    ((event: any, ...args: any[]) => { noteWorkStart(channel); return fn(event, ...args); }) as F;
+    ((event: any, ...args: any[]) => { noteWorkStart(channel); return timeCall(channel, () => fn(event, ...args)); }) as F;
   const safeHandle = (
     channel: string,
     listener: (event: any, ...args: any[]) => Promise<any> | any,
@@ -12703,10 +12704,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
       const llmHelper = appState.processingHelper.getLLMHelper();
       await llmHelper.switchToOllama(model, url);
-      // Warm + pin the local model off the hot path so the FIRST live question
-      // doesn't pay the cold weight-load tax (8-12s for a 7-9B model) that would
-      // otherwise blow the live first-token deadline. Fire-and-forget; never
-      // blocks the switch. prewarmPromptCache itself no-ops for non-Ollama.
+      // Load the local model off the hot path so the next question doesn't pay
+      // the cold weight-load tax (8-12s for a 7-9B model). Fire-and-forget; never
+      // blocks the switch. In a meeting it stays loaded (ollamaHold).
       if (llmHelper.isUsingOllama()) {
         llmHelper.prewarmPromptCache().catch((_e: any): void => {});
       }
@@ -17742,8 +17742,8 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       llmHelper.setModel(modelId, allProviders);
 
-      // If the user just selected a local Ollama model, warm + pin it now (off the
-      // hot path) so the first live question doesn't cold-load it and miss the
+      // If the user just selected a local Ollama model, load it now (off the hot
+      // path) so the first live question doesn't cold-load it and miss the
       // first-token deadline. Fire-and-forget; no-ops for non-Ollama models.
       if (llmHelper.isUsingOllama()) {
         llmHelper.prewarmPromptCache().catch((_e: any): void => {});
@@ -17835,7 +17835,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       const allProviders = [...curlProviders, ...legacyProviders];
       llmHelper.setModel(modelId, allProviders);
 
-      // Warm + pin a newly-selected local Ollama model off the hot path (see
+      // Load a newly-selected local Ollama model off the hot path (see
       // set-model / switch-to-ollama). Fire-and-forget; no-ops for non-Ollama.
       if (llmHelper.isUsingOllama()) {
         llmHelper.prewarmPromptCache().catch((_e: any): void => {});
@@ -17903,11 +17903,11 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
 
   safeHandle('get-input-devices', async () => {
-    return AudioDevices.getInputDevices();
+    return AudioDevices.list('input');
   });
 
   safeHandle('get-output-devices', async () => {
-    return AudioDevices.getOutputDevices();
+    return AudioDevices.list('output');
   });
 
   safeHandle('start-audio-test', async (event, deviceId?: string) => {
@@ -22463,7 +22463,9 @@ export function initializeIpcHandlers(appState: AppState): void {
             console.warn('[IPC] mode reference prewarm failed (non-fatal):', warmErr?.message);
           }
           try {
-            await appState.processingHelper?.getLLMHelper?.()?.prewarmPromptCache?.();
+            // A local model is loaded for a meeting, not by a change of mode outside one.
+            const llm = appState.processingHelper?.getLLMHelper?.();
+            if (appState.getIsMeetingActive() || !llm?.isUsingOllama?.()) await llm?.prewarmPromptCache?.();
           } catch { /* non-fatal */ }
         })();
       }

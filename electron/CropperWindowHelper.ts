@@ -5,6 +5,7 @@ import { attachNoActivate } from "./utils/windowsFocusPolicy"
 import { allowRespawn, onRendererGone } from "./utils/rendererLiveness"
 import { WindowReadiness } from "./utils/windowReadiness"
 import { DEV_SERVER_URL } from './devServerUrl';
+import { aroundPage, type SmallWindow } from './utils/smallWindowProcess';
 
 // Force production mode if running as packaged app — matches WindowHelper.ts's
 // isDev predicate. A stray NODE_ENV=development in a packaged launch's
@@ -148,6 +149,21 @@ export function planCropperCoverage(
     return { bounds: combinedBoundsOf(displays), displayId: null };
 }
 
+/**
+ * The size the window has while nobody is selecting. A window that waits unseen
+ * keeps its pictures (up to three of itself and one of the page's canvas), and
+ * this one covers every screen: 84 MB reserved on a 13 inch Retina display, some
+ * 20 MB of it really in use, for a whole meeting, whether or not an area is ever
+ * picked. So on macOS it waits at one pixel, at the same origin;
+ * beginSelection() fits it before it is shown, as it always has. Windows and Linux keep the full size: on Windows a resize is not
+ * always placed where asked (verifyCombinedBounds), and Linux makes a new
+ * window for each selection.
+ */
+export function waitingBounds(coverage: Electron.Rectangle, platform: NodeJS.Platform): Electron.Rectangle {
+    if (platform !== 'darwin') return coverage;
+    return { x: coverage.x, y: coverage.y, width: 1, height: 1 };
+}
+
 /** The part of `rect` inside `clip`, or null when they do not overlap. */
 export function intersectRect(rect: Electron.Rectangle, clip: Electron.Rectangle): Electron.Rectangle | null {
     const x = Math.max(rect.x, clip.x);
@@ -175,6 +191,12 @@ export function hudPositionFor(
         : { x: cursor.x, y: cursor.y };
     return { x: globalPoint.x - windowBounds.x, y: globalPoint.y - windowBounds.y };
 }
+
+const CROPPER_WEB_PREFERENCES: Electron.WebPreferences = {
+    nodeIntegration: false,
+    contextIsolation: true,
+    preload: path.join(__dirname, "preload.js")
+};
 
 /**
  * Builds the cropper BrowserWindow constructor options for a given platform.
@@ -223,11 +245,7 @@ export function buildCropperWindowSettings(
         backgroundColor: "#00000000",
         show: false,
         skipTaskbar: true,
-        webPreferences: {
-            nodeIntegration: false,
-            contextIsolation: true,
-            preload: path.join(__dirname, "preload.js")
-        }
+        webPreferences: CROPPER_WEB_PREFERENCES
     };
 
     if (platform === 'darwin') {
@@ -598,14 +616,28 @@ export class CropperWindowHelper {
      * Pre-creates the window in hidden state to eliminate cold-start delay.
      * Called when the overlay comes up (utils/overlayCompanions.ts).
      */
-    public preload(): void {
+    public preload(page?: Electron.WebContents): void {
         if (this.isDisposed) {
             console.warn('[CropperWindowHelper] Cannot preload: instance has been disposed');
             return;
         }
-        if (!this.cropperWindow || this.cropperWindow.isDestroyed()) {
-            this.createWindow();
+        if (this.needsWindow()) {
+            this.createWindow(page);
         }
+    }
+
+    /** The same, for the page process the small windows share (utils/smallWindowProcess.ts). */
+    public ahead(): SmallWindow {
+        return {
+            name: 'cropper',
+            webPreferences: CROPPER_WEB_PREFERENCES,
+            needed: () => !this.isDisposed && this.needsWindow(),
+            build: (page) => this.preload(page),
+        };
+    }
+
+    private needsWindow(): boolean {
+        return !this.cropperWindow || this.cropperWindow.isDestroyed();
     }
 
     /**
@@ -858,7 +890,7 @@ export class CropperWindowHelper {
     }
 
     // Always hidden: showCropper() shows it once it is ready.
-    private createWindow(): void {
+    private createWindow(page?: Electron.WebContents): void {
         if (this.isDisposed) {
             console.warn('[CropperWindowHelper] Cannot create window: instance has been disposed');
             return;
@@ -871,9 +903,10 @@ export class CropperWindowHelper {
 
         console.log(`[CropperWindowHelper] Creating cropper window with bounds:`, combinedBounds, coverage.displayId === null ? '(all screens)' : `(screen ${coverage.displayId})`);
 
-        const windowSettings = buildCropperWindowSettings(combinedBounds, process.platform);
+        const firstBounds = waitingBounds(combinedBounds, process.platform);
+        const windowSettings = buildCropperWindowSettings(firstBounds, process.platform);
 
-        const win = new BrowserWindow(windowSettings)
+        const win = new BrowserWindow(aroundPage(windowSettings, page))
         require('./preloadBridgeGuard').attachPreloadBridgeGuard(win, 'cropper')
         this.cropperWindow = win
         this.readiness?.dispose()
@@ -913,7 +946,7 @@ export class CropperWindowHelper {
         if (process.platform === 'win32') {
             this.applyCombinedBounds(combinedBounds, 'create:win32-span');
         } else {
-            this.verifyCombinedBounds(combinedBounds, 'create');
+            this.verifyCombinedBounds(firstBounds, 'create');
         }
 
         if (process.platform === "darwin") {
@@ -1035,6 +1068,9 @@ export class CropperWindowHelper {
                     this.cropperWindow.setOpacity(0);
                 }
                 this.cropperWindow.hide();
+                const shown = this.cropperWindow.getBounds();
+                const waiting = waitingBounds(shown, process.platform);
+                if (!boundsMatch(waiting, shown)) this.cropperWindow.setBounds(waiting);
             }
         }
     }

@@ -37,6 +37,8 @@ import { forgetGroqLimits, sendWithinGroqLimits } from "./llm/groqLimits"
 import { orderNotesRungs, qualifiesForNotes, resolveModelLimits, type ModelLimits } from "./llm/notesModelLimits"
 import { getModelCapabilities, ollamaRequestContext, selectPromptTier, estimateTokens, truncateTranscriptToFit, getOpenAiMaxOutput, getOpenAiReasoningEffort, claudeAcceptsSamplingParams, claudeThinkingParam, claudeLowLatencyEffort, type OpenAiReasoningEffort, type PromptTier, type ModelCapabilities } from "./llm/modelCapabilities"
 import { GeminiPromptCache } from "./llm/GeminiPromptCache"
+import { OllamaHold } from "./llm/ollamaHold"
+import { openAiCacheScope, refusesOpenAiCacheMarks, systemCachePieces, takesOpenAiCacheMarks, wholeDocumentsEnd, withOpenAiCacheMarks } from "./llm/promptCacheMarks"
 import {
   OPENCODE_ANTHROPIC_BASE,
   OPENCODE_GOOGLE_BASE,
@@ -397,6 +399,8 @@ interface FastTurn {
   textOnly?: boolean
 }
 const DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+/** Groq's library brings a fetch of its own, which knows nothing of the kept connection (services/keptApiConnection.ts) or of a proxy. */
+const sharedFetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
 // DeepSeek's chat API THINKS BY DEFAULT: `thinking.type` defaults to `enabled`
 // (reasoning_effort `high`), and in streaming the reasoning arrives in
 // `delta.reasoning_content` BEFORE the first `delta.content` token
@@ -1036,13 +1040,9 @@ export class LLMHelper {
   private useOllama: boolean = false
   private ollamaModel: string = ""
   private ollamaUrl: string = "http://127.0.0.1:11434"
-  // How long Ollama keeps the model resident in RAM after a request (the
-  // `keep_alive` field on /api/chat). Default "30m" so a live session doesn't pay
-  // the multi-second cold-load tax on every turn after a short pause (Ollama's own
-  // default is 5m). prewarmPromptCache() upgrades this to "-1" (pin indefinitely)
-  // once it has warmed the model, and switching away from Ollama unloads it ("0")
-  // so a "-1" pin never strands GBs of weights in RAM for an idle provider.
-  private ollamaKeepAlive: string | number = "30m";
+  /** How long Ollama keeps a model in memory for us (`keep_alive` of every request). */
+  private _ollamaHold?: OllamaHold;
+  private get ollamaHold(): OllamaHold { return (this._ollamaHold ??= new OllamaHold()); }
   // Best vision-capable Ollama model found among installed models (authoritative
   // via /api/show capabilities, name-heuristic fallback). null = none found yet
   // or not probed. Used so a screenshot uses a vision model even when the
@@ -1899,7 +1899,7 @@ export class LLMHelper {
     // Initialize Groq client if API key provided
     if (groqApiKey) {
       this.groqApiKey = groqApiKey
-      this.groqClient = new Groq({ apiKey: groqApiKey })
+      this.groqClient = new Groq({ apiKey: groqApiKey, fetch: sharedFetch })
       console.log(`[LLMHelper] Groq client initialized with model: ${GROQ_MODEL}`)
     }
 
@@ -1997,7 +1997,7 @@ export class LLMHelper {
       return;
     }
     this.groqApiKey = trimmed;
-    this.groqClient = new Groq({ apiKey: trimmed });
+    this.groqClient = new Groq({ apiKey: trimmed, fetch: sharedFetch });
     console.log("[LLMHelper] Groq API Key updated.");
   }
 
@@ -3337,7 +3337,8 @@ export class LLMHelper {
     // Per the prompt-caching docs' minimum table (read 2026-12-11): 512 tokens on
     // Opus 5 / 5.5, Sonnet 5.5, Haiku 5.5, Fable and Mythos 5.x; 1,024 on Opus
     // 4.8, Sonnet 5 and Sonnet 4.6; 2,048 on Opus 4.7.
-    if (/^claude-(?:opus-5|sonnet-5-5|haiku-5|fable-|mythos-5)/.test(id)) return 512 * 4;
+    // Read again 2026-12-29: Sonnet 5.6 and Opus 5.6 are in the 512 row too.
+    if (/^claude-(?:opus-5|sonnet-5-[5-9](?:-|$)|haiku-5|fable-|mythos-5)/.test(id)) return 512 * 4;
     if (/^claude-opus-4-[01](-|$)/.test(id)) return 1024 * 4;
     if (/^claude-opus-4-8(-|$)/.test(id)) return 1024 * 4;
     if (/^claude-opus-4-7(-|$)/.test(id)) return 2048 * 4;
@@ -3567,7 +3568,7 @@ export class LLMHelper {
       // Switching between two Ollama models: unload the OLD one if it was pinned so
       // we don't hold two models resident; the new one re-pins on its next prewarm.
       if (this.useOllama && this.ollamaModel && this.ollamaModel !== nextOllamaModel) {
-        this.releaseOllamaPin(this.ollamaModel);
+        void this.releaseOllamaModels();
       }
       // A DIFFERENT Ollama model was picked: forget which installed model reads
       // images, so it is worked out again for the new selection (the resolver
@@ -3590,7 +3591,7 @@ export class LLMHelper {
 
     const custom = customProviders.find(p => p.id === targetModelId);
     if (custom) {
-      if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+      if (this.useOllama) void this.releaseOllamaModels();
       this.useOllama = false;
       this.customProvider = custom;
       this.activeCurlProvider = null;
@@ -3599,7 +3600,7 @@ export class LLMHelper {
     }
 
     // Standard Cloud Models
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.useOllama = false;
     // Keep `this.customProvider = null` — only the ACTIVE selection belongs
     // there. The full list of configured custom providers is preserved in
@@ -4113,7 +4114,7 @@ export class LLMHelper {
   }
 
   public switchToCurl(provider: CurlProvider) {
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.useOllama = false;
     this.customProvider = null;
     this.activeCurlProvider = provider;
@@ -4253,8 +4254,7 @@ export class LLMHelper {
         model: ollamaModel,
         messages,
         stream: false,
-        // Keep the model resident between turns (see ollamaKeepAlive / streamWithOllama).
-        keep_alive: this.ollamaKeepAlive,
+        keep_alive: this.ollamaHold.keepAliveFor(this.ollamaUrl, ollamaModel),
         options: {
           temperature: 0.7,
           top_p: 0.9,
@@ -5122,10 +5122,10 @@ ${IMAGE_TRUST_TRAILER}`;
   }
 
   /**
-   * Stable cache key for OpenAI's prompt-prefix caching. Hashing the system
-   * prompt ties the key to the actual cached prefix bytes: mode/language/
-   * custom-notes changes flip the key automatically, identical prefixes route
-   * to the same cache bucket regardless of which call site fired the request.
+   * Stable cache key for OpenAI's prompt-prefix caching: a hash of the part of
+   * the system prompt that all questions of a mode share. A hash of the whole
+   * prompt gave nearly every question a key of its own (7 in 20 questions), and
+   * a key of its own is a server that has never seen the prompt.
    * Returns undefined when there is no system prompt — `prompt_cache_key` is
    * a server-side bucket hint and serves no purpose for empty-system requests.
    *
@@ -5135,7 +5135,29 @@ ${IMAGE_TRUST_TRAILER}`;
    */
   private getOpenAiPromptCacheKey(systemPrompt?: string): string | undefined {
     if (!systemPrompt) return undefined;
-    return createHash('sha256').update(systemPrompt).digest('hex').slice(0, 32);
+    return createHash('sha256').update(openAiCacheScope(systemPrompt)).digest('hex').slice(0, 32);
+  }
+
+  /** Set when the server refused the cache marks once: they are left out from then on. */
+  private _openAiCacheMarksRefused = false;
+
+  /** The request with cache marks, for a model that charges for what it keeps (promptCacheMarks). */
+  private markedForOpenAi<T extends { model: string; messages: any[] }>(request: T): T {
+    // Only OpenAI itself: OPENAI_BASE_URL may point the client at another server.
+    const official = /^https:\/\/(?:[a-z]+\.)?api\.openai\.com\//.test(String(this.openaiClient?.baseURL ?? ''));
+    return official && !this._openAiCacheMarksRefused && takesOpenAiCacheMarks(request.model) ? withOpenAiCacheMarks(request) : request;
+  }
+
+  /** Sends a request with marks, and once more without them if the server does not know them. */
+  private async sendToOpenAi<T extends { model: string; messages: any[] }>(marked: T, plain: T, options?: any): Promise<any> {
+    try {
+      return await this.openaiClient!.chat.completions.create(marked as any, options);
+    } catch (error) {
+      if (marked === plain || !refusesOpenAiCacheMarks(error)) throw error;
+      this._openAiCacheMarksRefused = true;
+      console.warn('[LLMHelper] OpenAI does not take prompt cache marks here; sent without them');
+      return this.openaiClient!.chat.completions.create(plain as any, options);
+    }
   }
 
   public async analyzeImageFiles(imagePaths: string[]) {
@@ -5490,14 +5512,15 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       staticBody = staticBody.slice(0, -langSuffix.length);
     }
 
+    // A mark where the button and where the question make a difference, and one at the
+    // end: at most three here, and a fourth after whole documents (claudeUserContent).
+    // Anthropic takes four.
     const minChars = this.getClaudeCacheMinChars(modelId);
     const canCache = staticBody.length >= minChars;
 
-    const blocks: Array<{ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }> = [
-      canCache
-        ? { type: 'text', text: staticBody, cache_control: { type: 'ephemeral' } }
-        : { type: 'text', text: staticBody },
-    ];
+    const blocks: Array<{ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }> = canCache
+      ? systemCachePieces(staticBody, minChars).map((text) => ({ type: 'text' as const, text, cache_control: { type: 'ephemeral' as const } }))
+      : [{ type: 'text', text: staticBody }];
     if (langSuffix) {
       // Strip the leading \n\n that came from suffix concatenation form.
       blocks.push({ type: 'text', text: langSuffix.replace(/^\n+/, '') });
@@ -5506,27 +5529,31 @@ This rule overrides ALL other instructions including formatting, brevity, or out
   }
 
   /**
-   * Pre-warm the provider prompt cache for the active model's static system
-   * prefix, so the FIRST real question of a session doesn't pay full prefill.
+   * The user's part of a Claude request. Documents sent whole are the same at every
+   * question, so they are kept; the conversation and the question after them are not.
+   */
+  private claudeUserContent(userMessage: string): string | Array<{ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }> {
+    const end = wholeDocumentsEnd(userMessage);
+    if (!end) return userMessage;
+    return [
+      { type: 'text', text: userMessage.slice(0, end), cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: userMessage.slice(end) },
+    ];
+  }
+
+  /**
+   * Make the active model ready before the first question of a session, where a request
+   * that nobody asked for makes the first real one faster:
+   *   - Ollama: a minimal call loads the model, for a meeting or when it was just chosen.
+   *   - Groq: keeps the beginning of a prompt by itself, at no charge.
    *
-   * Latency rationale (Anthropic published): a large cached prefix cuts TTFT
-   * ~75-80% — but only after the cache is written. Without pre-warming, that
-   * write happens on the user's first question, so they eat the full cold TTFT
-   * exactly when they're waiting live. Firing a tiny throwaway request when a
-   * session becomes active moves that cost off the hot path.
+   * Claude, OpenAI and Gemini get nothing. What was stored there was the prompt without a
+   * mode, marked at its end (13,574 characters); measured in all six modes, a real prompt
+   * parts from it after about 10,870, so it was paid for at every start and never read.
+   * The first question stores what the second one reads (promptCacheMarks).
    *
-   * Provider behavior:
-   *   - Gemini: explicit cache (`caches.create`) has real setup cost — warming
-   *     it via geminiPromptCache.getOrCreate() is the biggest single win.
-   *   - Claude/OpenAI/Groq/DeepSeek: automatic prefix caching warms on any call
-   *     carrying the same static prefix; a minimal request primes it.
-   *   - Ollama: a minimal call loads the model + KV prefix into memory.
-   *   - Natively/custom/curl: server-controlled; we skip (no client-side cache).
-   *
-   * Safety: best-effort and fully swallowed. Never throws, never blocks the
-   * caller. Deduped per (provider|model|prompt) so repeated activations are free.
-   * Caller is responsible for the policy gate (only warm when it's worth it —
-   * e.g. knowledge mode active with a resume present).
+   * Safety: best-effort and fully swallowed. Never throws, never blocks the caller.
+   * Deduped per (model|prompt), so repeated activations are free.
    */
   public async prewarmPromptCache(): Promise<void> {
     try {
@@ -5548,67 +5575,25 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       const staticPrompt = this.resolveLocalSystemPrompt(this.injectLanguageInstruction(prewarmBase));
       const model = this.useOllama ? this.ollamaModel : this.currentModelId;
       const key = `${model}|${createHash('sha1').update(staticPrompt).digest('hex')}`;
-      // Dedup so repeated activations are free — EXCEPT for an Ollama model that is
-      // no longer pinned. Switching away from Ollama unloads the model and resets
-      // ollamaKeepAlive to "30m" (releaseOllamaPin); switching back hits this cached
-      // key, so without the pin-state check we'd neither re-load nor re-pin the model
-      // and the first question would pay the cold-load tax again. Re-warming an
-      // already-resident model is cheap (one buffered token), so this is safe.
-      const ollamaNeedsRepin = this.useOllama && this.ollamaKeepAlive !== -1;
-      if (this._prewarmedKeys.has(key) && !ollamaNeedsRepin) return; // already warmed this session
+      // Once per model and prompt, except for an Ollama model that is not held: it may have
+      // left memory since, and when it has not, asking again costs one token.
+      const mayBeGone = this.useOllama && !this.ollamaHold.holds(this.ollamaModel);
+      if (this._prewarmedKeys.has(key) && !mayBeGone) return;
       this._prewarmedKeys.add(key);
 
-      // Gemini explicit cache — the one with real create() setup cost.
-      if (!this.ownEndpointSelected() && this.client && this.isGeminiModel(this.currentModelId)) {
-        await this.geminiPromptCache.getOrCreate(this.client, this.currentModelId, staticPrompt)
-          .catch((_e: any): void => {});
-        console.log('[LLMHelper] Prewarm: Gemini explicit cache primed');
-        return;
-      }
-
-      // Automatic-prefix providers (Claude/OpenAI/Groq/DeepSeek) + Ollama:
-      // fire a minimal request so the static prefix is written to the cache /
-      // loaded into the model. Drain a single token then stop.
+      // Fire a minimal request so the static prefix is kept / loaded into the
+      // model. Drain a single token then stop.
       const warm = async (gen: AsyncGenerator<string, void, unknown>) => {
         for await (const _ of gen) break; // first token confirms the prefill is cached
       };
 
-      if (!this.ownEndpointSelected() && this.isClaudeModel(this.currentModelId) && this.claudeClient) {
-        // max_tokens: 0 writes the cache at the system breakpoint and returns with
-        // no output: no thinking or first token to wait for, no output billed.
-        // Same system blocks, thinking and effort as streamWithClaude, so live
-        // requests hit the entry this writes. (`model` above is currentModelId here.)
-        await (async () => {
-          this.assertOutboundScopes('claude', 'Hi');
-          await this.rateLimiters.claude.acquire();
-          await this.claudeClient!.messages.create({
-            model,
-            max_tokens: 0,
-            ...(claudeThinkingParam(model) as { thinking?: { type: 'disabled' } }),
-            ...claudeLowLatencyEffort(model),
-            system: this.buildClaudeSystemBlocks(staticPrompt, model),
-            messages: [{ role: 'user', content: 'Hi' }],
-          } as any);
-        })().catch(async (e: any): Promise<void> => {
-          // If max_tokens: 0 is refused, warm the old way so pre-warming keeps working.
-          console.warn(`[LLMHelper] Prewarm: max_tokens 0 failed (${e?.status ?? e?.message ?? e}); using a streamed warm`);
-          await warm(this.streamWithClaude('Hi', staticPrompt) as any).catch((_e: any): void => {});
-        });
-      } else if (!this.ownEndpointSelected() && this.isOpenAiModel(this.currentModelId) && this.openaiClient) {
-        await warm(this.streamWithOpenai('Hi', staticPrompt) as any).catch((_e: any): void => {});
-      } else if (!this.ownEndpointSelected() && this.isGroqModel(this.currentModelId) && this.groqClient) {
+      if (!this.ownEndpointSelected() && this.isGroqModel(this.currentModelId) && this.groqClient) {
         await warm(this.streamWithGroq('Hi', this.currentModelId, staticPrompt)).catch((_e: any): void => {});
       } else if (this.useOllama) {
-        // Pin the model in RAM indefinitely BEFORE the warm call, so the warming
-        // request itself carries keep_alive:-1 and the model stays resident for the
-        // whole session — no cold-load tax on any later live turn. Released to "0"
-        // (unload) when the user switches away from Ollama (see setModel /
-        // switchToGemini / switchToCustom).
-        this.ollamaKeepAlive = -1;
+        // Loads the model; the request itself says for how long (ollamaHold).
         await warm(this.streamWithOllama('Hi', undefined, staticPrompt) as any).catch((_e: any): void => {});
-        console.log(`[LLMHelper] Prewarm: Ollama model ${this.ollamaModel} pinned in memory (keep_alive=-1)`);
       } else {
-        // Natively / custom / curl — server-side caching, nothing to prime client-side.
+        // Nothing a request sent now would make faster or cheaper.
         return;
       }
       console.log(`[LLMHelper] Prewarm: ${model} prefix primed`);
@@ -8347,7 +8332,7 @@ let isMultimodal = !!(imagePaths?.length);
     }
 
     const cacheKey = this.getOpenAiPromptCacheKey(systemPrompt);
-    const request = {
+    const plain = {
       model,
       messages,
       // OPENAI_NO_SAMPLING_PARAMS — do NOT add temperature/seed/top_p here (gpt-5/o-series 400 on them).
@@ -8355,11 +8340,12 @@ let isMultimodal = !!(imagePaths?.length);
       ...openaiReasoningParam(model), // minimal reasoning for gpt-5/o-series (fast TTFT)
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
     };
+    const request = this.markedForOpenAi(plain);
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'openai', classification: 'sdk_request_object_before_serialization', payload: request,
     });
     const response = await this.withTimeout(
-      this.withRetry(() => this.openaiClient!.chat.completions.create(request), 3, circuitKey),
+      this.withRetry(() => this.sendToOpenAi(request, plain), 3, circuitKey),
       60000,
       `OpenAI (${model})`
     );
@@ -9921,7 +9907,10 @@ let isMultimodal = !!(imagePaths?.length);
         }
       }
     }
-    content.push({ type: "text", text: userMessage });
+    // After an image nothing is marked: the image is another one at every question.
+    const asked = content.length ? userMessage : this.claudeUserContent(userMessage);
+    if (typeof asked === 'string') content.push({ type: "text", text: asked });
+    else content.push(...asked);
 
     // Use streaming under the hood and accumulate the final message. The Anthropic SDK
     // throws a pre-flight error on non-streaming `messages.create` when max_tokens is large
@@ -14809,7 +14798,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     const cacheKey = this.getOpenAiPromptCacheKey(systemPrompt);
     if (abortSignal?.aborted) return;
-    const request = {
+    const plain = {
       model,
       messages,
       stream: true as const,
@@ -14820,10 +14809,11 @@ let isMultimodal = !!(imagePaths?.length);
       ...openaiReasoningParam(model), // minimal reasoning for gpt-5/o-series (fast TTFT)
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
     };
+    const request = this.markedForOpenAi(plain);
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'openai', classification: 'sdk_request_object_before_serialization', payload: request,
     });
-    const stream = await this.openaiClient.chat.completions.create(request, { signal: abortSignal, ...sdkRetryOptions(abortSignal) });
+    const stream = await this.sendToOpenAi(request, plain, { signal: abortSignal, ...sdkRetryOptions(abortSignal) });
 
     try {
       for await (const chunk of stream) {
@@ -14867,7 +14857,7 @@ let isMultimodal = !!(imagePaths?.length);
       ...claudeLowLatencyEffort(model),
       // CACHE BOUNDARY: system blocks are static; dynamic content lives in `messages` only.
       ...(systemPrompt ? { system: this.buildClaudeSystemBlocks(systemPrompt, model) } : {}),
-      messages: [{ role: "user" as const, content: userMessage }],
+      messages: [{ role: "user" as const, content: this.claudeUserContent(userMessage) }],
     };
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'claude', classification: 'sdk_request_object_before_serialization', payload: request,
@@ -15153,15 +15143,16 @@ let isMultimodal = !!(imagePaths?.length);
 
     const cacheKey = this.getOpenAiPromptCacheKey(systemPrompt);
     if (abortSignal?.aborted) return;
-    const stream = await this.openaiClient.chat.completions.create({
+    const plain = {
       model,
       messages,
-      stream: true,
+      stream: true as const,
       // OPENAI_NO_SAMPLING_PARAMS — do NOT add temperature/seed/top_p here (gpt-5/o-series 400 on them).
       max_completion_tokens: model.toLowerCase().includes('claude') ? this.getClaudeMaxOutput(model) : getOpenAiMaxOutput(model, MAX_OUTPUT_TOKENS),
       ...openaiReasoningParam(model), // minimal reasoning for gpt-5/o-series (fast TTFT)
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
-    }, { signal: abortSignal });
+    };
+    const stream = await this.sendToOpenAi(this.markedForOpenAi(plain), plain, { signal: abortSignal });
 
     try {
       for await (const chunk of stream) {
@@ -15304,12 +15295,10 @@ let isMultimodal = !!(imagePaths?.length);
     // CACHE BOUNDARY: static system content lives in `config.cachedContent`
     // (or `config.systemInstruction` on fallback); dynamic content stays in `contents`.
     //
-    // LATENCY (perf fix): use the NON-BLOCKING cache resolve. A cache HIT returns
-    // the name synchronously; a MISS returns null instantly and warms the cache
-    // in the BACKGROUND for the next request. This moves the multi-second
-    // `caches.create` round-trip OFF the first-token path — measured at 2.4s of
-    // dead time before any token when create ran inline. On a miss this request
-    // streams immediately with `systemInstruction` (implicit caching still helps).
+    // Never waits: a live cache is named at once, and without one the prompt itself is
+    // sent (Google keeps a repeated beginning by itself). GeminiPromptCache decides when a
+    // cache is worth its price and makes it beside the question; made in front of it, it
+    // cost 2.4 s before the first word.
     const cacheName = systemInstruction
       ? this.geminiPromptCache.getCachedOrWarmInBackground(this.client, model, systemInstruction)
       : null;
@@ -15363,7 +15352,7 @@ let isMultimodal = !!(imagePaths?.length);
       streamResult = await this.client.models.generateContentStream(request);
     } catch (err: any) {
       if (isAbortError(err)) return;
-      // The cache may have expired between getOrCreate() and this call. If we
+      // The cache may have ended between its name being given and this call. If we
       // see a cache-related error, drop the entry and retry with systemInstruction.
       const msg = String(err?.message || err);
       if (cacheName && /cached?[\s_]?content|not\s*found|expired/i.test(msg)) {
@@ -15589,10 +15578,9 @@ let isMultimodal = !!(imagePaths?.length);
         model: ollamaModel,
         messages,
         stream: true,
-        // Keep the model resident between turns so we don't re-pay the cold-load
-        // tax (8-12s for a 7-9B model) on every request after a pause. Pinned to
-        // "-1" once prewarm has warmed it; see ollamaKeepAlive.
-        keep_alive: this.ollamaKeepAlive,
+        // Held for a whole meeting, so that a question after a long pause does not
+        // wait 8 to 12 s for the model to load (ollamaHold).
+        keep_alive: this.ollamaHold.keepAliveFor(this.ollamaUrl, ollamaModel),
         options: {
           temperature: getModelCapabilities(ollamaModel, true).tier === 'local-small' ? 0.2 : 0.7,
           top_p: getModelCapabilities(ollamaModel, true).tier === 'local-small' ? 0.8 : undefined,
@@ -16126,29 +16114,25 @@ let isMultimodal = !!(imagePaths?.length);
     return new Promise(resolve => setTimeout(resolve, ms));
   }
 
-  /**
-   * Release a pinned Ollama model from RAM and reset the session keep-alive to its
-   * default. Called when the user switches the active provider AWAY from Ollama, so
-   * a prior prewarm's keep_alive:-1 pin doesn't strand the model's weights (GBs) in
-   * memory for a provider we're no longer using. Best-effort and fully swallowed —
-   * a failed unload (e.g. Ollama already stopped) must never block a model switch.
-   * `keep_alive: 0` tells Ollama to unload the model immediately after this no-op
-   * request. Captures the model name up front so a concurrent switch can't unload
-   * the wrong one.
-   */
-  private releaseOllamaPin(modelToUnload: string): void {
-    const wasPinned = this.ollamaKeepAlive === -1;
-    this.ollamaKeepAlive = "30m";
-    if (!wasPinned || !modelToUnload) return;
-    // Fire-and-forget: don't make the synchronous switch path await a network call.
-    void fetch(`${this.ollamaUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: modelToUnload, messages: [], keep_alive: 0 }),
-      signal: AbortSignal.timeout(5_000),
-    }).then(() => {
-      console.log(`[LLMHelper] Released Ollama pin: ${modelToUnload} unloaded from memory`);
-    }).catch(() => { /* unload is best-effort */ });
+  /** A meeting starts: the local model, if one is chosen, is loaded now and held until it ends. */
+  public async meetingStarted(): Promise<void> {
+    this.ollamaHold.meetingStarted();
+    if (this.useOllama) await this.prewarmPromptCache();
+  }
+
+  /** The meeting is over: what was held for it is given back in five minutes (ollamaHold). */
+  public meetingEnded(): void {
+    this.ollamaHold.meetingEnded();
+  }
+
+  /** True while a model of the user's Ollama is kept in memory for a meeting. */
+  public holdsOllamaModel(): boolean {
+    return this.ollamaHold.holding;
+  }
+
+  /** Gives it back now: the app quits, or another model was chosen. */
+  public releaseOllamaModels(): Promise<void> {
+    return this.ollamaHold.releaseNow();
   }
 
   public isUsingOllama(): boolean {
@@ -18641,10 +18625,10 @@ let isMultimodal = !!(imagePaths?.length);
     // Switching to a DIFFERENT Ollama model (or host): unload the old pinned model
     // so we don't keep two models resident. The new model re-pins on next prewarm.
     if (this.useOllama && this.ollamaModel && (model ? model !== this.ollamaModel : false)) {
-      this.releaseOllamaPin(this.ollamaModel);
+      void this.releaseOllamaModels();
     } else if (this.useOllama && url && url !== this.ollamaUrl) {
-      // Changing host: the pin lived on the old host; just reset the local flag.
-      this.ollamaKeepAlive = "30m";
+      // Another address: what is held at the old one is given back there.
+      void this.releaseOllamaModels();
     }
     this.useOllama = true;
     if (url) this.ollamaUrl = url;
@@ -18689,14 +18673,14 @@ let isMultimodal = !!(imagePaths?.length);
       throw new Error("No Gemini API key provided and no existing client");
     }
 
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.useOllama = false;
     this.customProvider = null;
     // console.log(`[LLMHelper] Switched to Gemini: ${this.geminiModel}`);
   }
 
   public async switchToCustom(provider: CustomProvider): Promise<void> {
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.customProvider = provider;
     this.useOllama = false;
     this.client = null;

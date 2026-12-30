@@ -309,7 +309,9 @@ function emitTelemetry(sample: Parameters<typeof telemetryFor>[0], interfaceClas
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { telemetryService } = require('../../services/telemetry/TelemetryService');
-    const { name, properties } = telemetryFor(sample, userRun);
+    const event = telemetryFor(sample, userRun);
+    if (!event) return;
+    const { name, properties } = event;
     telemetryService.record(name, { ...properties, interface_class: interfaceClass });
   } catch { /* telemetry is best-effort by contract */ }
 }

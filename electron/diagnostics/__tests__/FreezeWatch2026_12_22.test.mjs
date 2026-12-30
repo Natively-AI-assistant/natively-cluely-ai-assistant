@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { summarizeRunEnd } from '../../../src/lib/funnel/runEnd.mjs';
 import { checkFunnelProps } from '../../../src/lib/funnel/funnelCatalog.mjs';
 import { filterByCatalogue } from '../../services/telemetry/catalogueCore.mjs';
+import { frameFields } from '../crashReportsCore.mjs';
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -37,11 +38,12 @@ function userData() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'natively-freeze-'));
 }
 
-function start(dir, freezes) {
+function start(dir, freezes, more = {}) {
   return FW.startFreezeWatch({
+    ...more,
     userDataDir: dir, pid: process.pid, runStartedAt: new Date().toISOString(), version: '3.3.3',
     initialState: STATE, timing: TIMING,
-    onFreeze: (ms, state, suspects) => freezes.push({ ms, state, suspects }),
+    onFreeze: (ms, state, suspects, how) => freezes.push({ ms, state, suspects, how }),
   });
 }
 
@@ -63,6 +65,157 @@ test('a freeze is reported once the main thread answers again: how long, what ra
   assert.deepEqual(freezes[0].state, { meeting: true, models: ['embed', 'stt_whisper'], phase: 'running' });
   assert.deepEqual(freezes[0].suspects, ['export-debug-logs']);
   assert.equal(fs.existsSync(path.join(dir, FW.FREEZE_MARKER_FILE)), false);
+});
+
+// 2026-12-29: 42 of 63 freezes told from Macs came while the app did nothing. The
+// report now says whether the main process worked, or waited for the system.
+test('a freeze says whether the main process was busy or waited', { timeout: 15_000 }, async () => {
+  const freezes = [];
+  start(userData(), freezes);
+  await sleep(200);
+  busy(1000);
+  await sleep(300);
+  // Held in one system call: as long, and hardly any processor time.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+  await sleep(300);
+  assert.equal(freezes.length, 2, JSON.stringify(freezes));
+  const [worked, waited] = freezes.map((f) => f.how);
+  assert.ok(worked.cpuMs >= 500, `busy: ${JSON.stringify(worked)}`);
+  assert.ok(waited.cpuMs < worked.cpuMs / 2, `waiting ${JSON.stringify(waited)} against busy ${JSON.stringify(worked)}`);
+  for (const how of [worked, waited]) assert.ok(how.lateMs >= 0 && how.lateMs < 1000, JSON.stringify(how));
+});
+
+test('a freeze names the calls it was stuck in, and for how long', { timeout: 15_000 }, async () => {
+  const freezes = [];
+  // Not watching yet: the call just runs.
+  assert.equal(FW.timeCall('native:early', () => 7), 7);
+  start(userData(), freezes);
+  await sleep(200);
+  assert.equal(FW.timeCall('quick', () => 'answer'), 'answer');
+  assert.throws(() => FW.timeCall('get-input-devices', () => FW.timeCall('native:getInputDevices', () => { busy(1200); throw new Error('no device'); })), /no device/);
+  await sleep(300);
+  assert.equal(freezes.length, 1);
+  assert.equal(freezes[0].how.calls.length, 2, JSON.stringify(freezes[0].how.calls));
+  assert.match(freezes[0].how.calls[0], /^native:getInputDevices=1\.[2-9]$/);
+  assert.match(freezes[0].how.calls[1], /^get-input-devices=1\.[2-9]$/);
+  // The next one was in none of them.
+  busy(1200);
+  await sleep(300);
+  assert.deepEqual(freezes[1].how.calls, []);
+});
+
+// A stand-in for the native module: it says in turn where the main thread stands.
+function fakeNative(dir, places) {
+  const file = path.join(dir, 'fake-native.cjs');
+  fs.writeFileSync(file, `const places = ${JSON.stringify(places)}; let n = 0; exports.mainThreadStack = () => places[Math.min(n++, places.length - 1)];`);
+  return file;
+}
+
+test('a freeze says where the main thread stood, and whether it moved on', { timeout: 20_000 }, async () => {
+  for (const [places, stack, moved] of [
+    [[['a+0x1', 'b+0x2']], ['a+0x1', 'b+0x2'], false],
+    [[['a+0x1', 'b+0x2'], ['c+0x3', 'b+0x2']], ['a+0x1', 'b+0x2'], true],
+    // Not readable at first: the second look is the one told, and nothing is said of moving.
+    [[null, ['a+0x1']], ['a+0x1'], null],
+    [[null], [], null],
+  ]) {
+    const dir = userData();
+    const freezes = [];
+    start(dir, freezes, { nativeFile: fakeNative(dir, places) });
+    await sleep(200);
+    busy(900);
+    await sleep(300);
+    assert.equal(freezes.length, 1, JSON.stringify(freezes));
+    assert.deepEqual(freezes[0].how.stack, stack);
+    assert.equal(freezes[0].how.moved, moved);
+    FW.__resetFreezeWatchForTests();
+  }
+});
+
+// The whole way with the real module, on whichever system runs this: a main thread that waits in the system.
+const BINARY = { darwin: `index.darwin-${process.arch}.node`, win32: `index.win32-${process.arch}-msvc.node` }[process.platform];
+const NATIVE = BINARY && path.join(repoRoot, 'native-module', BINARY);
+const real = NATIVE && fs.existsSync(NATIVE) ? require(NATIVE) : null;
+test('the real native module names where a waiting main thread stands', { timeout: 15_000, skip: typeof real?.noteMainThread !== 'function' && 'no native module built from this code' }, async () => {
+  real.noteMainThread();
+  assert.equal(real.mainThreadStack(), null, 'never asked about the thread that asks');
+  const freezes = [];
+  start(userData(), freezes, { nativeFile: NATIVE });
+  await sleep(300);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+  await sleep(400);
+  assert.equal(freezes.length, 1, JSON.stringify(freezes));
+  const { stack, moved } = freezes[0].how;
+  console.log(stack.join('\n'));
+  assert.ok(stack.length >= 3, JSON.stringify(stack));
+  assert.match(stack[0], process.platform === 'win32' ? /^(ntdll|win32u)\.dll\+0x/ : /^libsystem_kernel\.dylib:/);
+  assert.equal(moved, false, 'it waited in one place');
+  for (const place of stack) assert.match(place, /^(<jit>|[^\\/,]+(\+0x[0-9a-f]+|:[^\\/,]+))$/);
+});
+
+// The main thread stuck in loading a library holds the lock that naming a place needs: the watching
+// thread then waits as long. It must not take its own wait for a computer that slept.
+test('a look that has to wait for the main thread loses neither the freeze nor its marker', { timeout: 15_000 }, async () => {
+  const dir = userData();
+  const file = path.join(dir, 'slow-native.cjs');
+  const seen = path.join(dir, 'marker-seen');
+  fs.writeFileSync(file, `
+    const fs = require('node:fs');
+    exports.mainThreadStack = () => {
+      if (fs.existsSync(${JSON.stringify(path.join(dir, FW.FREEZE_MARKER_FILE))})) fs.writeFileSync(${JSON.stringify(seen)}, '1');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 900);
+      return ['a+0x1'];
+    };`);
+  const freezes = [];
+  start(dir, freezes, { nativeFile: file });
+  await sleep(200);
+  busy(1300);
+  await sleep(1200);
+  assert.equal(freezes.length, 1, JSON.stringify(freezes));
+  assert.ok(freezes[0].ms >= 1100 && freezes[0].ms < 2600, `measured ${freezes[0].ms} ms`);
+  assert.deepEqual(freezes[0].how.stack, ['a+0x1']);
+  assert.ok(fs.existsSync(seen), 'an app ended while the look still waits left its marker');
+  assert.equal(fs.existsSync(path.join(dir, FW.FREEZE_MARKER_FILE)), false);
+});
+
+test('a freeze says how busy the computer was and what came back from the disk; without the native module the rest is still told', { timeout: 15_000 }, async () => {
+  for (const nativeFile of [undefined, null, path.join(os.tmpdir(), 'not-there.node')]) {
+    const freezes = [];
+    start(userData(), freezes, { nativeFile });
+    await sleep(200);
+    busy(1000);
+    await sleep(300);
+    assert.equal(freezes.length, 1);
+    const { how } = freezes[0];
+    assert.deepEqual([how.stack, how.moved], [[], null]);
+    assert.ok(Number.isInteger(how.computerPct) && how.computerPct > 0 && how.computerPct <= 100, JSON.stringify(how));
+    assert.ok(Number.isInteger(how.pageIns) && how.pageIns >= 0, JSON.stringify(how));
+    FW.__resetFreezeWatchForTests();
+  }
+});
+
+test('the places fit the server\'s 300 characters whole, nearest first', () => {
+  const stack = Array.from({ length: 24 }, (_, i) => `CoreFoundation:SomeFunctionName_${i}`);
+  const f = frameFields(stack);
+  assert.deepEqual(Object.keys(f), ['frames', 'frames_more', 'frames_rest']);
+  for (const list of Object.values(f)) assert.ok(list.join(',').length <= 290);
+  const told = Object.values(f).flat();
+  assert.deepEqual(told, stack.slice(0, told.length));
+  assert.ok(told.length >= 20);
+  assert.deepEqual(frameFields(['a+0x1']), { frames: ['a+0x1'] });
+  for (const none of [[], null, undefined, 'text']) assert.deepEqual(frameFields(none), {});
+});
+
+test('slow calls: only those that ran during the freeze, the last four', () => {
+  const calls = [
+    { label: 'before', at: 1_000, ms: 2_000 },
+    { label: 'native:getOutputDevices', at: 9_900, ms: 1_500 },
+    { label: 'native:MicrophoneCapture.start', at: 11_500, ms: 18_140 },
+    { label: 'after', at: 31_000, ms: 1_200 },
+  ];
+  assert.deepEqual(FW.slowCallsDuring(10_000, 20_000, calls), ['native:getOutputDevices=1.5', 'native:MicrophoneCapture.start=18.1']);
+  const many = Array.from({ length: 6 }, (_, i) => ({ label: `c${i}`, at: 10_000 + i, ms: 1_000 }));
+  assert.deepEqual(FW.slowCallsDuring(10_000, 20_000, many), ['c2=1', 'c3=1', 'c4=1', 'c5=1']);
 });
 
 test('a stall shorter than the threshold is not a freeze', { timeout: 15_000 }, async () => {
@@ -104,6 +257,7 @@ test('a process killed mid-freeze leaves a marker; the next launch reads it once
     FW.startFreezeWatch({
       userDataDir: ${JSON.stringify(dir)}, pid: process.pid, runStartedAt: new Date().toISOString(), version: '3.3.3',
       initialState: { meeting: true, models: ['decider'], phase: 'running' },
+      nativeFile: ${JSON.stringify(fakeNative(dir, [['CoreAudio:AudioObjectGetPropertyData', 'b+0x2']]))},
       timing: ${JSON.stringify(TIMING)}, onFreeze: () => {},
     });
     // The message goes out first (a send is flushed by the event loop), then the main thread sticks.
@@ -129,6 +283,7 @@ test('a process killed mid-freeze leaves a marker; the next launch reads it once
 
   FW.__resetFreezeWatchForTests();
   const prev = FW.takePreviousRunFreeze(dir);
+  assert.deepEqual(prev.stack, ['CoreAudio:AudioObjectGetPropertyData', 'b+0x2'], 'where it stood goes into the marker too');
   assert.equal(prev.pid, child.pid);
   assert.deepEqual(prev.state, { meeting: true, models: ['decider'], phase: 'running' });
   assert.equal(fs.existsSync(marker), false, 'read once, then removed');
@@ -155,10 +310,21 @@ test('a freeze marker is not another run\'s, and not said of a run that quit', (
 });
 
 test('the main_freeze event fits its catalogue entry', () => {
-  const props = { freeze_sec: 12.4, meeting: true, models: ['stt_whisper'], phase: 'running', ipc_before: ['export-debug-logs'] };
+  const props = { freeze_sec: 12.4, meeting: true, models: ['stt_whisper'], phase: 'running', cpu_used_sec: 0.2, watch_late_sec: 0, ipc_before: ['export-debug-logs'], slow_calls: ['native:MicrophoneCapture.start=18.1', 'start-meeting=18.2'] };
   const { droppedFields, event } = filterByCatalogue({ name: 'main_freeze', properties: props }, CATALOGUE);
   assert.deepEqual(droppedFields, []);
   assert.equal(event.properties.ipc_before, 'export-debug-logs');
+  assert.equal(event.properties.cpu_used_sec, 0.2);
+  assert.equal(event.properties.watch_late_sec, 0);
+  assert.equal(event.properties.slow_calls, 'native:MicrophoneCapture.start=18.1,start-meeting=18.2');
+  const where = {
+    frames: ['libsystem_kernel.dylib:mach_msg2_trap'], frames_more: ['Electron Framework+0x1'], frames_rest: ['<jit>'], moved: false, page_ins: 12000,
+    computer_busy_pct: 97, computer_state: 'locked', power_event: 'suspend', power_event_sec: 4.2,
+  };
+  const told = filterByCatalogue({ name: 'main_freeze', properties: { ...props, ...where } }, CATALOGUE);
+  assert.deepEqual(told.droppedFields, []);
+  assert.equal(told.event.properties.frames, 'libsystem_kernel.dylib:mach_msg2_trap');
+  assert.equal(told.event.properties.computer_state, 'locked');
 });
 
 test('wiring: started after startup, the IPC handlers note their channel, deliberate dialogs hold the watch', () => {
@@ -167,11 +333,17 @@ test('wiring: started after startup, the IPC handlers note their channel, delibe
   assert.match(main, /name: 'main_freeze',\n[^\n]*\n\s+\.\.\.\(ms >= 10_000 \? \{ status: 'error' \} : \{\}\),/);
   assert.match(main, /holdFreezeWatch\(\(\) => dialog\.showErrorBox\('Natively — display error', crashLoopDialogMessage\(gpuOutcome\)\)\)/);
   const ipc = read('electron/ipcHandlers.ts');
-  assert.match(ipc, /\(\(event: any, \.\.\.args: any\[\]\) => \{ noteWorkStart\(channel\); return fn\(event, \.\.\.args\); \}\) as F;/);
+  assert.match(ipc, /\(\(event: any, \.\.\.args: any\[\]\) => \{ noteWorkStart\(channel\); return timeCall\(channel, \(\) => fn\(event, \.\.\.args\)\); \}\) as F;/);
   assert.match(ipc, /ipcMain\.handle\(channel, notingWork\(channel, listener\)\);/);
   assert.match(ipc, /listener = notingWork\(channel, listener\);\n\s+ipcMain\.on\(channel, listener\);/);
   assert.match(ipc, /holdFreezeWatch\(\(\) => dialog\.showMessageBoxSync\(win, lanBindDialogOptions\)\)/);
   assert.match(read('electron/services/FunnelTelemetry.ts'), /takePreviousRunFreeze\(app\.getPath\('userData'\)\)/);
+  assert.match(main, /slow_calls: how\.calls,/);
+  assert.match(main, /\.\.\.frameFields\(how\.stack\), moved: how\.moved, page_ins: how\.pageIns, computer_busy_pct: how\.computerPct, \.\.\.computerStateNow\(\)/);
+  // The main thread is named by the main thread itself, before the watch starts.
+  assert.match(main, /native\.noteMainThread\(\);\n\s+return nativeModuleFile\(\);/);
+  assert.match(main, /nativeFile: mainStackSource\(\),/);
+  assert.match(read('electron/audio/nativeModuleLoader.ts'), /cached = nameNativeCalls\(mod\);/);
   // Every synchronous dialog in the main process holds the watch, or runs before it starts.
   for (const rel of ['electron/main.ts', 'electron/ipcHandlers.ts']) {
     const src = read(rel);

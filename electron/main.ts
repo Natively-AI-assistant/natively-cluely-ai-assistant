@@ -37,7 +37,8 @@ import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, Gpu
 import { noteStartedFrom, repairInstallDirAccess, type InstallDirInput } from "./utils/installDirAccess"
 import { createWindowlessMeetingWatch } from "./utils/windowlessMeeting"
 import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
-import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate } from "./diagnostics/crashReportsCore.mjs"
+import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate, frameFields, isOwnHelper, secondsSince } from "./diagnostics/crashReportsCore.mjs"
+import { DUMP_WITHOUT_CRASH } from "./diagnostics/minidumpCore.mjs"
 import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
 import { lastEvents } from "./diagnostics/eventTrail"
 import { askWindowForGraphics, memoryNow } from "./diagnostics/computer"
@@ -1386,7 +1387,7 @@ import { MicrophoneCapture } from "./audio/MicrophoneCapture"
 import { AudioDevices } from "./audio/AudioDevices"
 import { isBuiltInMicrophoneName } from './audio/builtInMicrophone'
 import { isInternalCaptureDevice, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
-import { loadNativeModule } from "./audio/nativeModuleLoader"
+import { loadNativeModule, nativeModuleFile } from "./audio/nativeModuleLoader"
 import { pickActiveWindow, activeWindowCaptureArea } from "./activeWindowCapture"
 import { GoogleSTT } from "./audio/GoogleSTT"
 import { MissingKeySTT } from "./audio/MissingKeySTT"
@@ -1521,7 +1522,7 @@ import { SettingsManager } from "./services/SettingsManager"
 import type { StealthTypingTarget } from "./services/StealthKeyboardManager"
 import { parseScreenshotDisplayPreference, resolveScreenshotDisplay } from "./screenshotDisplay"
 import { buildTelemetrySinks } from "./services/telemetry/telemetrySinks"
-import { asUser, tellClickThrough, tellRendererGone, tellSettingChange, watchDisplays } from "./services/telemetry/settingsWindowsShortcuts"
+import { asUser, tellClickThrough, tellRendererGone, tellSettingChange, watchDisplays, watchRendererProcess } from "./services/telemetry/settingsWindowsShortcuts"
 import { PhoneMirrorService, shouldStartPhoneMirrorOnBoot } from "./services/PhoneMirrorService"
 import { createPhoneVisibilityController } from "./services/phoneVisibility"
 import { PHONE_IMAGE_PREFIX } from "./utils/phoneImage"
@@ -1559,6 +1560,7 @@ import { wireMeetingDetection, registerMeetingDetection, electronNotify, closeDe
 import { createMeetingAutoStop, inactivityMinutes, registerQuitFlush, type MeetingAutoStop } from './services/meeting/wireMeetingAutoStop'
 import { createStillListeningToast } from './services/meeting/stillListeningToast'
 import { liveMeetings } from './services/meetingDetection/liveMeetings'
+import { shareMicUsers, withSharedMicUsers } from './services/meetingDetection/sharedMicUsers'
 /** The Zoom / Teams window reader's place in liveMeetings (its meeting, once the window names it). */
 const DESKTOP_CALL_LIVE_SOURCE = Symbol('desktop-call-window')
 import { ProviderStatusRegistry } from './services/ProviderStatusRegistry'
@@ -1650,6 +1652,9 @@ interface CaptureChannelStartResult {
   system: boolean;
 }
 
+/** One answer for the call detection, the auto stop and the desktop call names. */
+const sharedMicUsers = shareMicUsers(() => loadNativeModule()?.getMicUsers?.() ?? null);
+
 export class AppState {
   private static instance: AppState | null = null
   private static constructing = false
@@ -1661,11 +1666,11 @@ export class AppState {
   /** Creates the picker, quick settings and cropper when the overlay first comes up. */
   public readonly overlayCompanions = new OverlayCompanions({
     popups: [
-      () => this.modelSelectorWindowHelper.preloadWindow(),
-      () => this.settingsWindowHelper.preloadWindow(),
+      () => this.windowHelper.smallWindows.open(this.modelSelectorWindowHelper.ahead()),
+      () => this.windowHelper.smallWindows.open(this.settingsWindowHelper.ahead()),
     ],
     cropper: () => {
-      if (process.platform === 'win32' || process.platform === 'darwin') this.cropperWindowHelper.preload();
+      if (process.platform === 'win32' || process.platform === 'darwin') this.windowHelper.smallWindows.open(this.cropperWindowHelper.ahead());
     },
     quitting: () => this._isQuitting,
   })
@@ -2871,10 +2876,9 @@ export class AppState {
     sendOnce(this.windowHelper.getLauncherWindow());
   }
 
-  /** Push a transcript payload to the launcher + overlay rolling-transcript bar. */
+  /** Push a transcript payload to the overlay's rolling-transcript bar. The launcher shows none and is sent none. */
   private emitTranscriptToSurfaces(payload: { speaker: string; text: string; timestamp: number; final: boolean; confidence: number }): void {
     const helper = this.getWindowHelper();
-    this.sendToWindow(helper.getLauncherWindow(), 'native-audio-transcript', payload);
     this.sendToWindow(helper.getOverlayWindow(), 'native-audio-transcript', payload);
     // The notes window's transcript panel (its ^ button), only while it is open.
     if (this.notesWindowHelper?.isVisible()) {
@@ -3546,7 +3550,8 @@ export class AppState {
           // question of the session doesn't pay full cold-prefill TTFT. Gated
           // on knowledge mode being active AND a resume being present (only then
           // is a session likely imminent). Best-effort, non-blocking.
-          if (this.knowledgeOrchestrator.isKnowledgeMode()) {
+          // Not a local model: it takes GBs, and is loaded when a meeting starts.
+          if (this.knowledgeOrchestrator.isKnowledgeMode() && !llmHelper.isUsingOllama()) {
             llmHelper.prewarmPromptCache().catch((_e: any): void => {});
           }
         }
@@ -4530,7 +4535,7 @@ export class AppState {
     platform: process.platform,
     self: { pid: process.pid, execPath: process.execPath },
     // Lazy: the native module loads on first use, not at construction.
-    native: { getMicUsers: () => (loadNativeModule() as any)?.getMicUsers?.() ?? null },
+    native: { getMicUsers: sharedMicUsers },
     live: liveMeetings,
     metadata: () => this.intelligenceManager?.liveMeetingMetadata?.() ?? null,
     activityCount: () => this.intelligenceManager?.getAnswerCount?.() ?? 0,
@@ -9099,17 +9104,13 @@ export class AppState {
     this.sendToWindow(this.getWindowHelper().getOverlayWindow(), 'session-reset', resumeBase ? { resumedChat: resumedChatFrom(resumeBase.usage) } : undefined);
     this.sendToWindow(this.getWindowHelper().getLauncherWindow(), 'session-reset');
 
-    // LOCAL-MODEL WARMUP: if the active model is a local Ollama model, warm + pin
-    // it now (fire-and-forget) so the cold weight-load (8-12s for a 7-9B model)
-    // happens DURING the meeting-start / audio-init window instead of on the user's
+    // LOCAL-MODEL WARMUP: a local Ollama model is loaded now (8-12s for a 7-9B
+    // model), DURING the meeting-start / audio-init window instead of on the user's
     // first live question — where it would otherwise blow the first-token deadline
-    // and surface the canned fallback. Cloud models no-op here (prewarm returns
-    // fast for non-Ollama), so a cloud session pays nothing. Never blocks start.
+    // and surface the canned fallback — and held until the meeting ends. A cloud
+    // model is asked nothing. Never blocks start.
     try {
-      const llmHelper = this.processingHelper.getLLMHelper();
-      if (llmHelper?.isUsingOllama?.()) {
-        llmHelper.prewarmPromptCache().catch((_e: any): void => {});
-      }
+      void this.processingHelper.getLLMHelper()?.meetingStarted();
     } catch { /* non-fatal — warmup must never block meeting start */ }
 
     // ★ ASYNC AUDIO INIT: Return INSTANTLY so the IPC response goes back
@@ -9389,7 +9390,7 @@ export class AppState {
       this.screenShareContext?.update(report ? { app: report.app, share: report.share, at: report.at } : null);
     };
     try {
-      const native = loadNativeModule() as any;
+      const native = withSharedMicUsers(loadNativeModule() as any, sharedMicUsers);
       const dumpDir = process.env.NATIVELY_DUMP_CALL_TREE === '1' && !app.isPackaged
         ? path.join(app.getPath('userData'), 'call-tree-dumps')
         : null;
@@ -9445,6 +9446,26 @@ export class AppState {
       modelPreloader[event]();
     } catch (e: any) {
       console.warn(`[Main] Speech model preloader ${event} failed:`, e?.message ?? e);
+    }
+  }
+
+  /**
+   * A meeting may start soon: with speech on this computer, its model is loaded
+   * again if it was unloaded unused (modelPreloader.meetingLooksNear). Nothing
+   * is looked up for a user of an online service. No OS call.
+   */
+  speechModelMayBeNeeded(why: 'call' | 'focus'): void {
+    try {
+      if (CredentialsManager.getInstance().getSttProvider() !== 'local-whisper') return;
+      const { modelPreloader } = require('./audio/whisper/modelPreloader');
+      modelPreloader.meetingLooksNear(why, () => {
+        const { isModelCached, localSttWarmupModelId } = require('./audio/whisper/modelManager');
+        const { dtype } = require('./audio/whisper/inferenceConfig').resolveInferenceConfig();
+        const settings = SettingsManager.getInstance();
+        return localSttWarmupModelId((key: string) => settings.get(key as any), (id: string) => isModelCached(id, dtype));
+      });
+    } catch (e: any) {
+      console.warn(`[Main] Speech model (${why}) failed:`, e?.message ?? e);
     }
   }
 
@@ -9573,6 +9594,8 @@ export class AppState {
     this.sttGap.endMeeting();
     // After the meeting's save and summary have had their turn.
     this.scheduleAutoAnswerModelInstall('meeting_ended', 30_000);
+    // A model held in the user's Ollama for this meeting: given back in five minutes.
+    try { this.processingHelper.getLLMHelper()?.meetingEnded(); } catch { /* never in the way of the end */ }
     try { void this.packMeetingClock().meetingEnded(); } catch (e) { console.warn('[Main] pack clock not stopped:', (e as Error)?.message); }
     this.broadcastMeetingState();
 
@@ -12557,7 +12580,7 @@ function scheduleCrashScan(delayMs: number): void {
         report: (props) => {
           try {
             if (!nativeCrashRepeats(props)) return;
-            require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'native_crash', status: 'error', properties: props });
+            require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'native_crash', ...(props.exception === DUMP_WITHOUT_CRASH ? {} : { status: 'error' }), properties: props });
           } catch { /* telemetry only */ }
         },
         log: (line) => logToFile(line),
@@ -12580,8 +12603,29 @@ function reportPreviousRunSafely(): void {
     try { bootAt = Date.now() - os.uptime() * 1000; } catch { /* unknown */ }
     let freeze = null;
     try { freeze = takePreviousRunFreeze(app.getPath('userData')); } catch { /* none */ }
-    require('./services/telemetry/previousRun').reportPreviousRun(before, summarizeRunEnd(before, app.getVersion(), { lastLogAt: tracker.getPriorLogWrite(), bootAt, freeze }));
+    require('./services/telemetry/previousRun').reportPreviousRun(before, summarizeRunEnd(before, app.getVersion(), { lastLogAt: tracker.getPriorLogWrite(), bootAt, freeze }), freeze);
   } catch { /* telemetry only */ }
+}
+
+/** Whether anyone is at the computer, and its last sleep, wake, lock or unlock: a freeze nobody saw is another one. */
+function computerStateNow(): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  try { out.computer_state = require('electron').powerMonitor.getSystemIdleState(60); } catch { /* unknown */ }
+  try {
+    const power = require('./utils/lifecycleTracker').LifecycleTracker.getInstance().lastPowerEvent();
+    if (power) { out.power_event = power.event; out.power_event_sec = secondsSince(Date.parse(power.at)); }
+  } catch { /* unknown */ }
+  return out;
+}
+
+/** The native module's file for the freeze watch's thread, once it knows which thread is the main one; null without it. */
+function mainStackSource(): string | null {
+  try {
+    const native = loadNativeModule();
+    if (typeof native?.noteMainThread !== 'function') return null;
+    native.noteMainThread();
+    return nativeModuleFile();
+  } catch { return null; }
 }
 
 /** The main-thread freeze watch (diagnostics/freezeWatch.ts), once startup is done. Never throws. */
@@ -12594,10 +12638,11 @@ function startFreezeWatchSafely(): void {
       runStartedAt: new Date(RUN_STARTED_AT_MS).toISOString(),
       version: app.getVersion(),
       initialState: freezeStateOf(getDiagnosticState()),
-      onFreeze: (ms, state, suspects) => {
+      nativeFile: mainStackSource(),
+      onFreeze: (ms, state, suspects, how) => {
         const sec = Math.round(ms / 100) / 10;
-        logToFile(`[FreezeWatch] the main process did not answer for ${sec} s (meeting=${state.meeting}, models=${state.models.join(',') || 'none'}, phase=${state.phase}${suspects.length ? `; began as ${suspects.join(', ')} started` : ''})`);
-        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, ipc_before: suspects, last_events: lastEvents(), ...memoryNow() };
+        logToFile(`[FreezeWatch] the main process did not answer for ${sec} s (meeting=${state.meeting}, models=${state.models.join(',') || 'none'}, phase=${state.phase}${suspects.length ? `; began as ${suspects.join(', ')} started` : ''}${how.calls.length ? `; stuck in ${how.calls.join(', ')}` : ''}${how.stack.length ? `; stood at ${how.stack.slice(0, 8).join(' < ')}` : ''})`);
+        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, cpu_used_sec: Math.round(how.cpuMs / 100) / 10, watch_late_sec: Math.round(how.lateMs / 100) / 10, slow_calls: how.calls, ipc_before: suspects, last_events: lastEvents(), ...frameFields(how.stack), moved: how.moved, page_ins: how.pageIns, computer_busy_pct: how.computerPct, ...computerStateNow(), ...memoryNow() };
         recordFreezeLocally(userDataDir, seen);
         try {
           require('./services/telemetry/TelemetryService').telemetryService.track({
@@ -12658,8 +12703,13 @@ async function initializeApp() {
   // document and sends an https link to the default browser the same way;
   // 'will-redirect' is refused outright.
   app.on('web-contents-created', (_event, contents) => {
-    contents.setWindowOpenHandler(({ url }) => {
-      sendLinkOutside(url, 'window.open');
+    watchRendererProcess(contents);
+    contents.setWindowOpenHandler((details) => {
+      // The app's own request to put a small window into the pill's process
+      // (utils/smallWindowProcess.ts): a one-time name, about:blank only.
+      const small = AppState.getInstance().getWindowHelper().smallWindows.answer(contents, details);
+      if (small) return small;
+      sendLinkOutside(details.url, 'window.open');
       return { action: 'deny' };
     });
     contents.on('will-navigate', (event, url) => {
@@ -13666,9 +13716,10 @@ if (process.env.THINKING_MATRIX === '1') {
   // When a call starts in Zoom, Teams, Meet (…), offer to start Natively.
   const meetingDetector = wireMeetingDetection({
     platform: process.platform,
-    native: loadNativeModule(),
+    native: withSharedMicUsers(loadNativeModule(), sharedMicUsers),
     self: { pid: process.pid, execPath: process.execPath },
     isMeetingActive: () => appState.getIsMeetingActive(),
+    onCallSeen: () => appState.speechModelMayBeNeeded('call'),
     muted: () => meetingMuteSync.appShowsMute() || appState.getMeetingAutoStop().goesOnWithoutMic,
     promptsBlocked: () => nativePromptsBlocked(() => appState.getUndetectable()) || appState.getDisguise() !== 'none',
     events: () => {
@@ -13936,6 +13987,7 @@ if (process.env.THINKING_MATRIX === '1') {
   // once every 10 s; someone back from System Settings or Windows Settings) and
   // sends permission_state only for a kind whose state changed.
   app.on('browser-window-focus', () => { require('./services/telemetry/accountEvents').checkPermissions('focus'); });
+  app.on('browser-window-focus', () => appState.speechModelMayBeNeeded('focus'));
 
   // Notes saved before the GitHub #662 fix can hold a model's "empty" reply
   // ("empty summary array.", "None"). Cleaned once, off the boot path, after the
@@ -14288,7 +14340,7 @@ if (process.env.THINKING_MATRIX === '1') {
     });
     console.warn('[main] render-process-gone:', details);
     // renderer_gone: the window's ?window= name, the reason, the exit code. Never throws.
-    tellRendererGone(urlNow, details);
+    tellRendererGone(urlNow, details, webContents);
     // A crash left a dump: read it once it is written (diagnostics/crashReports.ts).
     if (isProcessCrashReason(details?.reason)) scheduleCrashScan(20_000);
     appState.windowlessMeeting.pageGone();
@@ -14429,6 +14481,9 @@ if (process.env.THINKING_MATRIX === '1') {
     // turned every recoverable child restart into silent, session-wide
     // persistence loss. Only close on an actual teardown, where the child
     // exodus is part of the quit.
+    // At quit the app ends its own model processes before it saves the meeting that is
+    // still running: closing here would lose that save. will-quit writes it all out.
+    if (appState.isQuitting?.() && isOwnHelper(details)) return;
     if (appState.isQuitting?.()) {
       stopAppManagedHindsight('child-process-gone');
       emergencyCloseDatabase('child-process-gone');
@@ -14443,7 +14498,7 @@ if (process.env.THINKING_MATRIX === '1') {
       // child_gone at once (which helper, why, its exit code; the local speech
       // model's own process is 'speech', utils/modelWorkerHost.ts), then the dump.
       try {
-        const props = childGoneProps(details, { ...getDiagnosticState(), lastEvents: lastEvents() });
+        const props = childGoneProps(details, { ...getDiagnosticState(), lastEvents: lastEvents(), childStartedAt: require('./utils/modelWorkerHost').helperStartedAt(details?.name), runStartedAt: RUN_STARTED_AT_MS });
         const nth = props ? childGoneRepeats(props) : 0;
         if (props && nth) require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'child_gone', status: 'error', properties: { ...props, nth, ...memoryNow() } });
       } catch { /* telemetry never into crash handling */ }
@@ -14523,7 +14578,10 @@ if (process.env.THINKING_MATRIX === '1') {
     try {
       const { LocalEmbeddingProvider } = require('./rag/providers/LocalEmbeddingProvider');
       const { liveOnnxWorkerCount, retireAllOnnxWorkers } = require('./utils/onnxWorkerShutdown');
-      if (!LocalEmbeddingProvider.hasInFlightWorkForQuit() && liveOnnxWorkerCount() === 0) return false;
+      // A model held in the user's Ollama stays there after us unless it is given back.
+      const llmHelper = appState.processingHelper?.getLLMHelper?.();
+      const givesBackOllama = !!llmHelper?.holdsOllamaModel?.();
+      if (!LocalEmbeddingProvider.hasInFlightWorkForQuit() && liveOnnxWorkerCount() === 0 && !givesBackOllama) return false;
       event.preventDefault();
       localEmbeddingQuitDrainRunning = true;
       appState.setQuitting(true);
@@ -14533,6 +14591,7 @@ if (process.env.THINKING_MATRIX === '1') {
       void LocalEmbeddingProvider.shutdownAllForQuit(LOCAL_EMBEDDING_QUIT_DRAIN_MS)
         .then((outcomes: string[]) => console.log(`[Main] Local embedding workers stopped for quit in ${Date.now() - startedAt}ms: ${outcomes.join(', ')}`))
         .catch((e: unknown) => console.warn('[Main] Local embedding quit drain failed; quitting anyway:', e))
+        .then(() => (givesBackOllama ? llmHelper!.releaseOllamaModels() : undefined))
         .then(() => retireAllOnnxWorkers(ONNX_WORKER_QUIT_WAIT_MS))
         .then((r: { asked: number; stillAlive: number }) => {
           if (r.asked > 0) console.log(`[Main] Local model workers stopped for quit in ${Date.now() - startedAt}ms: ${r.asked - r.stillAlive}/${r.asked} exited`);

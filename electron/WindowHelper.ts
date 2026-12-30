@@ -23,7 +23,7 @@ import { raiseAboveOverlay } from './utils/overlayStackOrder';
 import { HOVER_PROBE_INTERVAL_MS, hoverProbePoint, shouldProbeHover } from './utils/overlayHoverProbe';
 import { setVisibleOnAllWorkspacesKeepingDock } from './utils/macDockPolicy';
 import { clearStaleHover } from './utils/overlayAuxHover';
-import { revivePages } from './utils/rendererLiveness';
+import { onRendererGone, revivePages } from './utils/rendererLiveness';
 import { OverlayPageLoads } from './utils/overlayPageLoads';
 import { resizeEnvelopeFor, OVERLAY_PANEL_INSET } from '../src/lib/overlayCustomSize.mjs';
 import { decideLauncherClose } from '../src/lib/launcherCloseDecision.mjs';
@@ -31,6 +31,8 @@ import { SettingsManager } from './services/SettingsManager';
 import { probeAccelerator } from './services/acceleratorValidation';
 import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
+import { SmallWindowProcess, aroundPage } from './utils/smallWindowProcess';
+import { HiddenPageMemory } from './utils/hiddenPageMemory';
 
 /**
  * The window diagnostics (telemetry/settingsWindowsShortcuts.ts): overlay_visibility,
@@ -77,6 +79,18 @@ function traceOverlayResize(event: string, data: Record<string, unknown>): void 
 const startUrl = isDev
   ? DEV_SERVER_URL
   : `file://${path.join(__dirname, '../../dist/index.html')}`;
+
+// The window behind an open menu (createPopoverCatcher).
+const CATCHER_WEB_PREFERENCES: Electron.WebPreferences = {
+  nodeIntegration: false,
+  contextIsolation: true,
+  preload: path.join(__dirname, 'preload.js'),
+};
+const CATCHER_STYLE = 'margin:0;width:100vw;height:100vh;background:transparent';
+const CATCHER_LINE =
+  'window.addEventListener("mousedown",function(){' +
+  'window.electronAPI&&window.electronAPI.dismissOverlayPopovers&&window.electronAPI.dismissOverlayPopovers()' +
+  '},true)';
 
 export class WindowHelper {
   private launcherWindow: BrowserWindow | null = null;
@@ -126,6 +140,13 @@ export class WindowHelper {
   // its own instead of forcing the main window to keep a gutter).
   private pillWindow: BrowserWindow | null = null;
   private toggleWindow: BrowserWindow | null = null;
+  /** Toggle, quick settings, model picker and cropper run in the pill's page process. */
+  public readonly smallWindows = new SmallWindowProcess(() => this.pillWindow, { quitting: () => this.appState.isQuitting() });
+  // The start window whenever it is hidden; the meeting's own windows only once
+  // the meeting is over: hidden in a running one, their next answer must come as
+  // fast as ever. The pill's page stands for all the small ones, they share it.
+  private readonly hiddenPages = new HiddenPageMemory(() =>
+    this.appState.getIsMeetingActive() ? [this.launcherWindow] : [this.launcherWindow, this.overlayWindow, this.pillWindow]);
   // Pill content size as reported by its renderer (w-fit). Fallback covers
   // the first frames before the first report.
   private pillSize: { width: number; height: number } = { width: 200, height: 44 };
@@ -1191,6 +1212,10 @@ export class WindowHelper {
       }
     });
 
+    // Fully covered by another window: macOS counts it as hidden, and Electron tells it here only.
+    this.launcherWindow.on('hide', () => this.hiddenPages.windowsChanged());
+    this.launcherWindow.on('show', () => this.hiddenPages.windowsChanged());
+
     this.launcherWindow.on('move', () => {
       if (this.launcherAnimating) return;
       if (this.launcherWindow) {
@@ -1469,6 +1494,8 @@ export class WindowHelper {
   }
 
   private setWindowVisible(visible: boolean): void {
+    // Every show and hide comes through here, also when the flag stays as it was.
+    this.hiddenPages.windowsChanged();
     if (this.isWindowVisible === visible) return;
     this.isWindowVisible = visible;
     this.notifyVisibilityListener();
@@ -1785,11 +1812,21 @@ export class WindowHelper {
       return;
     }
 
-    if (!this.popoverCatcher || this.popoverCatcher.isDestroyed()) {
-      this.createPopoverCatcher();
-    }
     const catcher = this.popoverCatcher;
-    if (!catcher || catcher.isDestroyed()) return;
+    if (!catcher || catcher.isDestroyed()) {
+      // In the pill's page process (utils/smallWindowProcess.ts), so some
+      // milliseconds later; it then comes through here again.
+      this.smallWindows.open({
+        name: 'popover-catcher',
+        webPreferences: CATCHER_WEB_PREFERENCES,
+        needed: () => !this.popoverCatcher || this.popoverCatcher.isDestroyed(),
+        build: (page) => {
+          this.createPopoverCatcher(page);
+          this.syncPopoverCatcher();
+        },
+      });
+      return;
+    }
 
     // Cover the FULL bounds of the display the overlay sits on (not just the
     // work area — a click on the Dock strip should also dismiss).
@@ -1816,9 +1853,9 @@ export class WindowHelper {
     }
   }
 
-  private createPopoverCatcher(): void {
+  private createPopoverCatcher(given?: Electron.WebContents): void {
     const isMac = process.platform === 'darwin';
-    this.popoverCatcher = new BrowserWindow({
+    const catcher = new BrowserWindow(aroundPage({
       width: 100,
       height: 100,
       show: false,
@@ -1833,37 +1870,44 @@ export class WindowHelper {
       movable: false,
       skipTaskbar: true,
       hasShadow: false,
-      webPreferences: {
-        nodeIntegration: false,
-        contextIsolation: true,
-        preload: path.join(__dirname, 'preload.js'),
-      },
+      webPreferences: CATCHER_WEB_PREFERENCES,
       ...(isMac ? { type: 'panel' as const } : {}),
-    });
-    this.popoverCatcher.setContentProtection(this.contentProtection);
+    }, given));
+    this.popoverCatcher = catcher;
+    catcher.setContentProtection(this.contentProtection);
     // Without it Windows takes the click away before the page sees it: the open
     // menu stayed, and nothing behind this window could be clicked.
-    deliverClicksUnactivated(this.popoverCatcher);
+    deliverClicksUnactivated(catcher);
     if (isMac) {
-      setVisibleOnAllWorkspacesKeepingDock(this.popoverCatcher, true, true);
-      this.popoverCatcher.setHiddenInMissionControl(true);
+      setVisibleOnAllWorkspacesKeepingDock(catcher, true, true);
+      catcher.setHiddenInMissionControl(true);
       // relativeLevel -1: below the other 'floating' Natively windows, above
       // normal app windows — clicks on Natively still hit Natively; clicks
       // anywhere else hit the catcher.
-      this.popoverCatcher.setAlwaysOnTop(true, 'floating', -1);
+      catcher.setAlwaysOnTop(true, 'floating', -1);
     }
-    // Minimal self-contained page: one capture-phase mousedown → dismiss IPC.
-    // The app preload runs on data: URLs, so window.electronAPI is available.
-    const page =
-      '<!doctype html><html><body style="margin:0;width:100vw;height:100vh;background:transparent">' +
-      '<script>window.addEventListener("mousedown",function(){' +
-      'window.electronAPI&&window.electronAPI.dismissOverlayPopovers&&window.electronAPI.dismissOverlayPopovers()' +
-      '},true)</script></body></html>';
-    this.popoverCatcher
-      .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page))
-      .catch((e) => console.error('[WindowHelper] popover catcher load failed:', e));
-    this.popoverCatcher.on('closed', () => {
-      this.popoverCatcher = null;
+    const remove = () => {
+      if (!catcher.isDestroyed()) catcher.destroy();
+    };
+    // Without a page it would swallow clicks and close nothing. The next menu
+    // builds a new one.
+    onRendererGone(catcher, remove);
+    // One capture-phase mousedown → dismiss IPC; the app preload runs on
+    // about:blank and data: pages too, so window.electronAPI is there. The page
+    // from the pill's process is blank and loaded: it only needs the line.
+    if (given) {
+      given.executeJavaScript(`document.body.style.cssText = '${CATCHER_STYLE}'; ${CATCHER_LINE}; 1`).catch((e) => {
+        console.error('[WindowHelper] popover catcher script failed:', e);
+        remove();
+      });
+    } else {
+      const page = `<!doctype html><html><body style="${CATCHER_STYLE}"><script>${CATCHER_LINE}</script></body></html>`;
+      catcher
+        .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page))
+        .catch((e) => console.error('[WindowHelper] popover catcher load failed:', e));
+    }
+    catcher.on('closed', () => {
+      if (this.popoverCatcher === catcher) this.popoverCatcher = null;
     });
   }
 
@@ -1909,25 +1953,12 @@ export class WindowHelper {
       ...(isMac ? { type: 'panel' as const } : {}),
     });
 
-    this.pillWindow = new BrowserWindow(auxSettings(true));
-    this.toggleWindow = new BrowserWindow(auxSettings(false));
-    // Same Windows no-activate treatment as the overlay body: the pill's
-    // buttons (end meeting, expand, width toggle) must not steal foreground
-    // focus from the meeting app on click. Mac parity comes from
-    // type:'panel' + applyStealthToWindow below. No-op on macOS/Linux.
-    attachNoActivate(this.pillWindow);
-    attachNoActivate(this.toggleWindow);
-
     // Weld the group via real AppKit child windows (macOS only) — see the
     // overlayGroupWelded field comment for the measured semantics. Applied
-    // here, at creation, while all three are still hidden: verified to take
-    // effect on first show and to survive later hide/show cycles.
+    // at creation, while each is still hidden: verified to take effect on first
+    // show and to survive later hide/show cycles.
     this.overlayGroupWelded = isMac && process.env.NATIVELY_OVERLAY_WINDOW_GROUP !== '0';
-    if (this.overlayGroupWelded) {
-      this.pillWindow.setParentWindow(this.overlayWindow);
-      this.toggleWindow.setParentWindow(this.overlayWindow);
-      console.log('[WindowHelper] Overlay group welded (pill/toggle are child windows)');
-    }
+    if (this.overlayGroupWelded) console.log('[WindowHelper] Overlay group welded (pill/toggle are child windows)');
     // Managed drag is wanted on BOTH desktop platforms (see the field comment).
     // On macOS it is implied by welding — a welded pill MUST drag its parent —
     // so it cannot be switched off independently there without tearing the
@@ -1939,11 +1970,13 @@ export class WindowHelper {
       `[WindowHelper] Overlay group drag: managed=${this.overlayGroupDragManaged} welded=${this.overlayGroupWelded}`,
     );
 
-    const auxPairs: Array<[BrowserWindow, string]> = [
-      [this.pillWindow, 'overlay-pill'],
-      [this.toggleWindow, 'overlay-toggle'],
-    ];
-    for (const [win, name] of auxPairs) {
+    const setUp = (win: BrowserWindow, name: string): void => {
+      // Same Windows no-activate treatment as the overlay body: the pill's
+      // buttons (end meeting, expand, width toggle) must not steal foreground
+      // focus from the meeting app on click. Mac parity comes from
+      // type:'panel' + applyStealthToWindow below. No-op on macOS/Linux.
+      attachNoActivate(win);
+      if (this.overlayGroupWelded) win.setParentWindow(this.overlayWindow);
       // Follows undetectable mode, like the overlay body (see
       // applyContentProtection).
       win.setContentProtection(this.contentProtection);
@@ -1981,7 +2014,25 @@ export class WindowHelper {
         if (this.pillWindow === win) this.pillWindow = null;
         if (this.toggleWindow === win) this.toggleWindow = null;
       });
-    }
+    };
+    const pill = new BrowserWindow(auxSettings(true));
+    this.pillWindow = pill;
+    setUp(pill, 'overlay-pill');
+    // The toggle comes up in the pill's page process (utils/smallWindowProcess.ts),
+    // so only once the pill has a page. Loaded or not: without one it gets a
+    // process of its own.
+    pill.webContents.once('did-stop-loading', () => this.smallWindows.open({
+      name: 'overlay-toggle',
+      webPreferences: auxSettings(false).webPreferences!,
+      needed: () => !this.toggleWindow && this.pillWindow === pill && !pill.isDestroyed(),
+      build: (page) => {
+        this.toggleWindow = new BrowserWindow(aroundPage(auxSettings(false), page));
+        setUp(this.toggleWindow, 'overlay-toggle');
+        // What the group was told while the toggle was not there yet.
+        this.syncOverlayInteractionPolicy(true);
+        this.syncOverlayAuxVisibility();
+      },
+    }));
 
     // Group sync — see the coordination model comment above.
     this.overlayWindow.on('move', () => {

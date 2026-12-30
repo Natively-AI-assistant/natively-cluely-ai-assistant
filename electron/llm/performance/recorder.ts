@@ -417,6 +417,8 @@ export function recordStreamObservation(
  * per-network identifier leaving the device is a location beacon; only the
  * coarse interface class is safe, and the caller supplies that.
  *
+ * Null for a turn the user stopped or replaced: no provider failed there.
+ *
  * `userRun`: the kind of the AI when the user runs it themselves. The sample's
  * own provider id cannot say so (a gateway reads 'gemini'), and its model id is
  * then a name they typed: the event says 'custom' (userRunAi.mjs).
@@ -424,7 +426,9 @@ export function recordStreamObservation(
 export function telemetryFor(sample: PerformanceSample, userRun?: string): {
   name: 'llm_first_token_latency' | 'llm_completed' | 'provider_error';
   properties: Record<string, string | number | boolean>;
-} {
+} | null {
+  // Nobody waits for it any more, and answer_finished says how the user's answer ended.
+  if (sample.sampleClass === 'user_cancelled') return null;
   const base = {
     provider: sample.providerId,
     model: modelToSend(userRun ?? sample.providerId, sample.modelId),
@@ -439,5 +443,10 @@ export function telemetryFor(sample: PerformanceSample, userRun?: string): {
       ? { name: 'llm_completed', properties: { ...base, ttft_ms: sample.ttftMs ?? -1, total_ms: sample.totalMs } }
       : { name: 'llm_first_token_latency', properties: { ...base, ttft_ms: sample.ttftMs ?? -1 } };
   }
-  return { name: 'provider_error', properties: { ...base, ttft_ms: sample.ttftMs ?? -1 } };
+  const cutOff = sample.sampleClass === 'app_resumed' || sample.sampleClass === 'network_switch';
+  // It arrived in full: only its times are no measure of the provider.
+  if ((cutOff || sample.sampleClass === 'calibration') && sample.totalMs != null) {
+    return { name: 'llm_completed', properties: { ...base, ttft_ms: sample.ttftMs ?? -1, total_ms: sample.totalMs } };
+  }
+  return { name: 'provider_error', properties: { ...base, ttft_ms: sample.ttftMs ?? -1, ...(cutOff ? { expected: true } : {}) } };
 }

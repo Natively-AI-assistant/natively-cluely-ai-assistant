@@ -110,7 +110,7 @@ async function promptWith(files, question) {
 /** What the app's own request to Ollama carries for this prompt. */
 async function sentToOllama(model, { user, system }) {
   const helper = Object.create(LLMHelper.prototype);
-  Object.assign(helper, { ollamaModel: model, ollamaUrl: 'http://127.0.0.1:1', ollamaKeepAlive: '1m', useOllama: true });
+  Object.assign(helper, { ollamaModel: model, ollamaUrl: 'http://127.0.0.1:1', useOllama: true });
   helper.cancelOllamaRecordFor = () => {};
   const { fetch } = globalThis;
   let body;

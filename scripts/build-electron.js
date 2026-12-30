@@ -234,8 +234,8 @@ const recordBuildInfo = async () => {
 // its own platform. The one for another CPU (the Intel Mac app, built on Apple
 // silicon) is made while packaging, by scripts/code-cache-for-target.cjs. Never a
 // reason to fail the build.
+const mainFile = path.resolve(outDir, 'electron/main.js');
 const writeMainCodeCache = () => {
-  const mainFile = path.resolve(outDir, 'electron/main.js');
   for (const name of fs.readdirSync(path.dirname(mainFile))) {
     if (name.endsWith('.v8cache')) fs.rmSync(path.join(path.dirname(mainFile), name));
   }
@@ -249,6 +249,22 @@ const writeMainCodeCache = () => {
     });
   } catch (err) {
     console.warn(`[build-electron] No code cache for main.js, so the app compiles it at launch: ${err.message}`);
+  }
+};
+
+// The main process keeps the text of main.js as long as it runs, at two bytes per
+// character because of a few thousand dashes in comments: 20 MB, and 2 MB for the
+// comments themselves (ascii-source.cjs). Every window does so with preload.js.
+// Before the code cache, which is made for exactly this text. Lines stay the
+// same, and columns up to the first character on a line that is written out (\uXXXX),
+// so the source map still fits: the right line always. Never a reason to fail the build; the test is.
+const writeSmallerText = (file) => {
+  try {
+    const { asciiSourceIfSmaller, withoutComments } = require('./ascii-source.cjs');
+    const text = withoutComments(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, asciiSourceIfSmaller(text) ?? text);
+  } catch (err) {
+    console.warn(`[build-electron] ${path.basename(file)} keeps its comments and its characters beyond ASCII, up to twice the memory: ${err.message}`);
   }
 };
 
@@ -270,6 +286,8 @@ if (WATCH) {
   }).catch(onFailure);
 } else {
   build(buildOptions).then(async () => {
+    writeSmallerText(mainFile);
+    writeSmallerText(path.resolve(outDir, 'electron/preload.js'));
     writeMainCodeCache();
     copyAssets();
     await recordBuildInfo();

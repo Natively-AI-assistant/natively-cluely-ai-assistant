@@ -29,7 +29,7 @@ test('the own-risk warning follows the Codex card and closes the login panel', a
 
 test('every language has the warning, names both products, and is wired into i18n', async () => {
   const table = await import(pathToFileURL(path.join(SRC, 'i18n.accountLoginRisk.ts')).href);
-  const i18n = read('i18n.tsx');
+  const i18n = read('i18n.tables.ts');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     const text = table[`ACCOUNT_LOGIN_RISK_${lang}`][table.ACCOUNT_LOGIN_RISK_EN[0]];
     for (const name of ['Antigravity', 'Codex', 'Natively']) assert.ok(text.includes(name), `${lang} names ${name}`);

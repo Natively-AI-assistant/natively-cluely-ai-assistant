@@ -146,13 +146,46 @@ export function crashLogLine(summary, fileName) {
 const CHILD_PROCESS = { GPU: 'gpu', Utility: 'utility' }
 const CHILD_SERVICE = new Map([
   ['Natively Speech', 'speech'],
+  ['Natively Search', 'search'],
   ['Natively Auto Answer', 'auto_answer'],
   ['Network Service', 'network'],
   ['Storage Service', 'storage'],
   ['Audio Service', 'audio'],
   ['Video Capture', 'video_capture'],
 ])
+/** One of the processes this app starts itself, by the name it gave it. */
+export function isOwnHelper(details) {
+  return String(details?.name || '').startsWith('Natively ')
+}
+
 const CHILD_REASONS = new Set(['crashed', 'oom', 'abnormal-exit', 'launch-failed', 'integrity-failure', 'killed', 'clean-exit', 'memory-eviction'])
+
+/** The server keeps 300 characters of a text (natively-api lib/desktopTelemetry.js). */
+const FRAME_TEXT_MAX = 290
+
+/**
+ * Where a thread stood (native-module/src/main_stack.rs), as the fields of a
+ * report: `frames` the nearest places, then `frames_more` and `frames_rest`,
+ * each as many as fit whole.
+ */
+export function frameFields(stack) {
+  const fields = {}
+  const names = ['frames', 'frames_more', 'frames_rest']
+  let at = 0, length = 0
+  for (const frame of Array.isArray(stack) ? stack : []) {
+    if (typeof frame !== 'string' || !frame) continue
+    if (length && length + 1 + frame.length > FRAME_TEXT_MAX) { at++; length = 0 }
+    if (at >= names.length) break
+    ;(fields[names[at]] ??= []).push(frame)
+    length += (length ? 1 : 0) + frame.length
+  }
+  return fields
+}
+
+/** Seconds from `since` to `now`, one decimal; undefined when it began at an unknown time. */
+export function secondsSince(since, now = Date.now()) {
+  return Number.isFinite(since) && since > 0 ? Math.max(0, Math.round((now - since) / 100) / 10) : undefined
+}
 
 /** The child_gone props for one child-process-gone `details`; null when there is nothing to say. */
 export function childGoneProps(details, live) {
@@ -168,6 +201,11 @@ export function childGoneProps(details, live) {
   if (live?.modelIds?.length) props.model_ids = live.modelIds.slice(0, 8)
   if (live?.lastEvents?.length) props.last_events = live.lastEvents.slice(-8)
   if (proc === 'utility') props.service = CHILD_SERVICE.get(String(details.name || '')) || 'other'
+  // Dead within a second or two of its start: it never began to work (a blocked or unreadable file).
+  const lived = secondsSince(live?.childStartedAt)
+  if (lived !== undefined) props.lived_sec = lived
+  const run = secondsSince(live?.runStartedAt)
+  if (run !== undefined) props.run_sec = run
   return props
 }
 

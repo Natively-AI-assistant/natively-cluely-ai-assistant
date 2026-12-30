@@ -696,4 +696,18 @@ mod cpal_panic_guard_tests {
         assert!(body("pub fn list_input_devices()").contains("without_cpal_panic("));
         assert!(body("pub fn new(device_id: Option<String>) -> Result<Self>").contains("without_cpal_panic("));
     }
+
+    /// Listing the devices must not open one: an input unit asks macOS for the
+    /// microphone, and the JS thread then stands still until the user has answered
+    /// (8 to 177 s at the first opening of Settings, 2026-12-29).
+    #[test]
+    fn asking_a_mac_device_about_its_formats_opens_no_input_unit() {
+        let src = include_str!("../vendor/cpal/src/host/coreaudio/macos/mod.rs");
+        for name in ["    fn supported_configs(", "    fn default_config("] {
+            let start = src.find(name).unwrap_or_else(|| panic!("{name} not found"));
+            let body = &src[start..start + src[start..].find("\n    }").expect("end of the function")];
+            assert!(body.contains("AudioObjectGetPropertyData("), "{name} asks the device");
+            assert!(!body.contains("audio_unit_from_device("), "{name} opens an input unit");
+        }
+    }
 }

@@ -1,6 +1,7 @@
 // electron/rag/providers/localEmbeddingWorker.ts
 //
-// Worker-thread host for LocalEmbeddingProvider. Supports:
+// The model of LocalEmbeddingProvider, in a process of its own or in a worker
+// thread (utils/modelWorkerHost.ts). Supports:
 // 1. ONNX models via @huggingface/transformers
 // 2. GGUF models via node-llama-cpp (llama.cpp)
 //
@@ -8,8 +9,9 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
-import { parentPort } from 'worker_threads';
+import { parentPort as threadPort } from 'worker_threads';
 import { getBoundedOnnxSessionOptions } from '../../utils/onnxThreadConfig';
+import { announceToHost, endOnUncaughtError, hostPortFor } from '../../utils/workerHostPort';
 import { classifyWorkerFailure } from '../../utils/workerStatus';
 import { collectGarbageHere, collectWhenQuiet } from '../../utils/workerMemory';
 import { finalizeGgufVector } from './ggufEmbeddingVector';
@@ -18,7 +20,9 @@ import { BUNDLED_LOCAL_EMBEDDING } from '../bundledLocalEmbedding';
 import { llamaCppOptions } from '../llamaCppOptions';
 import { BUNDLED_CATALOG_ID } from '../embeddingModelCatalog';
 
-if (!parentPort) throw new Error('localEmbeddingWorker must be run as a Worker thread');
+const parentPort = hostPortFor(threadPort, process as { parentPort?: any });
+endOnUncaughtError(parentPort);
+if (!parentPort) throw new Error('localEmbeddingWorker must be run as a Worker thread or a utility process');
 
 let runtime: 'onnx' | 'gguf' = 'onnx';
 let currentModelId = BUNDLED_CATALOG_ID;
@@ -298,3 +302,6 @@ parentPort.on('message', async (msg: any) => {
     });
   }
 });
+
+// Last: every listener is attached by now.
+announceToHost(parentPort);

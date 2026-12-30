@@ -801,7 +801,7 @@
     },
     {
       "name": "llm_completed",
-      "tells": "An AI stream finished normally: time to first token and total time.",
+      "tells": "An AI stream finished: time to first token and total time. Its times count as the provider's speed only when sample_class is normal or cold_start.",
       "relay": false,
       "fields": {
         "provider": {
@@ -848,7 +848,7 @@
     },
     {
       "name": "provider_error",
-      "tells": "An AI request failed. From the text race: every provider failed (stage 'race_exhausted') and the app fell back to Gemini. From the performance recorder: a stream that ended without a usable answer, and sample_class says how.",
+      "tells": "An AI request failed. From the text race: every provider failed (stage 'race_exhausted') and the app fell back to Gemini. From the performance recorder: a stream that ended before the answer was complete, and sample_class says how (not one the user stopped: answer_finished tells those; one cut off by sleep or a change of network is marked expected).",
       "fields": {
         "path": {
           "type": "string",
@@ -2928,7 +2928,7 @@
         },
         "error_code": {
           "type": "string",
-          "meaning": "Our code for what went wrong, for example 'native_module_missing' (the audio module did not load), 'input_device_not_found' (the chosen microphone is gone), 'output_device_failed', 'wasapi_init_failed', 'wasapi_timeout', 'sck_stopped', 'mic_stream_error', 'chromium_no_track', 'permission_denied', or 'capture_error' for one without a code of its own."
+          "meaning": "Our code for what went wrong, for example 'native_module_missing' (the audio module did not load), 'input_device_not_found' (the chosen microphone is gone), 'output_device_failed', 'wasapi_init_failed', 'wasapi_timeout', 'sck_stopped', 'mic_stream_error', 'chromium_no_track', 'permission_denied', 'mic_stopped_delivering' (nothing came from it for a few seconds, it is opened again), or 'capture_error' for one without a code of its own."
         },
         "error_message": {
           "type": "string",
@@ -3332,6 +3332,18 @@
         "exit_code": {
           "type": "number",
           "meaning": "The process's exit code."
+        },
+        "lived_sec": {
+          "type": "number",
+          "meaning": "How long the window's process had lived, seconds. A second or two with loaded false: it never began to work, and crash reporting inside it had not started, so no native_crash follows."
+        },
+        "loaded": {
+          "type": "boolean",
+          "meaning": "Its page had finished loading."
+        },
+        "run_sec": {
+          "type": "number",
+          "meaning": "How long the app had been running, seconds."
         }
       }
     },
@@ -3351,9 +3363,10 @@
         },
         "service": {
           "type": "string",
-          "meaning": "Which utility process, by the name it was started with: 'speech' (the local speech model), 'auto_answer' (the Auto Answer decider), 'network', 'storage', 'audio', 'video_capture' (Chromium's own services), 'other'. Only for process 'utility'.",
+          "meaning": "Which utility process, by the name it was started with: 'speech' (the local speech model), 'search' (the local search models), 'auto_answer' (the Auto Answer decider), 'network', 'storage', 'audio', 'video_capture' (Chromium's own services), 'other'. Only for process 'utility'.",
           "values": [
             "speech",
+            "search",
             "auto_answer",
             "network",
             "storage",
@@ -3406,6 +3419,14 @@
         "pagefile_free_gb": {
           "type": "number",
           "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
+        },
+        "lived_sec": {
+          "type": "number",
+          "meaning": "How long the helper had lived, seconds; only for the app's own helpers that run local models (service speech or search). A second or two: it never began to work."
+        },
+        "run_sec": {
+          "type": "number",
+          "meaning": "How long the app had been running, seconds."
         }
       }
     },
@@ -3443,7 +3464,7 @@
         },
         "exception": {
           "type": "string",
-          "meaning": "macOS: the Mach exception ('EXC_BAD_ACCESS', 'EXC_CRASH' for an abort, 'EXC_BREAKPOINT' for a trap, 'EXC_BAD_INSTRUCTION', 'EXC_ARITHMETIC', 'EXC_RESOURCE', 'EXC_GUARD'). Windows: the exception's own name ('EXCEPTION_ACCESS_VIOLATION', 'STATUS_STACK_BUFFER_OVERRUN' (a deliberate stop, a fast fail), 'EXCEPTION_STACK_OVERFLOW', 'STATUS_HEAP_CORRUPTION', 'EXCEPTION_ILLEGAL_INSTRUCTION', 'EXCEPTION_BREAKPOINT', 'STATUS_NO_MEMORY', 'CPP_EXCEPTION', ...). 'dump_without_crash': written without a crash (a window ended because it stopped answering). 'code_0x...' (Windows) or 'exc_N' (macOS) for a code without a name."
+          "meaning": "'dump_without_crash': Chromium wrote a report and went on, nothing crashed (seen as the app closes for an update). macOS: the Mach exception ('EXC_BAD_ACCESS', 'EXC_CRASH' for an abort, 'EXC_BREAKPOINT' for a trap, 'EXC_BAD_INSTRUCTION', 'EXC_ARITHMETIC', 'EXC_RESOURCE', 'EXC_GUARD'). Windows: the exception's own name ('EXCEPTION_ACCESS_VIOLATION', 'STATUS_STACK_BUFFER_OVERRUN' (a deliberate stop, a fast fail), 'EXCEPTION_STACK_OVERFLOW', 'STATUS_HEAP_CORRUPTION', 'EXCEPTION_ILLEGAL_INSTRUCTION', 'EXCEPTION_BREAKPOINT', 'STATUS_NO_MEMORY', 'CPP_EXCEPTION', ...). 'dump_without_crash': written without a crash (a window ended because it stopped answering). 'code_0x...' (Windows) or 'exc_N' (macOS) for a code without a name."
         },
         "exception_kind": {
           "type": "string",
@@ -3550,6 +3571,14 @@
           "type": "number",
           "meaning": "How long it did not answer, seconds (one decimal)."
         },
+        "cpu_used_sec": {
+          "type": "number",
+          "meaning": "Processor time the main process used during the freeze, all its threads, seconds. About as much as freeze_sec: it was busy. Next to none: it waited for the system, or the system held it back (watch_late_sec)."
+        },
+        "watch_late_sec": {
+          "type": "number",
+          "meaning": "The longest the watching thread itself was woken too late during the freeze, seconds. Near 0: only the main thread stood still. 1 and more: the system held the whole app back (a starved computer, or macOS resting an app in the background), so nobody may have seen a freeze."
+        },
         "meeting": {
           "type": "boolean",
           "meaning": "A meeting was running."
@@ -3562,6 +3591,11 @@
         "phase": {
           "type": "string",
           "meaning": "The app's phase: a startup phase name, 'running' or 'quitting'."
+        },
+        "slow_calls": {
+          "type": "string",
+          "meaning": "The calls the main thread was stuck in during the freeze and for how many seconds each: 'native:' names a function of our native module (sound devices, displays, the hardware id: it waits for the system), any other name is a window request (IPC channel) whose first part ran that long. Never its arguments. Empty: something else held it.",
+          "list": true
         },
         "ipc_before": {
           "type": "string",
@@ -3585,6 +3619,57 @@
         "pagefile_free_gb": {
           "type": "number",
           "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
+        },
+        "frames": {
+          "type": "string",
+          "meaning": "Where the main thread stood when the freeze was noticed, nearest first: 'file:function' for a public function of the system, 'file+0xoffset' for a place in any program file, '<jit>' for JavaScript. As many as fit in 300 characters. macOS: exact. Windows: read off the stack, can include leftovers. Absent when it could not be read.",
+          "list": true
+        },
+        "frames_more": {
+          "type": "string",
+          "meaning": "The next places, when there are more.",
+          "list": true
+        },
+        "frames_rest": {
+          "type": "string",
+          "meaning": "The places after those.",
+          "list": true
+        },
+        "moved": {
+          "type": "boolean",
+          "meaning": "Looked at again a second later, the main thread stood somewhere else: it worked, slowly. false: it stood in one place, so frames name what held it."
+        },
+        "page_ins": {
+          "type": "number",
+          "meaning": "Memory pages the main process had to read back from the disk during the freeze. Thousands: the system had moved the app's memory out, and the freeze is the time to bring it back."
+        },
+        "computer_busy_pct": {
+          "type": "number",
+          "meaning": "How busy the whole computer was during the freeze, percent of all its processor cores. Near 100: other programs left the app no time."
+        },
+        "computer_state": {
+          "type": "string",
+          "meaning": "As the freeze ended: 'active' (someone used the computer within the last minute), 'idle' (nobody did), 'locked', 'unknown'. Only an 'active' one was surely seen.",
+          "values": [
+            "active",
+            "idle",
+            "locked",
+            "unknown"
+          ]
+        },
+        "power_event": {
+          "type": "string",
+          "meaning": "The computer's last sleep, wake, lock or unlock before the freeze was told. 'suspend': it happened in one of the short wake-ups of a sleeping computer.",
+          "values": [
+            "suspend",
+            "resume",
+            "lock-screen",
+            "unlock-screen"
+          ]
+        },
+        "power_event_sec": {
+          "type": "number",
+          "meaning": "How long ago that was, seconds."
         }
       }
     },
@@ -4822,6 +4907,21 @@
         "gpu_turned_off": {
           "type": "boolean",
           "meaning": "true: that run had graphics acceleration off."
+        },
+        "frames": {
+          "type": "string",
+          "meaning": "Only when frozen: where the main thread stood when the freeze was noticed, nearest first: 'file:function' for a public function of the system, 'file+0xoffset' for a place in any program file, '<jit>' for JavaScript. As many as fit in 300 characters. macOS: exact. Windows: read off the stack, can include leftovers. Absent when it could not be read.",
+          "list": true
+        },
+        "frames_more": {
+          "type": "string",
+          "meaning": "The next places, when there are more.",
+          "list": true
+        },
+        "frames_rest": {
+          "type": "string",
+          "meaning": "The places after those.",
+          "list": true
         }
       }
     }

@@ -38,6 +38,7 @@ import { playTestSound } from '../lib/audio/testSound';
 import { SettingsToggle } from './settings/SettingsToggle';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { useXmasTheme } from '../hooks/useXmasTheme';
+import { useLauncherCover } from '../hooks/useLauncherCover';
 import {
     clampOverlayOpacity,
     getOverlayAppearance,
@@ -1096,6 +1097,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
     // Live preview state — true while the user is holding down the slider
     const [isPreviewingOpacity, setIsPreviewingOpacity] = useState(false);
+    const coversLauncher = useLauncherCover('settings', isOpen, isPreviewingOpacity);
     const [previewOverlayOpacity, setPreviewOverlayOpacity] = useState(overlayOpacity);
 
     // Ref to hold the latest opacity value without triggering renders during drag
@@ -2545,6 +2547,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                 // effect after the card mounts, too late to pick its picture.
                 openingView={initialTab}
                 snapshotPaused={isPreviewingOpacity}
+                onOpened={coversLauncher}
                 closeInstantly={closeInstantly}
                 backdropId="settings-backdrop"
                 padding={32}

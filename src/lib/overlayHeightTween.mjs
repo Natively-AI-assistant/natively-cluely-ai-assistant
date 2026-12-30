@@ -108,17 +108,19 @@ export function decideHeightCommit({
 }
 
 /**
- * The window must follow the ANIMATED panel height, not the target — following
- * the target would leave the window tall under a shrinking panel (a transparent
- * dead strip that still swallows clicks) and short over a growing one.
- * Reporting every frame, though, means a native setBounds per frame, and each
- * one re-rasterizes the transparent backdrop-blur window. This is the same
- * ~30fps + integer-dedupe gate the width transition already uses.
+ * During the height tween the window may not be shorter than the panel, or its
+ * footer is sliced off; taller does no harm: what lies below the panel is
+ * transparent and lets clicks through (the hover gate tests the panel, not the
+ * window), and the end of the tween sets the exact height. So a panel that gets
+ * shorter is not followed. It used to be, at ~30fps, and each new size costs the
+ * window a surface and often a frame: nine sizes and two or three lost frames
+ * whenever an answer was cleared (2026-12-29). A panel that outgrows the window
+ * is, at the same ~30fps.
  *
  * @param {Object} input
  * @param {number} input.now              ms clock
  * @param {number} input.lastReportAt     ms clock of the previous report
- * @param {number} input.lastReported     px height of the previous report
+ * @param {number} input.lastReported     px height the window was last asked for
  * @param {number} input.height           freshly measured px height
  * @param {number} [input.intervalMs=33]  ~30fps
  * @returns {boolean} whether to push this height to the OS window now
@@ -131,6 +133,29 @@ export function shouldReportTweenHeight({
   intervalMs = 33,
 }) {
   if (!(height > 0)) return false;
-  if (Math.round(height) === lastReported) return false;
+  if (Math.round(height) <= lastReported) return false;
   return now - lastReportAt >= intervalMs;
+}
+
+/**
+ * The window's height while the panel's WIDTH moves. The text re-wraps, so the
+ * panel has another height on every frame of the run. The window only ever gets
+ * ahead of it: topped up by a whole buffer as soon as less than half of one is
+ * left, because an ask lands a frame late and a line of text is one step. It is
+ * not taken down here. What lies below the panel is transparent and lets clicks
+ * through, and the end of the run sets the exact height, once.
+ *
+ * It used to follow a shrinking panel down to its exact height, which left no
+ * headroom, so the next frame put it back: some 25 sizes in one run, each a new
+ * surface for the window and about one lost frame in six (2026-12-29).
+ *
+ * @param {Object} input
+ * @param {number} input.panelHeight      the panel's height in this frame
+ * @param {number} input.committedHeight  what the window was last asked for
+ * @param {number} input.bufferPx         headroom added with each step
+ * @returns {number | null} what to ask for now, or null to leave it
+ */
+export function windowHeightInWidthRun({ panelHeight, committedHeight, bufferPx }) {
+  if (!(panelHeight > 0) || panelHeight + bufferPx / 2 <= committedHeight) return null;
+  return panelHeight + bufferPx;
 }

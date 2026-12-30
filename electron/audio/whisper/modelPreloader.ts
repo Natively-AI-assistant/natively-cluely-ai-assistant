@@ -139,6 +139,16 @@ function isSharedCohereModel(modelId: string): boolean {
  */
 export const SHARED_COHERE_IDLE_RELEASE_MS = 60_000;
 
+/**
+ * How long a loaded copy nobody uses stays: the one warmed at launch, or for a
+ * detected call that was never joined. It used to stay until the first meeting,
+ * for days in an app that opens at login: 262 MB with Moonshine Base, 539 MB
+ * with Cohere Nano (macOS, 2026-12-29). The model has a process of its own
+ * (utils/modelWorkerHost.ts), so all of it comes back. meetingLooksNear() loads
+ * it again. Not for Nemotron, whose load takes seconds (see preload()).
+ */
+export const WARM_IDLE_RELEASE_MS = 15 * 60_000;
+
 class ModelPreloader {
     private warmWorker: Worker | null = null;
     private warmModelId: string | null = null;
@@ -166,6 +176,10 @@ class ModelPreloader {
      */
     private sharedCohereModelId: string | null = null;
     private sharedCohereIdleTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Runs while an unused copy is loaded (WARM_IDLE_RELEASE_MS). */
+    private unusedTimer: ReturnType<typeof setTimeout> | null = null;
+    /** That copy was let go, and nothing was loaded, chosen or started since. */
+    private letGoUnused = false;
     /** Between meetingStarted() and meetingEnded(). */
     private meetingActive = false;
     private loadingWorker: Worker | null = null;
@@ -254,6 +268,7 @@ class ModelPreloader {
                 }
                 this.nemotronWarmRelease = release;
                 this.nemotronWarmModelId = modelId;
+                this.watchUnusedCopy();
                 console.log(`[ModelPreloader] ${family.label} warm for ${modelId} (${Date.now() - startedAt}ms) — channels will join, not cold start`);
             })
             .catch((err: unknown) => {
@@ -273,6 +288,7 @@ class ModelPreloader {
         try { this.nemotronWarmRelease(); } catch { /* registry already torn down */ }
         this.nemotronWarmRelease = null;
         this.nemotronWarmModelId = null;
+        this.watchUnusedCopy();
     }
 
     /**
@@ -294,6 +310,56 @@ class ModelPreloader {
             this.warmWorker = null;
             this.warmModelId = null;
         }
+        this.watchUnusedCopy();
+    }
+
+    /** A copy no meeting has taken: the warm worker, or the hold on a shared Cohere copy. */
+    private holdsUnusedCopy(): boolean {
+        return this.warmWorker !== null
+            || (this.nemotronWarmRelease !== null && this.nemotronWarmModelId === this.sharedCohereModelId);
+    }
+
+    /** Starts the wait of an unused copy over; ends it when there is none. */
+    private watchUnusedCopy(): void {
+        if (this.unusedTimer) clearTimeout(this.unusedTimer);
+        this.unusedTimer = null;
+        if (!this.holdsUnusedCopy()) return;
+        const timer = setTimeout(() => {
+            if (this.unusedTimer !== timer) return;
+            this.unusedTimer = null;
+            if (this.meetingActive) { this.watchUnusedCopy(); return; }
+            if (!this.holdsUnusedCopy()) return;
+            console.log(`[ModelPreloader] Not used for ${WARM_IDLE_RELEASE_MS / 60_000} min: unloading ${this.warmModelId ?? this.nemotronWarmModelId}`);
+            if (this.warmWorker) {
+                const w = this.warmWorker;
+                this.warmWorker = null;
+                this.warmModelId = null;
+                this.disposeIdleWorker(w);
+            } else {
+                this.releaseNemotronWarmHold();
+            }
+            this.letGoUnused = true;
+        }, WARM_IDLE_RELEASE_MS);
+        (timer as { unref?: () => void }).unref?.();
+        this.unusedTimer = timer;
+    }
+
+    /**
+     * A meeting may start soon: a call was detected, or the user came back to
+     * the app. Loads the selected model if nothing is loaded, so that the
+     * meeting does not wait for it, and keeps a loaded one longer.
+     *
+     * Coming back to the app loads only what the wait above let go. After a
+     * meeting nothing is loaded for it, as before: the user is reading notes.
+     * `selected` is asked only when a load is due; null means speech does not
+     * run on this computer. No OS call.
+     */
+    meetingLooksNear(why: 'call' | 'focus', selected: () => string | null): void {
+        if (this.meetingActive) return;
+        if (this.holdsUnusedCopy()) { this.watchUnusedCopy(); return; }
+        if (why === 'focus' && !this.letGoUnused) return;
+        const modelId = selected();
+        if (modelId) this.preload(modelId);
     }
 
     /**
@@ -316,6 +382,7 @@ class ModelPreloader {
      * Platform-neutral: worker threads and the registry, no OS call.
      */
     retarget(modelId: string | null, opts: { warm: boolean }): void {
+        this.letGoUnused = false;
         this.noteSelectedModel(modelId);
         const viaRegistry = modelId !== null && usesRegistryWarmup(modelId);
         if (!viaRegistry || (this.nemotronWarmModelId !== modelId && this.registryWarmWantedId !== modelId)) {
@@ -353,6 +420,7 @@ class ModelPreloader {
      */
     meetingStarted(): void {
         this.meetingActive = true;
+        this.letGoUnused = false;
         this.cancelSharedCohereIdleRelease();
     }
 
@@ -417,6 +485,7 @@ class ModelPreloader {
     }
 
     preload(modelId: string): void {
+        this.letGoUnused = false;
         this.noteSelectedModel(modelId);
         // Dual-channel Nemotron routes worker acquisition entirely through
         // sharedWorkerRegistry.ts, so it must NOT go through this class's
@@ -585,6 +654,7 @@ class ModelPreloader {
                 this.warmModelId = modelId;
                 this.pendingModelId = null;
                 this.loading = false;
+                this.watchUnusedCopy();
             } else if (msg.type === 'error') {
                 console.warn(`[ModelPreloader] Worker init failed: ${msg.message}`);
                 this.recordFailure(modelId);
@@ -792,6 +862,7 @@ class ModelPreloader {
             console.warn(`[ModelPreloader] A live STT channel is waiting for a slot — yielding the idle warm worker for ${this.warmModelId}`);
             this.warmWorker = null;
             this.warmModelId = null;
+            this.watchUnusedCopy();
             this.disposeIdleWorker(w);
             return 'yielded';
         }
@@ -832,6 +903,7 @@ class ModelPreloader {
             keepExitTracked(w);
             this.warmWorker = null;
             this.warmModelId = null;
+            this.watchUnusedCopy();
             console.log(`[ModelPreloader] Handing off warm worker for ${modelId}`);
             return w;
         }
@@ -851,6 +923,8 @@ class ModelPreloader {
         this.warmModelId = null;
         this.pendingModelId = null;
         this.loading = false;
+        this.letGoUnused = false;
+        this.watchUnusedCopy();
     }
 }
 

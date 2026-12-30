@@ -8,7 +8,7 @@
 // src/components/onboarding/i18nText.tsx. They stay in the translation so word
 // order can follow the language (zh/ja put the number first, es/ru do not).
 //
-// Spread into src/i18n.tsx AFTER each *_GENERATED file and BEFORE the
+// Spread into src/i18n.tables.ts AFTER each *_GENERATED file and BEFORE the
 // hand-authored block, so a row here also fills a key the generated file lists
 // untranslated. A key the generated files already translate is left out on
 // purpose, so their wording stands.
