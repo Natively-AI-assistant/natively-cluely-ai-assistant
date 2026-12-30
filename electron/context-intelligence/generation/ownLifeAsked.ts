@@ -26,7 +26,7 @@
  */
 import { OWN_LIFE_TWO_OPTIONS_MARK } from './ownAnswerShape';
 
-const ABOUT_THEIR_LIFE = `(If this asks about the user's personal life or situation (home, family, pets, habits, health, hobbies, their job, money, dates or plans)`;
+const ABOUT_THEIR_LIFE = `(If this asks about the user's personal life or situation (home, family, pets, habits, health, hobbies, their job, money, dates, plans, goals or wishes, how they found the other person)`;
 
 export const OWN_LIFE_YES_NO_NOTE = `\n${ABOUT_THEIR_LIFE} and nothing above states the answer, ${OWN_LIFE_TWO_OPTIONS_MARK} `
   + 'Write exactly two options to choose from and nothing before or after them, each on its own line. The first: a bold label that names the thing asked as true of them, '
@@ -42,12 +42,18 @@ export const OWN_LIFE_OPEN_NOTE = `\n${ABOUT_THEIR_LIFE}, only the user knows th
 const LEAD = String.raw`^(?:(?:and|so|but|ok(?:ay)?|right|well|sorry|just|also|oh|by the way|then|thanks|thank you)[,.!]?\s+)*`;
 /** "Do you know…", "can you tell me…", "what would you recommend?": about something else than the user's life. */
 const ASKS_SOMETHING_ELSE_RE = /\b(?:do|did|would|can|could|will) you (?:know|think|believe|agree|recommend|suggest|say|mean|explain|tell|describe|see|understand|hear|remember|mind|like me|want me|need me)\b/i;
+/** How they came to the other side is theirs to tell, unlike "did you hear that the price went up?". */
+const HOW_THEY_CAME_RE = /\b(?:how|where|when) did you (?:first )?(?:hear|see)\b/i;
 const YES_NO_RE = new RegExp(`${LEAD}(?:${[
   String.raw`(?:do|did|are|were|have|will|would) you\b`,
   // What they are able to do; "can you send me…" is a request.
   String.raw`can you (?:swim|drive|cook|ride|ski|sing|dance|sew|lift)\b`,
   // Without "you" as the one who does it: "Does anybody else drive the car?", "Does your partner work too?"
   String.raw`(?:do|does|did|is|are|was|were|has|have|will|would) (?:anyone|anybody|someone|somebody|your)\b`,
+  // "Is there an injury we should know about?"
+  String.raw`(?:is|are) there (?:an?|any|anything|something)\b.{0,40}\b(?:we|i) (?:should|need to|have to|ought to|must) (?:know|be aware)\b`,
+  // "Is the course for your own child?"; "is there a space for your visitors?" asks about the place.
+  String.raw`(?:is|are|was|were|will) (?!there\b).{2,40}\bfor your(?:self)?\b`,
   String.raw`(?:would|does|do|will|is|are) .{2,40}\b(?:work|okay|ok|fine|suit|suitable|important|a problem|an issue|enough) (?:for |with |to )?you\b`,
 ].join('|')})`, 'i');
 const OPEN_RE = new RegExp(`${LEAD}(?:how many (?:people|of you)\\b|(?:what|why|when|where|who|how)\\b.*\\b(?:you|your)\\b)`, 'i');
@@ -63,7 +69,7 @@ const askedSentence = (question: string): string => question.replace(RESOLVER_TA
 export function ownLifeNote(input: { question: string | undefined; modeId: string | undefined; heard: boolean; covered?: boolean }): string {
   if (!input.heard || input.modeId !== 'general' || input.covered || process.env.NATIVELY_OWN_LIFE_NOTE === '0') return '';
   const asked = askedSentence(String(input.question ?? ''));
-  if (!asked || ASKS_SOMETHING_ELSE_RE.test(asked)) return '';
+  if (!asked || (ASKS_SOMETHING_ELSE_RE.test(asked) && !HOW_THEY_CAME_RE.test(asked))) return '';
   if (YES_NO_RE.test(asked)) return OWN_LIFE_YES_NO_NOTE;
   return OPEN_RE.test(asked) ? OWN_LIFE_OPEN_NOTE : '';
 }
