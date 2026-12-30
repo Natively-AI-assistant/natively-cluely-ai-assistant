@@ -542,6 +542,8 @@ export class IntelligenceEngine extends EventEmitter {
                 opts = { ...opts, answer: unlinked };
             }
         }
+        // The clean-ups above need no AI call. The pass below is off since 2026-12-30 (cv.claimVerifierEnabled).
+        if (!cv.claimVerifierEnabled()) return opts.answer;
         const noDocuments = cv.materialHasNoDocuments(opts.material);
         const kind = cv.claimVerifierKind({ modeId: opts.modeId, question: opts.question, draft: opts.answer, surface: 'spoken', noDocuments });
         if (!kind || !opts.modeId) return opts.answer;

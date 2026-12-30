@@ -52,6 +52,18 @@ const LIFE_RE = /\b(?:did you (?:catch|watch|see) (?:the|that|last)(?: [\w'-]+){
  */
 export const DRAFT_PERSONAL_RE = /\b(?:I(?:'ve| have| had)\b(?! to\b)|I (?:built|ran|led|shipped|used|wrote|worked|designed|migrated|managed|owned|spent|learned|picked up|started|joined|left|chose|tried|set up|rolled out|cut|reduced|tested|ended up|got into|came (?:to|into|from))\b|in my (?:experience|last|previous|current|work|team|role|job|project|lab|own work)|at my (?:last|previous|current|old)|my (?:team|last|previous|current|side projects?|coursework|thesis|advisor|co-?authors?|lab|group|manager|old)\b|we (?:used|built|ran|shipped|chose|migrated|tried|went with|ended up|set up|rolled out)\b|on my (?:team|last|side))/i;
 
+/**
+ * NO SECOND CALL READS A FINISHED ANSWER ANY MORE (2026-12-30, owner's decision: "we can't use a claim checker, so the
+ * answer generated should be correct"). Whole conversations on the real service: on typed answers in five modes the pass
+ * changed next to nothing, and in Seminar it left every invented "No, we didn't control for caffeine" standing, for 0.5
+ * to 1.4 s before the answer was final and one more request each. The first answer is made right instead (workAsked.ts).
+ * NATIVELY_CLAIM_VERIFIER=1 brings the pass back for a comparison. The clean-ups that need no call (denyUnbackedYes,
+ * dropClosingFiller, dropUnlinkedWork) are not behind this switch; NATIVELY_CLAIM_VERIFIER=0 still turns those off too.
+ */
+export function claimVerifierEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.NATIVELY_CLAIM_VERIFIER === '1';
+}
+
 /** Which verification (if any) a heard what-to-answer turn gets. Code answers are never touched. */
 /** A draft stating the user's own setup as fact: "we're on GitHub Actions", "our sprints run two weeks", "I report to my lead". */
 export const OWN_SIDE_FACT_RE = /\b(?:we(?:'re| are)? (?:on|using|use|run|ship|deploy|follow)|we'?ve (?:always |mostly |usually )?(?:worked|run|used|been|stretched|gone)|I(?:'m| am)? (?:on|using|use|run)|I(?:'m| am) used to|I work (?:mostly |mainly |primarily )?(?:with|in|around|on)|I report (?:in)?to|where I (?:work|am now)|on my (?:current )?team)\b|\bour (?:sprints?|team|stack|deploys?|pipeline|rotation|on-?call|ci|tooling|process|reviews?|dashboards?|analytics|crm)\b|\bmy (?:manager|lead|team lead|tech lead|engineering lead|boss|director)\b|\b(?:on|at) (?:our|my) (?:side|end)\b|\bwhere we are\b/i;
