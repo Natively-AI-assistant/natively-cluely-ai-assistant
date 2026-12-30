@@ -30,8 +30,8 @@ const ABOUT_THEIR_LIFE = `(If this asks about the user's personal life or situat
 
 export const OWN_LIFE_YES_NO_NOTE = `\n${ABOUT_THEIR_LIFE} and nothing above states the answer, ${OWN_LIFE_TWO_OPTIONS_MARK} `
   + 'Write exactly two options to choose from and nothing before or after them, each on its own line. The first: a bold label that names the thing asked as true of them, '
-  + 'such as "**If you have a car:**" for a question about a car, then ONE short sentence that says yes to it. The second: a bold label that names the opposite, then ONE short '
-  + 'sentence that says no to it. A label speaks to the user, as "you"; each sentence can be said as written, in first person, with no reason or detail added. '
+  + 'such as "**If you have a car:**" for a question about a car, then ONE short sentence that starts with "Yes". The second: a bold label that names the opposite, then ONE short '
+  + 'sentence that starts with "No". A label speaks to the user, as "you"; each sentence can be said as written, in first person, with no reason or detail added. '
   + 'A question about anything else is answered as usual. Never mention this check.)';
 
 export const OWN_LIFE_OPEN_NOTE = `\n${ABOUT_THEIR_LIFE}, only the user knows the answer. Unless something above states it, your line must not contain an answer, `
@@ -46,8 +46,6 @@ const ASKS_SOMETHING_ELSE_RE = /\b(?:do|did|would|can|could|will) you (?:know|th
 const HOW_THEY_CAME_RE = /\b(?:how|where|when) did you (?:first )?(?:hear|see)\b/i;
 const YES_NO_RE = new RegExp(`${LEAD}(?:${[
   String.raw`(?:do|did|are|were|have|will|would) you\b`,
-  // What they are able to do; "can you send me…" is a request.
-  String.raw`can you (?:swim|drive|cook|ride|ski|sing|dance|sew|lift)\b`,
   // Without "you" as the one who does it: "Does anybody else drive the car?", "Does your partner work too?"
   String.raw`(?:do|does|did|is|are|was|were|has|have|will|would) (?:anyone|anybody|someone|somebody|your)\b`,
   // "Is there an injury we should know about?"
@@ -59,6 +57,9 @@ const YES_NO_RE = new RegExp(`${LEAD}(?:${[
 const OPEN_RE = new RegExp(`${LEAD}(?:how many (?:people|of you)\\b|(?:what|why|when|where|who|how)\\b.*\\b(?:you|your)\\b)`, 'i');
 const RESOLVER_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/i;
 
+/** "Do you need the parking space then?" right after "No, I never got a licence": a conclusion from what the user just said. */
+const CONCLUSION_RE = /\bthen\s*\?*$/i;
+
 /** The last sentence is the one that asks: "Thanks. Do you play an instrument?" */
 const askedSentence = (question: string): string => question.replace(RESOLVER_TAIL_RE, '').trim().split(/(?<=[.!?])\s+/).filter(Boolean).pop() ?? '';
 
@@ -66,10 +67,11 @@ const askedSentence = (question: string): string => question.replace(RESOLVER_TA
  * The line for this question, or ''. `covered`: another line under the question already says what to write (small talk,
  * who is on the call, a verdict the code settled).
  */
-export function ownLifeNote(input: { question: string | undefined; modeId: string | undefined; heard: boolean; covered?: boolean }): string {
+export function ownLifeNote(input: { question: string | undefined; modeId: string | undefined; heard: boolean; covered?: boolean; conversation?: string }): string {
   if (!input.heard || input.modeId !== 'general' || input.covered || process.env.NATIVELY_OWN_LIFE_NOTE === '0') return '';
   const asked = askedSentence(String(input.question ?? ''));
   if (!asked || (ASKS_SOMETHING_ELSE_RE.test(asked) && !HOW_THEY_CAME_RE.test(asked))) return '';
+  if (CONCLUSION_RE.test(asked) && /^\[ME\]:/m.test(String(input.conversation ?? ''))) return '';
   if (YES_NO_RE.test(asked)) return OWN_LIFE_YES_NO_NOTE;
   return OPEN_RE.test(asked) ? OWN_LIFE_OPEN_NOTE : '';
 }

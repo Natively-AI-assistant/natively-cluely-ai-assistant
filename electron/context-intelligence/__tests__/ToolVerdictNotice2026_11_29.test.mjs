@@ -124,7 +124,7 @@ describe('wired into the prompt', () => {
     assert.match(src, /heardQuestionPerspective\(policy\.id\) \+ \(toolVerdict \|\| \(ownDecided\.length \? ownAnswerDecidedNote\(ownDecided\) : heardQuestionAnswerSide\(/);
   });
   test('the general experience notice, the story guard and the coverage note stand down for that turn', () => {
-    assert.match(src, /push\('personal_commitment', toolVerdict \? '' : commitmentNotice\)/);
+    assert.match(src, /push\('personal_commitment', toolVerdict \|\| canDo \? '' : commitmentNotice\)/);
     assert.match(src, /push\('evidence_story', toolVerdict \? '' : evidenceStoryGuard\(/);
     assert.match(src, /push\('evidence_coverage', toolVerdict \? '' : weakEvidenceGuidance\(/);
   });

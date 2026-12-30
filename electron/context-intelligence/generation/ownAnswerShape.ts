@@ -35,6 +35,8 @@
  * no platform branches, the same on macOS and Windows. Off: NATIVELY_OWN_ANSWER_SHAPE=0.
  */
 
+import { asksCanDo } from './canDoAsked';
+import { spokenAnswers } from './unsaidCommitments';
 import { supposedNotice } from './supposedNotice';
 import { AnswerPartReader, OWN_NOTES_SOURCE_TYPES } from './privateFacts';
 
@@ -408,6 +410,17 @@ export function saidOwnLines(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 
 }
 
 /**
+ * Those lines, and what the user answered in place of a suggested line: "Once a month is fine, but not in August" names
+ * no topic and has no "I", and "on the twelfth of August, are you in?" got two options, 2 of 2 (2026-12-30).
+ */
+const ANSWERED_MAX = 3;
+function saidAndAnswered(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'conversation'>): string[] {
+  const said = saidOwnLines(input);
+  const known = new Set(said.map((l) => l.toLowerCase()));
+  return [...said, ...spokenAnswers(input.conversation).slice(-ANSWERED_MAX).filter((l) => !known.has(l.toLowerCase()))];
+}
+
+/**
  * The hours the CANDIDATE worked, or where from: "have you worked split shifts?", "did you work weekends there?",
  * "have you done much overtime?", "have you worked remotely?", "have you travelled for work?". Tied to "you" as the
  * one working: "how many of your staff work part-time?", "have you managed people working nights?" and "have you
@@ -541,6 +554,8 @@ export function wantsOwnAnswerPrecheck(input: Pick<OwnAnswerShapeInput, 'questio
   // Known before the evidence is: with anything of the user's own on the turn the label would not be used, so do not ask.
   if (hasOwnMaterial({ evidenceBlock: '', ownWords: input.ownWords })) return false;
   const q = String(input.question ?? '');
+  // "Can you start on Monday?" is a yes (canDoAsked.ts): there is nothing to classify.
+  if (asksCanDo(q, input.modeId)) return false;
   return ADDRESSED_TO_CANDIDATE_RE.test(q) && decidedOwnTopics(q).length === 0;
 }
 
@@ -557,7 +572,7 @@ export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   const body = ownAnswerShapeInSystem(input.env ?? process.env) ? OWN_ANSWER_SHAPE_POINTER : OWN_ANSWER_SHAPE;
   const decided = decidedTopics(input, settled);
   const posted = decided.includes(PAY_LABEL) && jobPostingReadOn(input.env ?? process.env) ? postedPay(input.evidenceBlock).range : null;
-  return body + ownAnswerDecidedLine(decided) + (posted ? ownAnswerPostedPayLine(posted) : '') + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
+  return body + ownAnswerDecidedLine(decided) + (posted ? ownAnswerPostedPayLine(posted) : '') + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidAndAnswered(input));
 }
 
 /**

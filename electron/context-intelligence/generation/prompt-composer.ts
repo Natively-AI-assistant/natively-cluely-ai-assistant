@@ -44,7 +44,8 @@ import { askedCategoryNote, jobPostingText } from './askedCategory';
 import { spokenLanguageNote } from './spokenLanguage';
 import { typedPrivatelyNote } from './typedPrivately';
 import { withDateSums } from './dateSums';
-import { withoutUnsaidCommitments } from './unsaidCommitments';
+import { withoutUnsaidCommitments, withSpokenAnswers } from './unsaidCommitments';
+import { canDoNote } from './canDoAsked';
 import { writeUpNextStepsNote } from './writeUpNextSteps';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
@@ -3669,8 +3670,6 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     ownWords: [input.userBio, input.modeNotes, input.standingSkills].filter(Boolean).join('\n'), conversation: input.conversationSummary,
     precheckedTopic: input.ownPrecheckedTopic,
   };
-  const ownSection = ownAnswerShapeSection(ownShapeInput);
-  const ownDecided = ownAnswerDecidedForTurn(ownShapeInput);
   // Nothing in the user's own notes is withheld (owner decision, 2026-12-01): they uploaded them to be used. A note
   // that says to keep something quiet still makes the model dodge, deny or offer two options, so a heard job-mode
   // question says what such a note is.
@@ -3685,6 +3684,12 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   const relabelMarked = markedLabelRewriteFor({ modeId: policy.id, heard: Boolean(input.heardQuestion) });
   const givenToModel = (evidenceSection: string) => (relabelMarked ? rewriteMarkedEvidence(evidenceSection) : evidenceSection);
   const generalOwnMaterial = `${generalOwnSide.notes}${generalOwnSide.resume}${ownShapeInput.ownWords}`;
+  // "Can you start on Monday?" is a yes (canDoAsked.ts), so nothing on this turn asks for two options or an open answer.
+  // Not when the record settles it or the question is put to somebody else by name.
+  const addressee = input.heardQuestion ? namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) : '';
+  const canDo = canDoNote({ question: d.resolvedQuestion, modeId: policy.id, heard: Boolean(input.heardQuestion), covered: Boolean(toolVerdict) || Boolean(addressee) || commitmentNotice === PERSONAL_LIFE_NOTICE });
+  const ownSection = canDo ? '' : ownAnswerShapeSection(ownShapeInput);
+  const ownDecided = canDo ? [] : ownAnswerDecidedForTurn(ownShapeInput);
   // A marker written for the other side must not be turned on the user: a typed question about their own notes is answered to them.
   const privateTyped = input.heardQuestion ? '' : privateTypedNote({
     modeId: policy.id, typedByUser: input.typedByUser === true, question: d.resolvedQuestion, alreadyTold: commitmentNotice === TYPED_COMMITMENT_NOTICE,
@@ -3860,11 +3865,11 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       // an earlier suggestion with a store it never named.
       // A step the app suggested and the user did not say ("I'll log the claim now") is cut from the history: later
       // answers reported it as done (2026-12-20). The notes worked out from the conversation still read it whole.
-      ? push('conversation', `${conversationHeader(input.conversationSummary)}\n${withoutUnsaidCommitments(input.conversationSummary)}`)
+      ? push('conversation', `${conversationHeader(input.conversationSummary)}\n${input.heardQuestion ? withSpokenAnswers(withoutUnsaidCommitments(input.conversationSummary)) : withoutUnsaidCommitments(input.conversationSummary)}`)
       : '',
     push('today', ((today: string): string => (today ? today + withDateSums(dateDistancesNote(input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')), input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')) : ''))(todayNotice(input.now ?? new Date(), d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock))),
     push('evidence_story', toolVerdict ? '' : evidenceStoryGuard(d, Boolean(packed.evidenceBlock), hasOwnWords, policy.id, Boolean(input.heardQuestion))),
-    push('personal_commitment', toolVerdict ? '' : commitmentNotice),
+    push('personal_commitment', toolVerdict || canDo ? '' : commitmentNotice),
     push('calculation', calculationNotice(d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock)),
     push('refinement', refinementNotice(d.resolvedQuestion, input.conversationSummary, input.heardQuestion === true)),
     // A question the code read as "only the user knows" (ownAnswerShape.ts) carries that reading here, in place of the
@@ -3890,9 +3895,9 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       + (toolVerdict ? '' : askedCategoryNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, record: recordEvidence, wholeRecord,
         posting: jobPostingText(packed.evidenceBlock) }))
       + (toolVerdict ? '' : spokenLanguageNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, record: recordEvidence, wholeRecord,
-        conversation: `${input.conversationSummary ?? ''}\n${packed.evidenceBlock}` })) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial })
+        conversation: `${input.conversationSummary ?? ''}\n${packed.evidenceBlock}` })) + addressee + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial })
       // The user's own life in General (ownLifeAsked.ts). Last under the question: it says what to write in place of a guess.
-      + ownLifeNote({ question: d.resolvedQuestion, modeId: policy.id, heard: true, covered: Boolean(toolVerdict) || commitmentNotice === PERSONAL_LIFE_NOTICE
+      + canDo + ownLifeNote({ question: d.resolvedQuestion, modeId: policy.id, heard: true, conversation: input.conversationSummary, covered: Boolean(canDo) || Boolean(toolVerdict) || commitmentNotice === PERSONAL_LIFE_NOTICE
         || PRESENCE_ASK_RE.test(String(d.resolvedQuestion ?? '')) || Boolean(smallTalkNote({ question: String(d.resolvedQuestion ?? ''), heard: true })) }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary, userName: input.userName })) + (input.askedByApp || input.questionSpokenByUser ? '' : writeUpNextStepsNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech })) + (input.askedByApp || input.questionSpokenByUser ? '' : typedPrivatelyNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, aboutTheMeeting: asksOwnPastSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
