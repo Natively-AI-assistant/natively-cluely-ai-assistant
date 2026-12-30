@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **TinyASR on your computer** — Telegram's small speech models, in Settings, Audio, Local Models: 23 language packs of 32 to 42 MB each, with automatic detection between the languages of a pack. They run on the processor in WebAssembly, the same file on macOS and Windows.
+
 ## [3.3.4] - 2026-12-29
 
 A smaller and steadier app: less than half the size on disk, live text that comes back sooner after a lost connection, and fixes for the crashes reported from 3.3.3. Full notes: docs/releases/v3.3.4.md.

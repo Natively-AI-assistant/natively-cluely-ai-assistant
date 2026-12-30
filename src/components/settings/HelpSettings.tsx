@@ -444,13 +444,13 @@ const HelpPane: React.FC<{
                     <HelpDefinitions
                         items={[
                             { term: 'Natively API', detail: 'Nothing to paste. It appears once your Natively key is saved.' },
-                            { term: 'Local Models', detail: 'Runs on this computer after a one-time download. Parakeet v2 is English only; v3 is multilingual.' },
+                            { term: 'Local Models', detail: 'Runs on this computer after a one-time download. Parakeet v2 is English only; v3 is multilingual. TinyASR takes about 35 MB for each group of languages.' },
                             { term: 'Google Cloud', detail: 'A service-account JSON file, chosen with Select File.' },
                             { term: 'Azure Speech', detail: 'An API key and its Region, such as eastus.' },
                             { term: 'Everything else', detail: "An API key from the provider's console." },
                         ]}
                     />
-                    <p>A few languages are offered only by the Parakeet local model. {facts.systemAudio.fix}</p>
+                    <p>A few languages are offered only by some local models, Parakeet and TinyASR. {facts.systemAudio.fix}</p>
                     <HelpSubhead>Hearing it right</HelpSubhead>
                     <HelpDefinitions
                         items={[

@@ -41,6 +41,7 @@ const {
   AUTO_DETECT_ALTERNATES,
   AI_RESPONSE_LANGUAGES,
 } = await import(pathToFileURL(path.join(distConfig, 'languages.js')).href);
+const { tinyAsrPack } = await import(pathToFileURL(path.join(distWhisper, 'tinyasr/packs.js')).href);
 const { NEMOTRON_TRANSCRIPTION_READY_LOCALES } = await import(
   pathToFileURL(path.join(distWhisper, 'nemotron/languageTable.js')).href
 );
@@ -104,7 +105,7 @@ test('English-only models lock both selects and allow only the English variants'
 test('multilingual Whisper-family models allow every language but the Parakeet-only ones, including auto, but no accent conditioning', () => {
   const whisperMultilingual = MODEL_CATALOG.filter(
     (m) => m.multilingual && m.sessionLayout !== 'nemotron-rnnt' && m.sessionLayout !== 'parakeet-tdt'
-      && m.sessionLayout !== 'cohere-transcribe',
+      && m.sessionLayout !== 'cohere-transcribe' && m.sessionLayout !== 'tinyasr',
   );
   assert.ok(whisperMultilingual.length > 0, 'catalog must contain multilingual Whisper checkpoints');
   for (const m of whisperMultilingual) {
@@ -202,14 +203,15 @@ test('resolveWhisperLanguage covers every internal settings key (the old LANG_MA
 const PARAKEET_ID = 'istupakov/parakeet-tdt-0.6b-v3-onnx';
 const PARAKEET_ONLY = ['croatian', 'estonian', 'latvian', 'lithuanian', 'maltese', 'slovak', 'slovenian'];
 
-test('Parakeet-only languages are offered by Parakeet TDT and by no other catalog model', () => {
+test('Parakeet-only languages are offered by Parakeet TDT, by the TinyASR packs that have them, and by no other catalog model', () => {
   assert.deepEqual([...PARAKEET_ONLY_LANGUAGE_KEYS].sort(), [...PARAKEET_ONLY].sort());
   for (const key of PARAKEET_ONLY) assert.ok(RECOGNITION_LANGUAGES[key], `${key} must stay in RECOGNITION_LANGUAGES`);
   let checked = 0;
   for (const m of MODEL_CATALOG) {
     const allowed = getLocalModelLanguageSupport(m.id).allowedLanguageKeys;
     for (const key of PARAKEET_ONLY) {
-      assert.equal(allowed.includes(key), m.id === PARAKEET_ID, `${m.id}: ${key}`);
+      const inPack = tinyAsrPack(m.id)?.languages.includes(RECOGNITION_LANGUAGES[key].iso639) ?? false;
+      assert.equal(allowed.includes(key), m.id === PARAKEET_ID || inPack, `${m.id}: ${key}`);
     }
     checked++;
   }

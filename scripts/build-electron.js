@@ -211,6 +211,8 @@ const ASSETS = [
   { from: 'electron/audio/riva_asr.proto', to: 'electron/audio/riva_asr.proto' },
   // Page of the Chromium audio capture fallback (electron/audio/fallback/captureHost.ts).
   { from: 'electron/audio/fallback/capture.html', to: 'electron/audio/fallback/capture.html' },
+  // The TinyASR speech library (electron/audio/whisper/tinyasr/tinyAsrEngine.ts).
+  { from: 'electron/audio/whisper/tinyasr/tinyasr.wasm', to: 'electron/audio/whisper/tinyasr/tinyasr.wasm' },
 ];
 
 const copyAssets = () => {

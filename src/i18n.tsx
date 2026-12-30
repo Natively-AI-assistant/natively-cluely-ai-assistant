@@ -20,6 +20,7 @@ import { ANSWER_LENGTH_RU, ANSWER_LENGTH_ZH, ANSWER_LENGTH_JA, ANSWER_LENGTH_ES,
 import { ANSWER_START_IN_VIEW_RU, ANSWER_START_IN_VIEW_ZH, ANSWER_START_IN_VIEW_JA, ANSWER_START_IN_VIEW_ES, ANSWER_START_IN_VIEW_PT } from './i18n.answerStartInView';
 import { OVERLAY_TEXT_SIZE_RU, OVERLAY_TEXT_SIZE_ZH, OVERLAY_TEXT_SIZE_JA, OVERLAY_TEXT_SIZE_ES, OVERLAY_TEXT_SIZE_PT } from './i18n.overlayTextSize';
 import { COHERE_SPEECH_RU, COHERE_SPEECH_ZH, COHERE_SPEECH_JA, COHERE_SPEECH_ES, COHERE_SPEECH_PT } from './i18n.cohereSpeech';
+import { TINY_ASR_RU, TINY_ASR_ZH, TINY_ASR_JA, TINY_ASR_ES, TINY_ASR_PT } from './i18n.tinyAsr';
 import { KEY_RESEND_RU, KEY_RESEND_ZH, KEY_RESEND_JA, KEY_RESEND_ES, KEY_RESEND_PT } from './i18n.keyResend';
 import { KEY_ARRIVAL_RU, KEY_ARRIVAL_ZH, KEY_ARRIVAL_JA, KEY_ARRIVAL_ES, KEY_ARRIVAL_PT } from './i18n.keyArrival';
 import { OWN_KEY_REFUSED_RU, OWN_KEY_REFUSED_ZH, OWN_KEY_REFUSED_JA, OWN_KEY_REFUSED_ES, OWN_KEY_REFUSED_PT } from './i18n.ownKeyRefused';
@@ -83,6 +84,7 @@ const RU: Record<string, string> = {
     ...ANSWER_START_IN_VIEW_RU,
     ...OVERLAY_TEXT_SIZE_RU,
     ...COHERE_SPEECH_RU,
+    ...TINY_ASR_RU,
     ...KEY_RESEND_RU,
     ...KEY_ARRIVAL_RU,
     ...OWN_KEY_REFUSED_RU,
@@ -345,6 +347,7 @@ const ZH: Record<string, string> = {
     ...ANSWER_START_IN_VIEW_ZH,
     ...OVERLAY_TEXT_SIZE_ZH,
     ...COHERE_SPEECH_ZH,
+    ...TINY_ASR_ZH,
     ...KEY_RESEND_ZH,
     ...KEY_ARRIVAL_ZH,
     ...OWN_KEY_REFUSED_ZH,
@@ -382,6 +385,7 @@ const JA: Record<string, string> = {
     ...ANSWER_START_IN_VIEW_JA,
     ...OVERLAY_TEXT_SIZE_JA,
     ...COHERE_SPEECH_JA,
+    ...TINY_ASR_JA,
     ...KEY_RESEND_JA,
     ...KEY_ARRIVAL_JA,
     ...OWN_KEY_REFUSED_JA,
@@ -418,6 +422,7 @@ const ES: Record<string, string> = {
     ...ANSWER_START_IN_VIEW_ES,
     ...OVERLAY_TEXT_SIZE_ES,
     ...COHERE_SPEECH_ES,
+    ...TINY_ASR_ES,
     ...KEY_RESEND_ES,
     ...KEY_ARRIVAL_ES,
     ...OWN_KEY_REFUSED_ES,
@@ -454,6 +459,7 @@ const PT: Record<string, string> = {
     ...ANSWER_START_IN_VIEW_PT,
     ...OVERLAY_TEXT_SIZE_PT,
     ...COHERE_SPEECH_PT,
+    ...TINY_ASR_PT,
     ...KEY_RESEND_PT,
     ...KEY_ARRIVAL_PT,
     ...OWN_KEY_REFUSED_PT,

@@ -222,6 +222,7 @@ export class LocalWhisperSTT extends EventEmitter {
     private readonly isNemotronModel: boolean;
     private readonly isParakeetModel: boolean;
     private readonly isCohereModel: boolean;
+    private readonly isTinyAsrModel: boolean;
     /**
      * This instance's worker comes from the shared-worker registry and may be
      * serving the other audio channel too: always for Nemotron, and for Cohere
@@ -385,6 +386,7 @@ export class LocalWhisperSTT extends EventEmitter {
         this.isNemotronModel = LocalWhisperSTT.isNemotronModelId(modelId);
         this.isParakeetModel = LocalWhisperSTT.isParakeetModelId(modelId);
         this.isCohereModel = LocalWhisperSTT.isCohereModelId(modelId);
+        this.isTinyAsrModel = LocalWhisperSTT.isTinyAsrModelId(modelId);
         this.sharesWorker = this.isNemotronModel || (this.isCohereModel && cohereChannelsShareWorker());
         this.waitsBehindOtherChannel = this.isCohereModel && this.sharesWorker;
 
@@ -413,6 +415,10 @@ export class LocalWhisperSTT extends EventEmitter {
 
     private static isCohereModelId(modelId: string): boolean {
         return modelId.toLowerCase().includes('cohere-transcribe');
+    }
+
+    private static isTinyAsrModelId(modelId: string): boolean {
+        return modelId.toLowerCase().includes('tinyasr');
     }
 
     /**
@@ -483,6 +489,13 @@ export class LocalWhisperSTT extends EventEmitter {
                 ? { intervalMs: 750, minAudioMs: 500, skipAgreement: false }
                 : { intervalMs: 1500, minAudioMs: 800, skipAgreement: false };
         }
+        // TinyASR (tinyasr/tinyAsrEngine.ts): a pass over 5 s of audio takes
+        // ~0.2 s, so it can poll as often as Parakeet. LocalAgreement-2 stays
+        // on: a word cut by the end of the audio is guessed ("Kubernetes club"
+        // for "Kubernetes cluster") and corrected by the next pass.
+        if (LocalWhisperSTT.isTinyAsrModelId(modelId)) {
+            return { intervalMs: 500, minAudioMs: 400, skipAgreement: false };
+        }
         return { intervalMs: 1500, minAudioMs: 800, skipAgreement: false };
     }
 
@@ -493,6 +506,7 @@ export class LocalWhisperSTT extends EventEmitter {
         if (this.isNemotronModel) this.resolveAndApplyNemotronLanguage();
         if (this.isParakeetModel) this.resolveAndApplyParakeetLanguage();
         if (this.isCohereModel) this.resolveAndApplyCohereLanguage();
+        if (this.isTinyAsrModel) this.resolveAndApplyTinyAsrLanguage();
     }
     setCredentials(_credPath: string): void {}
 
@@ -615,6 +629,23 @@ export class LocalWhisperSTT extends EventEmitter {
             this.emit('error', new Error(
                 `Cohere Transcribe STT: recognition language "${attemptedKey}"` +
                 ' is not one of the 14 languages this model supports. Using automatic language detection instead.',
+            ));
+        });
+        this.language = 'auto';
+    }
+
+    /**
+     * TinyASR only: the same rule as Cohere above, for the languages of the
+     * installed pack (tinyasr/packs.ts).
+     */
+    private resolveAndApplyTinyAsrLanguage(): void {
+        const attemptedKey = this.language;
+        const { resolveTinyAsrLanguage } = require('./whisper/tinyasr/packs');
+        if (resolveTinyAsrLanguage(this.modelId, attemptedKey) !== undefined) return;
+        setImmediate(() => {
+            this.emit('error', new Error(
+                `TinyASR STT: recognition language "${attemptedKey}"` +
+                ' is not in this language pack. Using automatic language detection instead.',
             ));
         });
         this.language = 'auto';

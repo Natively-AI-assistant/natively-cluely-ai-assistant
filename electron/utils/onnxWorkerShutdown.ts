@@ -99,7 +99,7 @@ export type LocalModelKind = 'stt_whisper' | 'stt_nemotron' | 'stt_preload' | 'm
 export interface LocalModelAbout {
     /** Its id in our own catalogue, or 'custom'. */
     id: string;
-    runtime?: 'onnx' | 'gguf' | 'coreml';
+    runtime?: 'onnx' | 'gguf' | 'coreml' | 'wasm';
     precision?: string;
     sizeMb?: number;
     threads?: number;

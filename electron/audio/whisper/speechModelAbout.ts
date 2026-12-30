@@ -31,7 +31,7 @@ export function speechModelAbout(modelId: string, init?: () => unknown): LocalMo
     const ownFiles = !!m.sessionLayout && m.sessionLayout !== 'encoder-decoder' && m.sessionLayout !== 'single';
     return {
       id: info.id,
-      runtime: m.parakeetBackend === 'coreml-ane' ? 'coreml' : 'onnx',
+      runtime: m.parakeetBackend === 'coreml-ane' ? 'coreml' : info.sessionLayout === 'tinyasr' ? 'wasm' : 'onnx',
       sizeMb: info.sizeMb,
       ...(ownFiles || !m.dtype ? {} : { precision: precisionWord(m.dtype) }),
       ...(typeof m.intraOpThreads === 'number' ? { threads: m.intraOpThreads } : {}),
