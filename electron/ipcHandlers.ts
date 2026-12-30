@@ -6,6 +6,7 @@ import * as crypto from 'crypto';
 import { prewarmPreparedJpeg } from './services/screen/preparedJpeg';
 import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap';
 import { AntigravityService, initializeAntigravityLifecycle } from './services/AntigravityService';
+import { getVisionCapabilityStore } from './llm/visionCapabilityStore';
 import { buildEmbeddingConfig } from './rag/embeddingConfigIdentity';
 import { app, BrowserWindow, clipboard, dialog, desktopCapturer, ipcMain, nativeImage, safeStorage, screen, shell, systemPreferences } from 'electron';
 import { startChatWebSearch } from './services/webSearch/chatWebSearch';
@@ -1012,6 +1013,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   };
 
+  let antigravityAliasesAwaitingMigration: ReadonlyMap<string, string> | undefined;
   const refreshRuntimeDefaultIfUnavailable = async (): Promise<string | null> => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
@@ -1149,7 +1151,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         if (modelId === 'natively') return has(cm.getNativelyApiKey());
         if (modelId.startsWith('codex-cli')) return codexConfig.enabled === true && codexSignedIn;
         if (modelId.startsWith('antigravity:')) return AntigravityService.getInstance().getStatus().signedIn
-          && (antigravityCatalog === null || antigravityCatalog.some(({ id }) => modelId === `antigravity:${id}`));
+          && (antigravityCatalog === null
+            || antigravityAliasesAwaitingMigration?.has(modelId.slice('antigravity:'.length))
+            || antigravityCatalog.some(({ id }) => modelId === `antigravity:${id}`));
         if (modelId.startsWith('litellm/')) return has(cm.getLitellmBaseURL());
         if (modelId.startsWith('nvidia_nim/')) return has(cm.getNvidiaNimApiKey());
         // Above the groq/openai lines for the reason providerFamily() gives.
@@ -17650,7 +17654,32 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
     broadcastCredentialsChanged();
     void refreshRuntimeDefaultIfUnavailable();
-  }, broadcastCredentialsChanged);
+  }, (_models, pickerAliases) => {
+    antigravityAliasesAwaitingMigration = pickerAliases;
+    if (pickerAliases?.size) {
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const cm = CredentialsManager.getInstance();
+      const selectionAliases = new Map(Array.from(pickerAliases, ([alias, model]) => [
+        `antigravity:${alias}`, `antigravity:${model}`,
+      ] as const));
+      const vision = getVisionCapabilityStore();
+      // Preserve the setting under both IDs until saved and active selections
+      // have moved. Either store can fail independently.
+      if (vision.migrateOverrides('antigravity', '', selectionAliases, false)
+        && cm.migrateAntigravityPickerAliases(pickerAliases)) {
+        const llmHelper = appState.processingHelper.getLLMHelper();
+        const nextModel = selectionAliases.get(llmHelper.getCurrentModelId());
+        if (nextModel) {
+          llmHelper.setModel(nextModel, [...(cm.getCurlProviders() || []), ...(cm.getCustomProviders() || [])]);
+          checkProNow();
+          appState.sendModelChanged(nextModel);
+        }
+        vision.migrateOverrides('antigravity', '', selectionAliases, true);
+        antigravityAliasesAwaitingMigration = undefined;
+      }
+    }
+    broadcastCredentialsChanged();
+  });
   safeHandle('antigravity:status', () => antigravity.getStatus());
   safeHandle('antigravity:start-login', async () => {
     try { await antigravity.startLogin(); return { success: true }; }

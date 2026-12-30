@@ -151,16 +151,70 @@ export interface AntigravityStreamInput {
   signal?: AbortSignal;
 }
 
+const EFFORT_SUFFIX = /-(minimal|low|medium|high|xhigh|max)$/i;
+
+function catalogRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function readAntigravityPicker(value: unknown) {
+  const catalog = catalogRecord(value);
+  const models = catalogRecord(catalog.models);
+  const selectable = new Set<string>();
+  const addIds = (ids: unknown) => {
+    if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string') selectable.add(id);
+  };
+  if (Array.isArray(catalog.agentModelSorts)) {
+    for (const sort of catalog.agentModelSorts) {
+      const { groups } = catalogRecord(sort);
+      if (Array.isArray(groups)) for (const group of groups) addIds(catalogRecord(group).modelIds);
+    }
+  }
+  const defaultId = catalog.defaultAgentModelId;
+  const variants = new Map<string, { family: string; name: string; effort: string; order: number }>();
+  const pickerAliases = new Map<string, string>();
+  for (const [family, raw] of Object.entries(catalogRecord(catalog.groupedModels))) {
+    const { displayName, supportedThinkingLevels } = catalogRecord(raw);
+    if (!Array.isArray(supportedThinkingLevels)) continue;
+    for (const [order, rawLevel] of supportedThinkingLevels.entries()) {
+      const { thinkingSuffix, thinkingDisplayName } = catalogRecord(rawLevel);
+      if (typeof thinkingSuffix !== 'string' || EFFORT_SUFFIX.exec(`-${thinkingSuffix}`)?.index !== 0) continue;
+      const level = thinkingSuffix.toLowerCase();
+      const id = `${family}-${level}`;
+      // Some catalogues advertise a group member in the picker without a
+      // separate models entry. In either shape, use Google's exact variant ID.
+      if (!Object.hasOwn(models, id) && !selectable.has(id) && !selectable.has(family)
+        && id !== defaultId && family !== defaultId) continue;
+      variants.set(id, {
+        family,
+        name: typeof displayName === 'string' ? displayName.trim() : '',
+        effort: typeof thinkingDisplayName === 'string' && thinkingDisplayName.trim()
+          ? thinkingDisplayName.trim()
+          : antigravityEffortLabel(level),
+        order,
+      });
+      // Google also returns named routing aliases alongside the selectable
+      // effort IDs. An alias explicitly advertised in the picker stays visible.
+      const alias = `${family}-tiered-${level}`;
+      if (Object.hasOwn(models, alias) && !selectable.has(alias)) pickerAliases.set(alias, id);
+    }
+  }
+  return { models, variants, pickerAliases };
+}
+
 export function resolveAntigravityWireModel(
   model: string,
   wireAliases?: ReadonlyMap<string, string>,
 ): string {
   const normalized = model.toLowerCase().replace(/^models\//, '');
+  // Modern grouped entries already are request IDs, including Flash variants.
+  if (wireAliases?.get(normalized) === normalized) return normalized;
   // The catalogue carries a `-tiered` twin for each of these families, and its
   // own tieredModelIds.flash names gemini-3.8-flash-tiered.
-  if (normalized.startsWith('gemini-3.8-flash')) return 'gemini-3.8-flash-tiered';
-  if (normalized.startsWith('gemini-3.7-flash')) return 'gemini-3.7-flash-tiered';
-  if (normalized.startsWith('gemini-3.6-flash')) return 'gemini-3.6-flash-tiered';
+  const family = normalized.replace(EFFORT_SUFFIX, '');
+  if (/^gemini-3\.[678]-flash$/.test(family)) return `${family}-tiered`;
   if (normalized === 'gemini-3.1-pro-high' || normalized === 'gemini-3.1-pro') {
     return 'gemini-pro-agent';
   }
@@ -171,26 +225,27 @@ export function resolveAntigravityWireModel(
 }
 
 export function parseAntigravityWireModelMap(value: unknown): Map<string, string> {
-  const models = value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>).models
-    : undefined;
+  const { models, variants } = readAntigravityPicker(value);
   const aliases = new Map<string, string>();
-  if (!models || typeof models !== 'object' || Array.isArray(models)) return aliases;
-
-  const entries = Object.entries(models as Record<string, unknown>);
+  for (const id of variants.keys()) {
+    const normalized = id.toLowerCase().replace(/^models\//, '');
+    aliases.set(normalized, normalized);
+  }
+  const entries = Object.entries(models);
   const knownIds = new Set(entries.map(([id]) => id.toLowerCase().replace(/^models\//, '')));
   for (const [id, raw] of entries) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const normalized = id.toLowerCase().replace(/^models\//, '');
+    if (aliases.has(normalized)) continue;
     const item = raw as Record<string, unknown>;
     const explicit = typeof item.model === 'string' ? item.model.trim().toLowerCase().replace(/^models\//, '') : '';
-    // `model` may be an internal enum rather than a wire id; the catalogue's real
-    // shape has not been captured, so accept it only when it names another entry.
+    // Google also uses `model` for internal enums. Accept a wire alias only
+    // when it names another entry in the catalogue.
     if (explicit && explicit !== normalized && knownIds.has(explicit)) {
       aliases.set(normalized, explicit);
       continue;
     }
-    const family = normalized.replace(/-(?:minimal|low|medium|high|xhigh)$/, '');
+    const family = normalized.replace(EFFORT_SUFFIX, '');
     if (family !== normalized && knownIds.has(`${family}-tiered`)) {
       aliases.set(normalized, `${family}-tiered`);
     }
@@ -244,7 +299,7 @@ export function antigravitySetupHeaders(accessToken: string): Record<string, str
 // Antigravity client version. Still a fallback constant if the Antigravity app
 // isn't installed locally, so keep it bumped to a current release and prefer
 // any newer local IDE `product.json` `ideVersion` when present.
-export const DEFAULT_ANTIGRAVITY_CLIENT_VERSION = '2.38.0';
+export const DEFAULT_ANTIGRAVITY_CLIENT_VERSION = '2.43.1';
 
 function parseSemverTuple(version: string): [number, number, number] | null {
   const match = version.trim().match(/^(\d+)\.(\d+)\.(\d+)/);
@@ -319,7 +374,7 @@ export function resolveAntigravityClientVersion(
 export const ANTIGRAVITY_CLIENT_VERSION = resolveAntigravityClientVersion();
 
 /**
- * The IDE's own format, `antigravity/<ideVersion> <os>/<arch>`, with its Go-style
+ * The Hub catalogue format, `antigravity/hub/<version> <os>/<arch>`, with its Go-style
  * names: Windows is `windows` (not `win32`), x64 is `amd64`, ia32 is `386`.
  */
 export function buildAntigravityUserAgent(
@@ -329,7 +384,7 @@ export function buildAntigravityUserAgent(
 ): string {
   const os = platform === 'win32' ? 'windows' : platform;
   const cpu = arch === 'x64' ? 'amd64' : arch === 'ia32' ? '386' : arch;
-  return `antigravity/${clientVersion} ${os}/${cpu}`;
+  return `antigravity/hub/${clientVersion} ${os}/${cpu}`;
 }
 
 const ANTIGRAVITY_USER_AGENT = buildAntigravityUserAgent(process.platform, process.arch);
@@ -379,9 +434,10 @@ export function buildAntigravityRequestPayload(input: {
     // 3.8 rejects MINIMAL outright (HTTP 400 "Thinking level MINIMAL is not
     // supported for this model", measured 2026-09-25); LOW answers. 3.7 was
     // already sent LOW, and Gemini 4+ models start at LOW too.
+    const selectedEffort = input.model.toLowerCase().match(EFFORT_SUFFIX)?.[1];
     generationConfig.thinkingConfig = wireModel.startsWith('gemini-2.5')
       ? { thinkingBudget: 0 }
-      : { thinkingLevel: supportsMinimalThinking(wireModel) ? 'minimal' : 'low' };
+      : { thinkingLevel: selectedEffort ?? (supportsMinimalThinking(wireModel) ? 'minimal' : 'low') };
   }
 
   return {
@@ -394,55 +450,33 @@ export function buildAntigravityRequestPayload(input: {
   };
 }
 
-/** gemini-3.8-flash → "Gemini 3.8 Flash", gemini-4-hydrogen-sonar → "Gemini 4 Hydrogen Sonar". */
-export function antigravityModelLabel(id: string): string {
-  return id.split('-').filter(Boolean).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+function antigravityEffortLabel(effort: string): string {
+  return effort === 'xhigh' ? 'Extra High' : effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
 export function parseAntigravityModels(value: unknown): AntigravityModel[] {
-  const models = value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>).models
-    : undefined;
-  if (!models || typeof models !== 'object' || Array.isArray(models)) return [];
+  return parseAntigravityModelList(value).models;
+}
 
-  // Since late 2026 Google sends 3.8 Flash and Gemini 4 only as unnamed entries
-  // (gemini-3.8-flash-tiered, gemini-4-hydrogen-sonar), and the named 3.7/3.8
-  // tiers are gone. An unnamed entry is listed, under a generated name, when the
-  // catalogue's tieredModelIds point at it (flash/pro, the IDE's own choice) or
-  // it is Gemini 4 or newer, and no named entry of the same model exists.
-  const pointedAt = new Set<string>();
-  const tiered = (value as Record<string, unknown>).tieredModelIds;
-  if (tiered && typeof tiered === 'object' && !Array.isArray(tiered)) {
-    for (const [slot, ids] of Object.entries(tiered as Record<string, unknown>)) {
-      if (slot === 'flashLite' || !Array.isArray(ids)) continue;
-      for (const id of ids) if (typeof id === 'string') pointedAt.add(id);
-    }
-  }
+function parseAntigravityModelList(value: unknown) {
+  const { models, variants, pickerAliases } = readAntigravityPicker(value);
   // Image generators (Nano Banana) are not chat models. The catalogue names
   // them in imageGenerationModelIds; the name check covers a catalogue without it.
   const imageModels = new Set<string>();
-  const imageIds = (value as Record<string, unknown>).imageGenerationModelIds;
+  const imageIds = catalogRecord(value).imageGenerationModelIds;
   if (Array.isArray(imageIds)) for (const id of imageIds) if (typeof id === 'string') imageModels.add(id);
-  const named = Object.entries(models as Record<string, unknown>)
-    .filter(([, raw]) => typeof (raw as Record<string, unknown> | null)?.displayName === 'string'
-      && ((raw as Record<string, unknown>).displayName as string).trim())
-    .map(([id]) => id);
-
   const result: AntigravityModel[] = [];
-  for (const [id, raw] of Object.entries(models as Record<string, unknown>)) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-    const item = raw as Record<string, unknown>;
-    let label = typeof item.displayName === 'string' ? item.displayName.trim() : '';
-    if (!label && (pointedAt.has(id) || /^gemini-(?:[4-9]|\d{2,})(?:[.-]|$)/.test(id))) {
-      const family = id.replace(/-tiered$/, '').replace(/-(?:minimal|low|medium|high|xhigh)$/, '');
-      // Same model (gemini-4-x vs gemini-4-x-high) or a variant of a named one
-      // (gemini-4-carbon-agent beside gemini-4-carbon): keep only the named entry.
-      const sameModel = (other: string) => other === family || other.startsWith(`${family}-`) || family.startsWith(`${other}-`);
-      if (!named.some(sameModel)) label = antigravityModelLabel(family);
-    }
-    const quota = item.quotaInfo && typeof item.quotaInfo === 'object'
-      ? (item.quotaInfo as Record<string, unknown>).remainingFraction
-      : undefined;
+  for (const id of new Set([...Object.keys(models), ...variants.keys()])) {
+    if (pickerAliases.has(id)) continue;
+    const variant = variants.get(id);
+    const entry = catalogRecord(models[id]);
+    const item = variant && !Object.hasOwn(models, id) ? catalogRecord(models[variant.family]) : entry;
+    // A catalogue key can be a routing alias. Show names from Google's
+    // display metadata, and keep the original keys for requests.
+    const label = variant?.name
+      ? `${variant.name} (${variant.effort})`
+      : typeof entry.displayName === 'string' ? entry.displayName.trim() : '';
+    const quota = catalogRecord(item.quotaInfo).remainingFraction;
     if (!label || item.isInternal === true || !id || id.startsWith('gemini-3.5-flash')) continue;
     // The live catalogue (2026-12-13) lists claude-*-disabled entries with
     // `disabled: true` and no quotaInfo; they must not reach the picker.
@@ -452,12 +486,20 @@ export function parseAntigravityModels(value: unknown): AntigravityModel[] {
     if (quota != null && (typeof quota !== 'number' || !Number.isFinite(quota) || quota <= 0)) continue;
     result.push({ id, label });
   }
-  return result.sort((a, b) => {
+  result.sort((a, b) => {
+    const variantA = variants.get(a.id);
+    const variantB = variants.get(b.id);
     const rank = (id: string) => id === 'gemini-3.6-flash-low' ? 0
       : id === 'gemini-3-flash' ? 1
         : id.includes('flash') ? 2 : 3;
-    return rank(a.id) - rank(b.id) || a.id.localeCompare(b.id);
+    return rank(a.id) - rank(b.id)
+      || (variantA?.family ?? a.id).localeCompare(variantB?.family ?? b.id)
+      || (variantA?.order ?? -1) - (variantB?.order ?? -1)
+      || a.id.localeCompare(b.id);
   });
+  const listed = new Set(result.map(({ id }) => id));
+  for (const [alias, id] of pickerAliases) if (!listed.has(id)) pickerAliases.delete(alias);
+  return { models: result, pickerAliases };
 }
 
 export function parseAntigravityEvent(data: string): string {
@@ -1055,10 +1097,10 @@ export class AntigravityService extends EventEmitter {
       }, token, 12);
       const catalog = await responseJson(response, 'models');
       if (generation !== this.generation || this.signedOut) throw new AntigravityError('cancelled', 'Google request cancelled.');
-      const models = parseAntigravityModels(catalog);
+      const { models, pickerAliases } = parseAntigravityModelList(catalog);
       this.cachedWireModels = parseAntigravityWireModelMap(catalog);
       this.cachedModels = models;
-      this.emit('models-changed', models.map(model => ({ ...model })));
+      this.emit('models-changed', models.map(model => ({ ...model })), pickerAliases);
       return models.map(model => ({ ...model }));
     } finally {
       request.dispose();
@@ -1072,13 +1114,12 @@ export class AntigravityService extends EventEmitter {
     this.assertGeneration(generation);
     if (!token) throw new AntigravityError('auth_required', this.lastError || 'Sign in with Google Antigravity first.');
     const projectId = this.cachedTokens?.projectId || this.loadFromStorage()?.projectId || '';
-    // A tiered pick from a family with no measured rule (Gemini 4+) needs the
-    // catalogue's alias map. After a restart the first turn can stream before
-    // anything fetched the catalogue, so fetch it once here. On failure the id
-    // goes out as is (the old behaviour) and later turns do not retry.
-    if (!this.cachedWireModels && resolveAntigravityWireModel(input.model) === input.model.toLowerCase().replace(/^models\//, '')
-      && /-(?:minimal|low|medium|high|xhigh)$/i.test(input.model)) {
-      await this.getModels().catch(() => { this.cachedWireModels ??= new Map(); });
+    // On the first turn after restart, load the catalogue so a saved effort
+    // pick can resolve to its grouped ID or a legacy routing alias.
+    if (!this.cachedWireModels && EFFORT_SUFFIX.test(input.model)) {
+      await this.getModels().catch(() => {
+        if (generation === this.generation) this.cachedWireModels ??= new Map();
+      });
       this.assertGeneration(generation);
     }
     const payload = buildAntigravityRequestPayload({
@@ -1293,7 +1334,11 @@ export class AntigravityService extends EventEmitter {
 
 let cleanupAntigravityLifecycle: (() => void) | undefined;
 
-export function initializeAntigravityLifecycle(app: EventEmitter, onStatus: (status: AntigravityStatus) => void, onModels: () => void): void {
+export function initializeAntigravityLifecycle(
+  app: EventEmitter,
+  onStatus: (status: AntigravityStatus) => void,
+  onModels: (models: AntigravityModel[], pickerAliases?: ReadonlyMap<string, string>) => void,
+): void {
   const service = AntigravityService.getInstance();
   cleanupAntigravityLifecycle?.();
   service.initialize();

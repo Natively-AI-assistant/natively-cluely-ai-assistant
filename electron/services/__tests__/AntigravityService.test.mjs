@@ -147,17 +147,17 @@ test('Antigravity filters and orders only quota-bearing public models', async ()
   assert.equal(mod.resolveAntigravityWireModel('gemini-3.1-pro-high'), 'gemini-pro-agent');
 });
 
-test('Antigravity User-Agent matches the IDE format on macOS and Windows', async () => {
+test('Antigravity User-Agent requests the Hub catalogue on macOS and Windows', async () => {
   const mod = await loadService();
   const v = mod.ANTIGRAVITY_CLIENT_VERSION;
   // Google withholds newer models (3.7/3.8 Flash) from the old 1.23.2 identity.
   assert.notEqual(v, '1.23.2');
-  assert.equal(mod.buildAntigravityUserAgent('darwin', 'arm64'), `antigravity/${v} darwin/arm64`);
-  assert.equal(mod.buildAntigravityUserAgent('darwin', 'x64'), `antigravity/${v} darwin/amd64`);
+  assert.equal(mod.buildAntigravityUserAgent('darwin', 'arm64'), `antigravity/hub/${v} darwin/arm64`);
+  assert.equal(mod.buildAntigravityUserAgent('darwin', 'x64'), `antigravity/hub/${v} darwin/amd64`);
   // The IDE sends Go-style names; Node's win32/x64/ia32 are never on its wire.
-  assert.equal(mod.buildAntigravityUserAgent('win32', 'x64'), `antigravity/${v} windows/amd64`);
-  assert.equal(mod.buildAntigravityUserAgent('win32', 'ia32'), `antigravity/${v} windows/386`);
-  assert.equal(mod.buildAntigravityUserAgent('win32', 'arm64'), `antigravity/${v} windows/arm64`);
+  assert.equal(mod.buildAntigravityUserAgent('win32', 'x64'), `antigravity/hub/${v} windows/amd64`);
+  assert.equal(mod.buildAntigravityUserAgent('win32', 'ia32'), `antigravity/hub/${v} windows/386`);
+  assert.equal(mod.buildAntigravityUserAgent('win32', 'arm64'), `antigravity/hub/${v} windows/arm64`);
 });
 
 test('Antigravity keeps the labelled 3.7/3.8 Flash tiers and drops their unlabelled -tiered twins', async () => {
@@ -204,13 +204,15 @@ test('Antigravity request payload and SSE parser match the Code Assist wire shap
     temperature: 0.45,
     thinkingConfig: { thinkingLevel: 'low' },
   });
-  // Google 400s 3.8 on MINIMAL; 3.6 still takes it.
+  // Bare models keep their compatible defaults. Explicit selections carry
+  // their level through even if the wire model ID has no effort suffix.
   const thinking = (model) => mod.buildAntigravityRequestPayload({ projectId: 'p', model, userPrompt: 'q' })
     .request.generationConfig.thinkingConfig;
-  assert.deepEqual(thinking('gemini-3.8-flash-high'), { thinkingLevel: 'low' });
-  assert.deepEqual(thinking('gemini-3.6-flash-low'), { thinkingLevel: 'minimal' });
-  assert.deepEqual(thinking('gemini-4-hydrogen-high'), { thinkingLevel: 'low' });
-  assert.deepEqual(thinking('gemini-3.1-pro-high'), { thinkingLevel: 'low' });
+  assert.deepEqual(thinking('gemini-3.8-flash-high'), { thinkingLevel: 'high' });
+  assert.deepEqual(thinking('gemini-3.6-flash-low'), { thinkingLevel: 'low' });
+  assert.deepEqual(thinking('gemini-3.6-flash-tiered'), { thinkingLevel: 'minimal' });
+  assert.deepEqual(thinking('gemini-4-hydrogen-high'), { thinkingLevel: 'high' });
+  assert.deepEqual(thinking('gemini-3.1-pro-high'), { thinkingLevel: 'high' });
   assert.deepEqual(mod.parseAntigravityEvent(JSON.stringify({ response: {
     candidates: [{ content: { parts: [
       { text: 'Hello ' }, { thought: true, text: 'hidden' }, { text: 'world' },
@@ -321,18 +323,17 @@ test('Antigravity parses the real 2026-12-13 catalogue shape: enum `model` field
     'claude-sonnet-5-5-disabled': { displayName: 'Claude Sonnet 5.5', model: 'MODEL_PLACEHOLDER_M539', disabled: true },
   } };
   // gemini-2.5-flash is labelled "Flash Lite" and was already dropped for that.
-  // The unnamed 3.8 Flash (named by tieredModelIds.flash) and Gemini 4 entries
-  // are listed under generated names; disabled Claude is not.
+  // Tiered routing IDs and unnamed aliases do not supply picker labels.
   assert.deepEqual(mod.parseAntigravityModels(catalog), [
     { id: 'gemini-3-flash', label: 'Gemini 3 Flash' },
-    { id: 'gemini-3.8-flash-tiered', label: 'Gemini 3.8 Flash' },
-    { id: 'gemini-4-hydrogen-sonar', label: 'Gemini 4 Hydrogen Sonar' },
   ]);
   // Nano Banana is an image generator: hidden even when the catalogue does not list it as one.
   assert.deepEqual(mod.parseAntigravityModels({ models: { 'gemini-nano-banana-4': { displayName: 'Nano Banana 4', ...q } } }), []);
-  // Unnamed entries nothing points at, older than Gemini 4, stay hidden.
+  // An unnamed entry stays hidden regardless of the ID's generation or family.
   assert.deepEqual(mod.parseAntigravityModels({ models: {
-    'gemini-3.8-flash-tiered': { ...q }, 'tab_flash_lite_preview': { ...q },
+    'gemini-3.8-flash-tiered': { ...q },
+    'gemini-4-helium-high': { ...q },
+    'tab_flash_lite_preview': { ...q },
   } }), []);
   // An exhausted or disabled unnamed entry is not listed either.
   assert.deepEqual(mod.parseAntigravityModels({ models: {
@@ -340,13 +341,145 @@ test('Antigravity parses the real 2026-12-13 catalogue shape: enum `model` field
   } }), []);
   const wireMap = mod.parseAntigravityWireModelMap(catalog);
   assert.equal(wireMap.size, 0);
-  // Picking a listed entry sends it with a thinking level it accepts.
+  // A saved legacy ID still routes with its compatible thinking level.
   const sent = (model) => mod.buildAntigravityRequestPayload({ projectId: 'p', model, userPrompt: 'q', wireAliases: wireMap });
   assert.equal(sent('gemini-3.8-flash-tiered').model, 'gemini-3.8-flash-tiered');
   assert.deepEqual(sent('gemini-3.8-flash-tiered').request.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
   assert.deepEqual(sent('gemini-4-hydrogen-sonar').request.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
   for (const id of ['gemini-3-flash', 'gemini-2.5-flash', 'gemini-4-hydrogen-sonar']) {
     assert.equal(mod.buildAntigravityRequestPayload({ projectId: 'p', model: id, userPrompt: 'q', wireAliases: wireMap }).model, id);
+  }
+});
+
+test('Antigravity lists and sends the advertised Helium and Hydrogen efforts', async () => {
+  const mod = await loadService();
+  const catalog = {
+    defaultAgentModelId: 'gemini-helium-tiered-high',
+    agentModelSorts: [{ groups: [{ modelIds: [
+      'gemini-helium-high', 'gemini-helium-low', 'gemini-4-hydrogen-medium',
+    ] }] }],
+    groupedModels: {
+      'gemini-helium': {
+        displayName: 'Gemini Helium',
+        supportedThinkingLevels: [
+          { thinkingSuffix: 'low' }, { thinkingSuffix: 'medium' },
+          { thinkingSuffix: 'high' }, { thinkingSuffix: 'xhigh', thinkingDisplayName: 'Extra High' },
+          { thinkingSuffix: 'max' },
+        ],
+      },
+      'gemini-4-hydrogen': {
+        displayName: 'Gemini Hydrogen',
+        supportedThinkingLevels: [{ thinkingSuffix: 'medium' }, { thinkingSuffix: 'high' }],
+      },
+      'gemini-3.8-flash': { displayName: 'Gemini 3.8 Flash', supportedThinkingLevels: [{ thinkingSuffix: 'high' }] },
+    },
+    models: {
+      'gemini-helium-low': { quotaInfo: { remainingFraction: 0 } },
+      'gemini-helium-medium': { disabled: true },
+      'gemini-helium-high': { model: 'MODEL_PLACEHOLDER_M556' },
+      'gemini-helium-xhigh': {},
+      'gemini-helium-tiered-high': { displayName: 'Gemini Helium (High)' },
+      'gemini-helium-tiered-xhigh': { displayName: 'Gemini Helium (XHigh)' },
+      'gemini-4-hydrogen-high': { isInternal: true },
+      'gemini-4-hydrogen-tiered-high': { displayName: 'Gemini Hydrogen (High)' },
+      'gemini-4-hydrogen-sonar': {},
+      'gemini-3.8-flash-high': {},
+    },
+  };
+  assert.deepEqual(mod.parseAntigravityModels({ models: {
+    'gemini-4-helium-high': { displayName: 'Gemini 4 Helium (High)' },
+  } }), [
+    { id: 'gemini-4-helium-high', label: 'Gemini 4 Helium (High)' },
+  ]);
+  const stored = storageWith(validTokens());
+  const { service, oldGetter } = prepareService(mod, stored);
+  let pickerAliases;
+  const readPickerAliases = (_models, aliases) => { pickerAliases = aliases; };
+  service.on('models-changed', readPickerAliases);
+  const oldFetch = globalThis.fetch;
+  const sent = [];
+  let catalogueFetches = 0;
+  globalThis.fetch = async (url, init) => {
+    assert.match(new Headers(init.headers).get('user-agent'), /^antigravity\/hub\//);
+    if (url.endsWith(':fetchAvailableModels')) {
+      catalogueFetches++;
+      return jsonResponse(catalog);
+    }
+    const { model, request } = JSON.parse(init.body);
+    sent.push([model, request.generationConfig.thinkingConfig.thinkingLevel]);
+    return jsonResponse(JSON.parse(answer));
+  };
+  try {
+    // The first saved pick after restart needs the modern catalogue before routing.
+    assert.equal(await collect(service.stream({ model: 'gemini-3.8-flash-high', userPrompt: 'Hi' })), 'answer');
+    const models = await service.getModels();
+    assert.deepEqual(models, [
+      { id: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash (High)' },
+      { id: 'gemini-4-hydrogen-medium', label: 'Gemini Hydrogen (Medium)' },
+      { id: 'gemini-helium-high', label: 'Gemini Helium (High)' },
+      { id: 'gemini-helium-xhigh', label: 'Gemini Helium (Extra High)' },
+    ]);
+    for (const { id } of [...models.slice(1), { id: 'gemini-4-hydrogen-sonar' }]) {
+      assert.equal(await collect(service.stream({ model: id, userPrompt: 'Hi' })), 'answer');
+    }
+    assert.equal(catalogueFetches, 1);
+    assert.deepEqual(pickerAliases, new Map([
+      ['gemini-helium-tiered-high', 'gemini-helium-high'],
+      ['gemini-helium-tiered-xhigh', 'gemini-helium-xhigh'],
+    ]));
+    assert.deepEqual(sent, [
+      ['gemini-3.8-flash-high', 'high'],
+      ['gemini-4-hydrogen-medium', 'medium'],
+      ['gemini-helium-high', 'high'],
+      ['gemini-helium-xhigh', 'xhigh'],
+      ['gemini-4-hydrogen-sonar', 'low'],
+    ]);
+    catalog.models['gemini-4-hydrogen-high'] = {};
+    assert.equal((await service.getModels(true)).find(({ id }) => id === 'gemini-4-hydrogen-high')?.label, 'Gemini Hydrogen (High)');
+    assert.equal(pickerAliases.get('gemini-4-hydrogen-tiered-high'), 'gemini-4-hydrogen-high');
+    assert.equal(catalogueFetches, 2);
+  } finally {
+    service.off('models-changed', readPickerAliases);
+    cleanupService(service, oldGetter);
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('Antigravity uses provider display metadata for unrecognized IDs', async () => {
+  const mod = await loadService();
+  const catalog = {
+    agentModelSorts: [{ groups: [{ modelIds: ['gemini-test-model', 'gemini-test-unnamed'] }] }],
+    groupedModels: {
+      'gemini-test-model': {
+        displayName: 'Fixture Group',
+        supportedThinkingLevels: [
+          { thinkingSuffix: 'medium' },
+          { thinkingSuffix: 'xhigh', thinkingDisplayName: 'Extra' },
+        ],
+      },
+    },
+    models: {
+      'gemini-test-model': { displayName: 'Fixture Model' },
+      'gemini-test-unnamed': {},
+      'gemini-3.8-flash-fixture-high': { displayName: 'Fixture Prefix Model' },
+    },
+  };
+  const models = mod.parseAntigravityModels(catalog);
+  assert.deepEqual(models, [
+    { id: 'gemini-3.8-flash-fixture-high', label: 'Fixture Prefix Model' },
+    { id: 'gemini-test-model', label: 'Fixture Model' },
+    { id: 'gemini-test-model-medium', label: 'Fixture Group (Medium)' },
+    { id: 'gemini-test-model-xhigh', label: 'Fixture Group (Extra)' },
+  ]);
+  const wireAliases = mod.parseAntigravityWireModelMap(catalog);
+  for (const [model, level] of [
+    ['gemini-3.8-flash-fixture-high', 'high'],
+    ['gemini-test-model-medium', 'medium'],
+    ['gemini-test-model-xhigh', 'xhigh'],
+  ]) {
+    const payload = mod.buildAntigravityRequestPayload({ projectId: 'p', model, userPrompt: 'Hi', wireAliases });
+    assert.equal(payload.model, model);
+    assert.deepEqual(payload.request.generationConfig.thinkingConfig, { thinkingLevel: level });
   }
 });
 
