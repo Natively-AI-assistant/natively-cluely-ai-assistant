@@ -200,6 +200,8 @@ export interface WorkerTranscribeMessage {
   // fresh LocalWhisperSTT instance's sent-sample cursor always starts at 0,
   // so its first chunk always sets this true.
   nemotronReset?: boolean;
+  /** `audio` is the open segment from this sample on; the model answered that it has read the ones before (`heard`). */
+  from?: number;
   // Dual-channel Nemotron only — see WorkerInitMessage.channelId. Selects
   // which channel's NemotronEngine instance (and serialization chain) this
   // transcribe message belongs to. Absent/ignored for every other model.
@@ -258,7 +260,7 @@ export type WorkerInMessage =
 export interface WorkerReadyResponse { type: 'ready'; channelId?: string; }
 export interface WorkerResultResponse { type: 'result'; taskId: string; text: string; channelId?: string; }
 /** `skipped`: the worker dropped this partial for a newer one or a final (whisperTaskQueue.ts). */
-export interface WorkerPartialResponse { type: 'partial'; taskId: string; text: string; channelId?: string; skipped?: boolean; /** What the pass itself took, for a model that spaces its interim passes by it. */ passMs?: number; }
+export interface WorkerPartialResponse { type: 'partial'; taskId: string; text: string; channelId?: string; skipped?: boolean; /** What the pass itself took, for a model that spaces its interim passes by it. */ passMs?: number; /** How much of the open segment the model has read, in samples: the next pass may start there (TinyASR packs that stream). */ heard?: number; }
 export interface WorkerErrorResponse { type: 'error'; taskId?: string; message: string; channelId?: string; }
 export interface WorkerProgressResponse { type: 'progress'; modelId: string; progress: number; channelId?: string; }
 /** The oldest final waited `waitedMs` before it ran: the model is slower than speech here. */

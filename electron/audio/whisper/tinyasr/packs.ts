@@ -48,6 +48,13 @@ export interface TinyAsrPack {
   languages: readonly string[];
   accuracy: 'decent' | 'good';
   model: TinyAsrFile;
+  /**
+   * The pack's network can read speech as it comes, each piece once. The other
+   * packs have a network that cannot (76% of the words wrong, 2026-12-30), so
+   * their live text reads the open segment again each time. The native module
+   * decides by the file; this says the same before one is loaded.
+   */
+  streams: boolean;
 }
 
 /** Speech detection, needed by every pack. */
@@ -64,6 +71,9 @@ export const TINYASR_MEMORY_MARGIN_GB = 0.25;
 /** Language identification, for packs with more than one app language. */
 export const TINYASR_LID_FILE: TinyAsrFile = { path: 'models/tinylid.bin.gz', bytes: 3_877_996, unpackedBytes: 4_443_098 };
 
+/** The packs with the lighter network. */
+const STREAMING = new Set(['en-ru-uk', 'en-es-it-pt', 'fr-de', 'hi-mr-ur', 'zh', 'ar', 'id-ms', 'tr-az', 'pl-cs-sk']);
+
 function pack(file: string, bytes: number, unpackedBytes: number, accuracy: TinyAsrPack['accuracy'], name: string, languages: string[]): TinyAsrPack {
   return {
     id: `${TINYASR_REPO}/${file}`,
@@ -71,6 +81,7 @@ function pack(file: string, bytes: number, unpackedBytes: number, accuracy: Tiny
     languages,
     accuracy,
     model: { path: `models/${file}.tzf.gz`, bytes, unpackedBytes },
+    streams: STREAMING.has(file),
   };
 }
 

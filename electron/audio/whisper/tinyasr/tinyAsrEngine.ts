@@ -8,10 +8,14 @@
 // One engine serves both audio channels. The loaded pack is read-only; the only
 // thing kept per channel is the language Auto Detect heard there.
 //
-// Not streaming here: like Whisper and Parakeet, the open segment is transcribed
-// again for each interim line, with the library's full-context pass. Re-reading
-// only the last seconds of it was measured and dropped: it saved about a tenth
-// of the CPU and changed 3 to 5 more words in a hundred.
+// Live text has two ways. Packs whose network can stream (packs.ts, `streams`)
+// read each piece of the open segment once: at the speed of an 11th-generation
+// i5 that is 3% of a core while someone speaks, not 12, and the text is on
+// screen about a second sooner with as many words right (2026-12-30, 19
+// languages). For the others the open segment is transcribed again for each
+// interim line, as with Whisper and Parakeet. Re-reading only its last seconds
+// was measured and dropped: it saved about a tenth of the CPU and changed 3 to 5
+// more words in a hundred. Finals read the whole segment with every pack.
 
 import fs from 'fs';
 import path from 'path';
@@ -25,6 +29,9 @@ interface NativeTinyAsrModel {
   loadLanguageId(path: string): void;
   detectLanguage(audio: Float32Array, candidates: string[]): { language: string; probability: number } | null;
   transcribe(audio: Float32Array, language: string, beam: number): TinyAsrWord[];
+  /** Null when the pack cannot stream, or has not read exactly `from` samples of this segment. */
+  transcribeLive(channel: string, audio: Float32Array, from: number, language: string): TinyAsrWord[] | null;
+  endLive(channel: string): void;
 }
 export type NativeTinyAsrModelClass = new (modelPath: string, vadPath: string) => NativeTinyAsrModel;
 
@@ -107,6 +114,11 @@ export class TinyAsrEngine {
     return new TinyAsrEngine(pack, modelDir, model);
   }
 
+  /** Live text reads each sample once, so it has to be given the samples as they are. */
+  get streams(): boolean {
+    return this.pack.streams;
+  }
+
   /** Auto Detect: the language of the channel's last final. */
   autoLanguage(channel: string): string | null {
     return this.channels.get(channel)?.heard ?? null;
@@ -115,16 +127,35 @@ export class TinyAsrEngine {
   /** The channel has stopped; the loaded pack stays for the other one. */
   forgetChannel(channel: string): void {
     this.channels.delete(channel);
+    this.model.endLive(channel);
   }
 
   /**
    * One pass over a whole segment (16 kHz mono). `language` is a code of the
    * pack (resolveTinyAsrLanguage), or null to detect it.
+   *
+   * An interim pass of a pack that streams may be given only the samples from
+   * `from` on. `heard` is where the next one may start; 0 asks for the whole
+   * segment, which is so until Auto Detect is sure and when the pass was lost.
    */
-  transcribe(audio: Float32Array, language: string | null, opts: { partial?: boolean; channel: string }): { text: string; language: string } {
+  transcribe(audio: Float32Array, language: string | null, opts: { partial?: boolean; channel: string; from?: number }): { text: string; language: string; heard: number } {
+    const from = opts.from ?? 0;
+    if (from > 0 && language === null && !this.knowsLanguage(opts.channel)) return { text: '', language: this.pack.languages[0], heard: 0 };
     const lang = language ?? this.detect(audio, opts.partial === true, opts.channel);
+    if (!opts.partial) this.model.endLive(opts.channel);
+    else if (this.pack.streams) {
+      const words = this.model.transcribeLive(opts.channel, audio, from, lang);
+      if (words) return { text: joinTinyAsrWords(words), language: lang, heard: language !== null || this.knowsLanguage(opts.channel) ? from + audio.length : 0 };
+      if (from > 0) return { text: '', language: lang, heard: 0 };
+    }
     const words = this.model.transcribe(audio, lang, opts.partial ? BEAM_PARTIAL : BEAM_FINAL);
-    return { text: joinTinyAsrWords(words), language: lang };
+    return { text: joinTinyAsrWords(words), language: lang, heard: 0 };
+  }
+
+  /** Whether an interim pass has a language to use without listening for it. */
+  private knowsLanguage(channel: string): boolean {
+    const known = this.channels.get(channel);
+    return this.pack.languages.length === 1 || !!(known?.heard ?? known?.sure);
   }
 
   private detect(audio: Float32Array, partial: boolean, channel: string): string {

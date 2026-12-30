@@ -447,13 +447,17 @@ async function runTinyAsrTranscribe(msg: any): Promise<void> {
     const language = resolveTinyAsrLanguage(loadedModelId, msg.language) ?? null;
     const before = engine.autoLanguage(channel);
     const startedAt = performance.now();
-    const res = engine.transcribe(normalizeGain(msg.audio), language, { partial: !!msg.streaming, channel });
+    // Evening out the volume looks at the whole segment, and would change the
+    // sound a streaming pass has already read as the speech gets louder. TinyASR
+    // does not need it: at a 30th of full volume it gets as many words right.
+    const asItIs = !!msg.streaming && engine.streams;
+    const res = engine.transcribe(asItIs ? msg.audio : normalizeGain(msg.audio), language, { partial: !!msg.streaming, channel, from: msg.from });
     // The pass alone, without its wait in the queue: the host spaces its interim
     // passes by it (LocalWhisperSTT.interimPauseMs).
     const passMs = performance.now() - startedAt;
     const after = engine.autoLanguage(channel);
     if (after && after !== before) console.log(`[WhisperWorker] Auto Detect: ${after} (was ${before ?? 'none'}, ${loadedModelId})`);
-    parentPort!.postMessage({ type: msg.streaming ? 'partial' : 'result', taskId: msg.taskId, channelId: msg.channelId, text: res.text, passMs });
+    parentPort!.postMessage({ type: msg.streaming ? 'partial' : 'result', taskId: msg.taskId, channelId: msg.channelId, text: res.text, passMs, heard: res.heard });
   } catch (e: any) {
     parentPort!.postMessage({ type: 'error', taskId: msg.taskId, channelId: msg.channelId, message: e?.message ?? String(e) });
   }

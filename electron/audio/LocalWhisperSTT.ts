@@ -131,7 +131,7 @@ function localSttMemoryRefusal(check: ModelMemoryCheck): Error {
 import { NEMOTRON_AUTO_LANG_ID, resolveNemotronLangId } from './whisper/nemotron/languageTable';
 import { acquireSharedNemotronWorker } from './whisper/nemotron/sharedWorkerRegistry';
 import { acquireSharedCohereWorker, cohereChannelsShareWorker, isSharedCohereWorkerRunning } from './whisper/cohere/sharedWorker';
-import { TINYASR_MEMORY_MARGIN_GB } from './whisper/tinyasr/packs';
+import { tinyAsrPack, TINYASR_MEMORY_MARGIN_GB } from './whisper/tinyasr/packs';
 import { acquireSharedTinyAsrWorker, isSharedTinyAsrWorkerRunning } from './whisper/tinyasr/sharedWorker';
 // The engine's fixed audio window. Imported rather than duplicated as a local
 // literal so the streaming gate can never drift out of sync with the value
@@ -221,6 +221,13 @@ export class LocalWhisperSTT extends EventEmitter {
     // which ignores this field entirely and keeps sending the full cumulative
     // buffer every tick, as before.
     private nemotronSentSamples = 0;
+    // A TinyASR pack that streams answers each interim pass with how much of the
+    // segment it has read, and the next pass sends only what follows. 0, or
+    // another segment: the whole of it. Sending all of it three times a second
+    // left some 40 MB of copies waiting to be collected in the worker.
+    private heardOfSegment = { id: -1, samples: 0 };
+    /** The segment the interim pass under way is about. */
+    private streamingSegmentId = -1;
     private readonly isNemotronModel: boolean;
     private readonly isParakeetModel: boolean;
     private readonly isCohereModel: boolean;
@@ -491,34 +498,39 @@ export class LocalWhisperSTT extends EventEmitter {
                 ? { intervalMs: 750, minAudioMs: 500, skipAgreement: false }
                 : { intervalMs: 1500, minAudioMs: 800, skipAgreement: false };
         }
-        // TinyASR (tinyasr/tinyAsrEngine.ts): the first passes of a sentence
-        // take 20 to 100 ms, so its first words come as soon as Parakeet's.
-        // Later passes read more audio and are spaced by what they took
-        // (interimPauseMs). LocalAgreement-2 stays on: a word cut by the end of the audio is guessed ("Kubernetes club"
-        // for "Kubernetes cluster") and corrected by the next pass.
+        // TinyASR (tinyasr/tinyAsrEngine.ts). A pack that streams takes speech in
+        // steps of 320 ms and never takes a word back, so each pass is shown as
+        // it is. With the others the first passes of a sentence take 20 to
+        // 100 ms, so its first words come as soon as Parakeet's; later passes
+        // read more audio and are spaced by what they took (interimPauseMs).
+        // LocalAgreement-2 stays on for them: a word cut by the end of the audio
+        // is guessed ("Kubernetes club" for "Kubernetes cluster") and corrected
+        // by the next pass.
         if (LocalWhisperSTT.isTinyAsrModelId(modelId)) {
-            return { intervalMs: 500, minAudioMs: 400, skipAgreement: false };
+            return tinyAsrPack(modelId)?.streams
+                ? { intervalMs: 320, minAudioMs: 400, skipAgreement: true }
+                : { intervalMs: 500, minAudioMs: 400, skipAgreement: false };
         }
         return { intervalMs: 1500, minAudioMs: 800, skipAgreement: false };
     }
 
     /**
      * How long to wait after an interim pass that took `passMs`, for a worker
-     * that reports it (TinyASR). Each pass reads the whole open segment again,
-     * so without this the cost grows with the sentence and with the language
-     * pack: some packs do three times the work of others.
+     * that reports it (TinyASR). A pack that does not stream reads the whole
+     * open segment again each time, so without this the cost grows with the
+     * sentence. A pack that streams never gets past `baseMs`.
      *
      * Eight times the pass keeps live text to about a ninth of one core while
      * someone speaks. Until the segment has text on screen (`textShown`) it is
      * four times, or a slow computer shows its first words late. Simulated over
-     * real speech in all 45 languages (2026-12-30), for an Apple M5 Pro and
-     * for one three times slower, about an 11th-generation Intel i5:
+     * real speech (2026-12-30), for an Apple M5 Pro and for one three times
+     * slower, about an 11th-generation Intel i5:
      *
-     *                      light packs      heavy packs
-     *   M5 Pro              9% of a core    11%
-     *   three times slower 12%              15%, first words after 2.5 s
-     *   ... always x8      12%              13%, first words after 2.9 s
-     *   ... fixed 500 ms   27%              36%, first words after 2.4 s
+     *                      core    first words after
+     *   M5 Pro             11%     2.2 s
+     *   three times slower 15%     2.5 s
+     *   ... always x8      13%     2.9 s
+     *   ... fixed 500 ms   36%     2.4 s
      *
      * The limit of 3 s keeps the text moving on a computer slower still, where
      * it then costs more.
@@ -1066,7 +1078,9 @@ export class LocalWhisperSTT extends EventEmitter {
         // Nemotron is exempt: its partials carry the streamed audio itself.
         if (this.finalTasksOutstanding > 0 && !this.isNemotronModel) return;
 
-        const open = this.vad.peekOpenSegment();
+        const segmentId = this.isTinyAsrModel ? this.vad.currentSegmentId() : -1;
+        const from = this.isTinyAsrModel && this.heardOfSegment.id === segmentId ? this.heardOfSegment.samples : 0;
+        const open = this.vad.peekOpenSegment(from);
         if (!open) {
             this.recordStreamingStall();
             return;
@@ -1123,6 +1137,7 @@ export class LocalWhisperSTT extends EventEmitter {
         this.streamingTaskInFlight = true;
         const taskId = `s${++this.taskCounter}`;
         this.streamingTaskId = taskId;
+        this.streamingSegmentId = segmentId;
         // Pinned to the ArrayBuffer-backed generic (not the wider default
         // Float32Array<ArrayBufferLike>) so `.buffer` stays assignable to
         // Worker.postMessage's `Transferable` transfer-list type — `.slice()`
@@ -1158,7 +1173,7 @@ export class LocalWhisperSTT extends EventEmitter {
         }
         this.armStreamingWatchdog();
         this.worker.postMessage(
-            { type: 'transcribe', taskId, audio: copy, language: this.language, streaming: true, nemotronReset, channelId: this.nemotronChannelId },
+            { type: 'transcribe', taskId, audio: copy, language: this.language, streaming: true, nemotronReset, from, channelId: this.nemotronChannelId },
             [copy.buffer]
         );
     }
@@ -1870,6 +1885,7 @@ export class LocalWhisperSTT extends EventEmitter {
                     this.streamingTaskInFlight = false;
                     return;
                 }
+                this.heardOfSegment = { id: this.streamingSegmentId, samples: msg.heard ?? 0 };
                 this.handleStreamingPartial(msg.text);
                 if (msg.passMs !== undefined) this.pauseStreamingLoop(LocalWhisperSTT.interimPauseMs(msg.passMs, this.streamingIntervalBaseMs, this.lastEmittedText !== ''));
             } else if (msg.type === 'result') {

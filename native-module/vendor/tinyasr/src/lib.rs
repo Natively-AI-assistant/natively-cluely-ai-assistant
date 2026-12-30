@@ -51,6 +51,8 @@ mod model;
 #[cfg(feature = "c-api")]
 mod ffi;
 mod file;
+mod live; // NATIVELY PATCH
+pub use live::Live; // NATIVELY PATCH
 // a static library without std carries its allocator (the host's malloc) and panic handler
 #[cfg(all(not(feature = "std"), not(target_arch = "wasm32"), not(test)))]
 mod no_std_runtime;

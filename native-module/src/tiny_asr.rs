@@ -10,8 +10,11 @@
 //! `catch_unwind`: a panic becomes a JavaScript error instead of ending the
 //! process.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use napi::bindgen_prelude::*;
-use tinyasr::{lid, Models, Transcription};
+use tinyasr::{lid, Live, Models, Transcription};
 
 #[napi(object)]
 pub struct TinyAsrWord {
@@ -31,9 +34,28 @@ fn invalid(what: &str) -> Error {
     Error::from_reason(format!("invalid model: {what}"))
 }
 
+const NOTHING_READ: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// The live text of one channel's open segment.
+struct LiveSegment {
+    pass: Live<'static>,
+    language: String,
+    /// How many samples `pass` has read, and what they were.
+    read: usize,
+    print: u64,
+}
+
+/// Tells one stretch of audio from another (FNV-1a over the samples). `before`
+/// is the print of what came before `audio`.
+fn fingerprint(before: u64, audio: &[f32]) -> u64 {
+    audio.iter().fold(before, |h, x| (h ^ u64::from(x.to_bits())).wrapping_mul(0x100_0000_01b3))
+}
+
 #[napi]
 pub struct TinyAsrModel {
-    models: Models,
+    // Borrows `models`, so it is declared, and dropped, before it.
+    live: HashMap<String, LiveSegment>,
+    models: Arc<Models>,
     vad_path: String,
     language_id: Option<lid::Model>,
 }
@@ -44,8 +66,8 @@ impl TinyAsrModel {
     /// time, so it is never in memory as a whole beside the loaded model.
     #[napi(constructor, catch_unwind)]
     pub fn new(model_path: String, vad_path: String) -> Result<Self> {
-        let models = Models::load_file(&model_path, &vad_path).map_err(invalid)?;
-        Ok(Self { models, vad_path, language_id: None })
+        let models = Arc::new(Models::load_file(&model_path, &vad_path).map_err(invalid)?);
+        Ok(Self { live: HashMap::new(), models, vad_path, language_id: None })
     }
 
     /// Loads the language identifier, which only Auto Detect needs.
@@ -78,5 +100,52 @@ impl TinyAsrModel {
         pass.push(&audio);
         pass.finish();
         Ok(pass.flatten().map(|w| TinyAsrWord { text: w.text, join: w.join }).collect())
+    }
+
+    /// The words so far of a channel's open segment, for live text. `audio` is
+    /// the segment from sample `from` on, and no sample is read twice. From 0 it
+    /// is the whole segment, and one that does not begin with what was read
+    /// before is a new one. Null when there is nothing to go on from: the pass
+    /// for this language has not read exactly `from` samples, or, from 0, the
+    /// pack has no streaming pass worth using and `transcribe` is the way.
+    #[napi(catch_unwind)]
+    pub fn transcribe_live(&mut self, channel: String, audio: Float32Array, from: u32, language: String) -> Result<Option<Vec<TinyAsrWord>>> {
+        let from = from as usize;
+        // Out of the map while it runs: after a panic it is gone, not half-read.
+        let known = self.live.remove(&channel).filter(|s| {
+            s.language == language
+                && if from > 0 {
+                    s.read == from
+                } else {
+                    s.read <= audio.len() && s.print == fingerprint(NOTHING_READ, &audio[..s.read])
+                }
+        });
+        let mut segment = match known {
+            Some(segment) => segment,
+            None if from > 0 => return Ok(None),
+            None => {
+                // SAFETY: the models are on the heap behind an Arc that this
+                // object never replaces or hands out, and `live` is dropped
+                // before it, so they outlive every pass kept here.
+                let models: &'static Models = unsafe { &*Arc::as_ptr(&self.models) };
+                let Some(pass) = models.live(&language).map_err(Error::from_reason)? else {
+                    return Ok(None);
+                };
+                LiveSegment { pass, language, read: 0, print: NOTHING_READ }
+            }
+        };
+        let new = &audio[segment.read - from..];
+        segment.pass.push(new);
+        segment.read += new.len();
+        segment.print = fingerprint(segment.print, new);
+        let words = segment.pass.words().into_iter().map(|(text, join)| TinyAsrWord { text, join }).collect();
+        self.live.insert(channel, segment);
+        Ok(Some(words))
+    }
+
+    /// Forgets a channel's live segment: it is finished, or the channel stopped.
+    #[napi(catch_unwind)]
+    pub fn end_live(&mut self, channel: String) {
+        self.live.remove(&channel);
     }
 }

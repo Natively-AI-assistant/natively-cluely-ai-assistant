@@ -10,6 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -18,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (...p) => path.resolve(__dirname, '../../../../../dist-electron/electron', ...p);
 const fixtures = path.resolve(__dirname, '../../__tests__/fixtures');
-const { isTinyAsrModelCached, tinyAsrModelDir } = await import(pathToFileURL(dist('audio/whisper/tinyasr/packs.js')).href);
+const { isTinyAsrModelCached, tinyAsrInstalledPath, tinyAsrModelDir, TINYASR_PACKS, TINYASR_VAD_FILE } = await import(pathToFileURL(dist('audio/whisper/tinyasr/packs.js')).href);
 const { resolveTinyAsrBinaryPath } = await import(pathToFileURL(dist('audio/whisper/tinyasr/tinyAsrEngine.js')).href);
 
 // Electron's default userData folder, per platform (the test has no `app`).
@@ -57,10 +58,10 @@ async function withWorker(modelId, use) {
       for (const channelId of ['mic', 'system']) worker.postMessage({ type: 'init', modelId, cacheDir, sessionLayout: 'tinyasr', channelId });
     });
     let n = 0;
-    await use((audio, language, streaming = false, channelId = 'mic') => new Promise((resolve) => {
+    await use((audio, language, streaming = false, channelId = 'mic', from = 0) => new Promise((resolve) => {
       const taskId = `t${n++}`;
       waiting.set(taskId, resolve);
-      worker.postMessage({ type: 'transcribe', taskId, audio, language, streaming, channelId });
+      worker.postMessage({ type: 'transcribe', taskId, audio, language, streaming, channelId, from });
     }));
   } finally {
     await worker.terminate();
@@ -101,6 +102,51 @@ test('English: Auto Detect, a pinned language, an interim pass, silence, and fin
     assert.ok(mic.passMs > 0);
     assert.equal(mic.text.slice(0, 5), system.text.slice(0, 5));
   });
+});
+
+test('live text of one segment is only added to, per channel, and starts over with the next segment', { skip: missing(EN) }, async () => {
+  const audio = readWav('auto-detect-en.wav');
+  await withWorker(EN, async (transcribe) => {
+    const seen = { mic: [], system: [] };
+    // The other channel is a second behind in the same recording.
+    for (let end = 8000; end <= audio.length; end += 5120) {
+      for (const [channel, late] of [['mic', 0], ['system', 16000]]) {
+        if (end <= late) continue;
+        seen[channel].push((await transcribe(audio.slice(0, end - late), 'english-us', true, channel)).text);
+      }
+    }
+    for (const texts of Object.values(seen)) {
+      for (let i = 1; i < texts.length; i++) assert.ok(texts[i].startsWith(texts[i - 1]), `${texts[i - 1]} -> ${texts[i]}`);
+      assert.match(texts.at(-1), /local transcription system/i);
+    }
+    // In pieces: the same words as given the whole segment each time. A piece from the wrong place is refused.
+    let from = 0, m;
+    for (const end of [16000, 24000, 40000, audio.length]) {
+      m = await transcribe(audio.slice(from, end), 'english-us', true, 'pieces', from);
+      assert.equal(m.heard, end);
+      from = m.heard;
+    }
+    const whole = await transcribe(audio, 'english-us', true, 'whole');
+    assert.equal(m.text, whole.text);
+    const lost = await transcribe(audio.slice(480), 'english-us', true, 'pieces', 480);
+    assert.deepEqual([lost.text, lost.heard], ['', 0]);
+
+    const next = await transcribe(audio.slice(audio.length / 2 | 0), 'english-us', true);
+    assert.doesNotMatch(next.text, /^hello/i, 'other audio is another segment');
+    const again = await transcribe(audio, 'english-us', true);
+    assert.equal(again.text.slice(0, 20), seen.mic.at(-1).slice(0, 20));
+  });
+});
+
+test('which packs stream is what the table says', { skip: !fs.existsSync(resolveTinyAsrBinaryPath()) && 'the native module is not built' }, (t) => {
+  const { TinyAsrModel } = createRequire(import.meta.url)(resolveTinyAsrBinaryPath());
+  const here = TINYASR_PACKS.filter((p) => !missing(p.id));
+  if (here.length === 0) return t.skip('no pack is installed');
+  for (const p of here) {
+    const dir = tinyAsrModelDir(cacheDir, p.id);
+    const model = new TinyAsrModel(tinyAsrInstalledPath(dir, p.model), tinyAsrInstalledPath(dir, TINYASR_VAD_FILE));
+    assert.equal(model.transcribeLive('mic', new Float32Array(16000), 0, p.languages[0]) !== null, p.streams, p.id);
+  }
 });
 
 test('French is told from German by Auto Detect', { skip: missing(FR) }, async () => {

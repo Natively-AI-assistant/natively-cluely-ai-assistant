@@ -50,6 +50,8 @@ const { classifyLocalModelLoadFailure } = await load('audio/whisper/loadFailure.
 const { speechModelAbout } = await load('audio/whisper/speechModelAbout.js');
 const { RECOGNITION_LANGUAGES } = await load('config/languages.js');
 const { LocalWhisperSTT } = await load('audio/LocalWhisperSTT.js');
+const { VadProcessor } = await load('audio/whisper/vadProcessor.js');
+const { DARWIN_TUNING } = await load('audio/whisper/localSttTuning.js');
 const { getMinFreeGBForModelSize } = await load('utils/onnxThreadConfig.js');
 
 const EN = 'TelegramMessenger/TinyASR/en-ru-uk';
@@ -168,13 +170,15 @@ test('Auto Detect: the first final decides, later ones need to be sure, short on
 });
 
 /** Stands in for the native class: notes what is asked of it. */
-function fakeNative(guesses = []) {
+function fakeNative(guesses = [], lost = false) {
   const calls = [];
   return Object.assign(class {
     constructor(...files) { calls.push(['load', ...files.map((f) => path.basename(f))]); }
     loadLanguageId(file) { calls.push(['loadLanguageId', path.basename(file)]); }
     detectLanguage(_audio, candidates) { calls.push(['detect', candidates.join()]); return guesses.shift() ?? null; }
     transcribe(_audio, language, beam) { calls.push(['transcribe', language, beam]); return [{ text: 'word', join: false }]; }
+    transcribeLive(channel, _audio, from, language) { calls.push(['live', channel, from, language]); return lost ? null : [{ text: 'live', join: false }]; }
+    endLive(channel) { calls.push(['endLive', channel]); }
   }, { calls });
 }
 const guess = (language, probability) => ({ language, probability });
@@ -185,13 +189,88 @@ test('the language identifier is loaded only when Auto Detect needs it', () => {
   const engine = TinyAsrEngine.create('/models', EN, Native);
   engine.transcribe(clip, 'uk', { channel: 'mic' });
   engine.transcribe(clip, 'uk', { channel: 'mic', partial: true });
-  assert.deepEqual(Native.calls, [['load', 'en-ru-uk.tzf', 'silero_vad.onnx'], ['transcribe', 'uk', 4], ['transcribe', 'uk', 1]]);
+  assert.deepEqual(Native.calls, [['load', 'en-ru-uk.tzf', 'silero_vad.onnx'], ['endLive', 'mic'], ['transcribe', 'uk', 4], ['live', 'mic', 0, 'uk']]);
   assert.equal(engine.transcribe(clip, null, { channel: 'mic' }).language, 'ru');
-  assert.deepEqual(Native.calls.slice(3), [['loadLanguageId', 'tinylid.bin'], ['detect', 'en,ru,uk'], ['transcribe', 'ru', 4]]);
+  assert.deepEqual(Native.calls.slice(4), [['loadLanguageId', 'tinylid.bin'], ['detect', 'en,ru,uk'], ['endLive', 'mic'], ['transcribe', 'ru', 4]]);
 
   const One = fakeNative();
   assert.equal(TinyAsrEngine.create('/models', JA, One).transcribe(clip, null, { channel: 'mic' }).language, 'ja');
   assert.ok(!One.calls.some(([name]) => /detect|LanguageId/.test(name)), 'a pack with one language has nothing to detect');
+});
+
+test('live text streams with the packs that can, and reads the segment again with the others', () => {
+  const Ja = fakeNative();
+  const ja = TinyAsrEngine.create('/models', JA, Ja);
+  assert.equal(ja.transcribe(clip, null, { channel: 'mic', partial: true }).text, 'word');
+  assert.deepEqual(Ja.calls.slice(1), [['transcribe', 'ja', 1]]);
+
+  const En = fakeNative();
+  const en = TinyAsrEngine.create('/models', EN, En);
+  assert.equal(en.transcribe(clip, 'en', { channel: 'mic', partial: true }).text, 'live');
+  assert.equal(en.transcribe(clip, 'en', { channel: 'mic' }).text, 'word', 'a final reads the whole segment');
+  en.forgetChannel('mic');
+  assert.deepEqual(En.calls.at(-1), ['endLive', 'mic']);
+});
+
+test('a pass says from where the next one may start: not before the language is known, nor when it lost its place', () => {
+  const partial = { channel: 'mic', partial: true };
+  const Native = fakeNative([guess('ru', 0.4), guess('ru', 0.9)]);
+  const engine = TinyAsrEngine.create('/models', EN, Native);
+  assert.equal(engine.transcribe(clip, null, partial).heard, 0, 'unsure: the whole segment again');
+  assert.deepEqual(engine.transcribe(clip, null, partial), { text: 'live', language: 'ru', heard: clip.length });
+  assert.equal(engine.transcribe(clip, null, { ...partial, from: clip.length }).heard, 2 * clip.length);
+  assert.deepEqual(Native.calls.at(-1), ['live', 'mic', clip.length, 'ru']);
+  assert.equal(engine.transcribe(clip, null, { channel: 'system', partial: true, from: 480 }).heard, 0, 'no language to go on with');
+  assert.equal(engine.transcribe(clip, 'uk', partial).heard, clip.length, 'a chosen language is known');
+
+  const Lost = fakeNative([], true);
+  const other = TinyAsrEngine.create('/models', EN, Lost);
+  assert.deepEqual(other.transcribe(clip, 'en', { ...partial, from: 480 }), { text: '', language: 'en', heard: 0 });
+  assert.ok(!Lost.calls.some(([name]) => name === 'transcribe'), 'a piece of a segment is never read as a whole one');
+});
+
+test('the host sends only what the pack has not read, and all of a new segment', () => {
+  const stt = new LocalWhisperSTT(EN);
+  const sent = [];
+  let id = 1, length = 16000;
+  stt['vad'] = {
+    isInSpeech: () => true, currentSegmentId: () => id,
+    peekOpenSegment: (from) => ({ samples: new Float32Array(length - from), durationMs: length / 16 }),
+  };
+  stt['worker'] = Object.assign(new EventEmitter(), { postMessage: (m) => sent.push(m) });
+  stt['isActive'] = stt['workerReady'] = true;
+  stt['attachWorkerListeners']();
+  const tick = (heard) => {
+    stt['streamingTick']();
+    const m = sent.at(-1);
+    stt['worker'].emit('message', { type: 'partial', taskId: m.taskId, channelId: m.channelId, text: 'word', heard });
+    return [m.from, m.audio.length];
+  };
+  try {
+    assert.deepEqual(tick(0), [0, 16000], 'Auto Detect unsure');
+    assert.deepEqual(tick(16000), [0, 16000]);
+    length = 24000;
+    assert.deepEqual(tick(24000), [16000, 8000]);
+    id = 2;
+    assert.deepEqual(tick(undefined), [0, 24000], 'the next segment');
+    assert.deepEqual(tick(undefined), [0, 24000], 'a model that does not say how much it has read');
+  } finally {
+    stt['isActive'] = false;
+    stt['worker'] = null;
+    stt['stopStreamingLoop']();
+  }
+});
+
+test('the open segment can be read from any sample on', () => {
+  const vad = new VadProcessor(DARWIN_TUNING.vad);
+  const sound = Float32Array.from({ length: 4800 }, (_, i) => Math.sin(i / 5) / 2);
+  vad.push(sound);
+  const whole = vad.peekOpenSegment();
+  for (const from of [0, 480, 700, 4800, 9999]) {
+    const part = vad.peekOpenSegment(from);
+    assert.deepEqual([...part.samples], [...whole.samples.slice(from)], String(from));
+    assert.equal(part.durationMs, whole.durationMs);
+  }
 });
 
 test('Auto Detect keeps a language per channel, and asks again only while it is unsure', () => {
@@ -293,8 +372,11 @@ test('a language of the pack is kept; another one is reported and becomes Auto D
 });
 
 test('interim text: the first words come early, and passes are spaced by what they cost', () => {
+  assert.equal(TINYASR_PACKS.filter((p) => p.streams).length, 9);
   for (const p of TINYASR_PACKS) {
-    assert.deepEqual(LocalWhisperSTT.resolveStreamingProfile(p.id), { intervalMs: 500, minAudioMs: 400, skipAgreement: false });
+    assert.deepEqual(LocalWhisperSTT.resolveStreamingProfile(p.id), p.streams
+      ? { intervalMs: 320, minAudioMs: 400, skipAgreement: true }
+      : { intervalMs: 500, minAudioMs: 400, skipAgreement: false });
   }
   assert.equal(LocalWhisperSTT.interimPauseMs(30, 500, true), 500);
   assert.equal(LocalWhisperSTT.interimPauseMs(200, 500, true), 1600);
@@ -303,7 +385,7 @@ test('interim text: the first words come early, and passes are spaced by what th
 });
 
 test('a slow pass puts the next one off; speech after a pause does not wait for that', () => {
-  const stt = new LocalWhisperSTT(EN);
+  const stt = new LocalWhisperSTT(JA);
   stt['isActive'] = true;
   stt['startStreamingLoop']();
   try {

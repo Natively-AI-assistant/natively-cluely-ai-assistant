@@ -1327,7 +1327,7 @@ pub struct Model {
     embed: Option<Embed>,
     stacks: Vec<Stack>,
     out_down: Vec<f32>,
-    zap: Option<crate::zapformer::ZapEncoder>,
+    pub(crate) zap: Option<crate::zapformer::ZapEncoder>, // NATIVELY PATCH: was private
     lang_vec: Vec<Vec<f32>>,
     /// tinyasr 4: per-language vector added to the decoder output (empty in older files), so the language code
     /// reaches the joiner at every step and not only the encoder input
