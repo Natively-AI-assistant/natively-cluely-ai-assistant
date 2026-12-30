@@ -6300,6 +6300,12 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     )}
             </div>
 
+            {/* Under the last account login, for both of them, signed in or not. */}
+            <div className="aip-inline-warn flex items-start gap-2" role="note">
+                <AlertCircle size={12} strokeWidth={1.75} className="shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{t('Using Antigravity or Codex is at your own risk. Natively is not responsible if your account is restricted or banned. We recommend using only the Natively API.')}</span>
+            </div>
+
             </div>
             )}
 

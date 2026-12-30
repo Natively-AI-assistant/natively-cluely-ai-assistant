@@ -23,6 +23,7 @@ import { COHERE_SPEECH_RU, COHERE_SPEECH_ZH, COHERE_SPEECH_JA, COHERE_SPEECH_ES,
 import { KEY_RESEND_RU, KEY_RESEND_ZH, KEY_RESEND_JA, KEY_RESEND_ES, KEY_RESEND_PT } from './i18n.keyResend';
 import { KEY_ARRIVAL_RU, KEY_ARRIVAL_ZH, KEY_ARRIVAL_JA, KEY_ARRIVAL_ES, KEY_ARRIVAL_PT } from './i18n.keyArrival';
 import { OWN_KEY_REFUSED_RU, OWN_KEY_REFUSED_ZH, OWN_KEY_REFUSED_JA, OWN_KEY_REFUSED_ES, OWN_KEY_REFUSED_PT } from './i18n.ownKeyRefused';
+import { ACCOUNT_LOGIN_RISK_RU, ACCOUNT_LOGIN_RISK_ZH, ACCOUNT_LOGIN_RISK_JA, ACCOUNT_LOGIN_RISK_ES, ACCOUNT_LOGIN_RISK_PT } from './i18n.accountLoginRisk';
 import { PURCHASE_REASON_RU, PURCHASE_REASON_ZH, PURCHASE_REASON_JA, PURCHASE_REASON_ES, PURCHASE_REASON_PT } from './i18n.purchaseReason';
 import { FOUND_US_RU, FOUND_US_ZH, FOUND_US_JA, FOUND_US_ES, FOUND_US_PT } from './i18n.foundUs';
 import { XMAS_THEME_RU, XMAS_THEME_ZH, XMAS_THEME_JA, XMAS_THEME_ES, XMAS_THEME_PT } from './i18n.xmasTheme';
@@ -85,6 +86,7 @@ const RU: Record<string, string> = {
     ...KEY_RESEND_RU,
     ...KEY_ARRIVAL_RU,
     ...OWN_KEY_REFUSED_RU,
+    ...ACCOUNT_LOGIN_RISK_RU,
     ...PURCHASE_REASON_RU,
     ...FOUND_US_RU,
     ...XMAS_THEME_RU,
@@ -346,6 +348,7 @@ const ZH: Record<string, string> = {
     ...KEY_RESEND_ZH,
     ...KEY_ARRIVAL_ZH,
     ...OWN_KEY_REFUSED_ZH,
+    ...ACCOUNT_LOGIN_RISK_ZH,
     ...PURCHASE_REASON_ZH,
     ...FOUND_US_ZH,
     ...XMAS_THEME_ZH,
@@ -382,6 +385,7 @@ const JA: Record<string, string> = {
     ...KEY_RESEND_JA,
     ...KEY_ARRIVAL_JA,
     ...OWN_KEY_REFUSED_JA,
+    ...ACCOUNT_LOGIN_RISK_JA,
     ...PURCHASE_REASON_JA,
     ...FOUND_US_JA,
     ...XMAS_THEME_JA,
@@ -417,6 +421,7 @@ const ES: Record<string, string> = {
     ...KEY_RESEND_ES,
     ...KEY_ARRIVAL_ES,
     ...OWN_KEY_REFUSED_ES,
+    ...ACCOUNT_LOGIN_RISK_ES,
     ...PURCHASE_REASON_ES,
     ...FOUND_US_ES,
     ...XMAS_THEME_ES,
@@ -452,6 +457,7 @@ const PT: Record<string, string> = {
     ...KEY_RESEND_PT,
     ...KEY_ARRIVAL_PT,
     ...OWN_KEY_REFUSED_PT,
+    ...ACCOUNT_LOGIN_RISK_PT,
     ...PURCHASE_REASON_PT,
     ...FOUND_US_PT,
     ...XMAS_THEME_PT,
