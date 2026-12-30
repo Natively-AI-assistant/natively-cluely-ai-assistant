@@ -3878,17 +3878,21 @@ export function initializeIpcHandlers(appState: AppState): void {
               try {
                 const cv = require('./llm/claimVerifier') as typeof import('./llm/claimVerifier');
                 const cvMode = modeInfo?.templateType ?? null;
-                const cvKind = cv.claimVerifierKind({ modeId: cvMode, question: String(message || ''), draft: finalText, surface: 'typed' });
+                const cvKind = cv.claimVerifierRunsOnTyped(composed.user)
+                  ? cv.claimVerifierKind({ modeId: cvMode, question: String(message || ''), draft: finalText, surface: 'typed' }) : null;
                 if (cvKind && cvMode) {
                   const cvSystem = cv.claimVerifierInstructionsForDraft(cv.claimVerifierSystemPrompt(cvMode, 'typed', { noDocuments: cv.materialHasNoDocuments(composed.user) }), cvMode, finalText);
                   const run = await cv.runClaimVerifier({
                     answer: finalText,
                     material: composed.user,
                     budgetMs: cv.CLAIM_VERIFIER_BUDGET_MS,
-                    startStream: (body, signal) => llmHelper.streamChat(
-                      cv.claimVerifierStandaloneMessage(composed.user, body), undefined, undefined, cvSystem,
-                      true, true, composed.packedDataScopes ?? [], signal, undefined, { v3Owned: true },
-                    ) as AsyncGenerator<string>,
+                    startStream: (body, signal) => {
+                      const call = cv.claimVerifierTypedCall({ answerSystem: v3SystemPrompt, material: composed.user, verifierSystem: cvSystem, draft: body });
+                      return llmHelper.streamChat(
+                        call.message, undefined, undefined, call.system,
+                        true, true, composed.packedDataScopes ?? [], signal, undefined, { v3Owned: true },
+                      ) as AsyncGenerator<string>;
+                    },
                     parentSignal: myController.signal,
                     isSuperseded: () => !_chatStreams.isLive(senderId, myStreamId),
                     clean: (t) => require('./llm').cleanAnswerArtifacts?.(t) ?? t,

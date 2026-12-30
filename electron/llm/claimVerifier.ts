@@ -565,6 +565,31 @@ export function claimVerifierStandaloneMessage(material: string, draftBody: stri
   return `MATERIAL:\n${String(material ?? '').slice(0, CLAIM_VERIFIER_MATERIAL_MAX_CHARS)}\n\n---\n${claimVerifierDraftMessage(draftBody)}`;
 }
 
+/**
+ * The check on a TYPED answer (2026-12-30, owner's decision): the answer's own system prompt and user message first,
+ * as on a press (claimVerifierInlineMessage), so the provider reuses what the answer sent a second earlier. Before, it
+ * went out under its own system prompt and the documents were billed twice. The same switch restores the old form.
+ */
+export function claimVerifierTypedCall(
+  input: { answerSystem: string; material: string; verifierSystem: string; draft: string },
+  env: Record<string, string | undefined> = process.env,
+): { message: string; system: string } {
+  if (!claimVerifierSharesAnswerPrefix(env)) return { message: claimVerifierStandaloneMessage(input.material, input.draft), system: input.verifierSystem };
+  return {
+    message: `${String(input.material ?? '').slice(0, CLAIM_VERIFIER_MATERIAL_MAX_CHARS)}\n\n---\n${claimVerifierInlineMessage(input.verifierSystem, input.draft)}`,
+    system: input.answerSystem,
+  };
+}
+
+/**
+ * Whether a TYPED answer is checked at all: only with a document attached (2026-12-30, owner's decision, as on a press
+ * since 2026-11-13). Without one the final text comes about a second sooner; an invented claim may stay, which was the
+ * accepted cost. NATIVELY_CLAIM_VERIFIER_NO_DOCS=1 restores it for a comparison.
+ */
+export function claimVerifierRunsOnTyped(material: string, env: Record<string, string | undefined> = process.env): boolean {
+  return env.NATIVELY_CLAIM_VERIFIER_NO_DOCS === '1' || materialHasAttachedDocuments(material);
+}
+
 // ── acceptance rails ────────────────────────────────────────────────────────
 
 /** The spoken body and the [[GIST]] chip line, split by the shared display helper. */
