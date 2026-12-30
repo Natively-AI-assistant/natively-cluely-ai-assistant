@@ -38,11 +38,13 @@ const compose = (question, { modeId = 'general', heard = true, bio } = {}) => co
 }).user;
 
 describe('the form of the question', () => {
-  for (const q of ['Do you smoke?', 'Do you have any pets?', 'Are you a smoker?', 'And are you working at the moment?', 'Have you rented before?', 'Is anyone moving in with you?', 'Would the first of May work for you?', 'Thanks. Do you play an instrument?'])
+  for (const q of ['Do you smoke?', 'Do you have any pets?', 'Are you a smoker?', 'And are you working at the moment?', 'Have you rented before?', 'Is anyone moving in with you?', 'Would the first of May work for you?', 'Thanks. Do you play an instrument?',
+    // No "you" as the one who does it. Found on an unseen call with an insurer: "Yes, my partner drives it occasionally", made up.
+    'Does anybody else drive the car?', 'Has anyone in your family had it?', 'Is breakdown service important to you?', 'Are weekends a problem for you?', 'Does your partner work too?', 'Do your children go to school here?', 'Can you swim yourself?', 'Can you drive?'])
     test(`yes or no: ${q}`, () => assert.equal(note(q), OWN_LIFE_YES_NO_NOTE));
   for (const q of ['What do you do for work?', 'Why are you moving?', 'How many people would live here?', 'When would you like to move in?', 'Where do you live at the moment?', 'How old are your children?'])
     test(`open: ${q}`, () => assert.equal(note(q), OWN_LIFE_OPEN_NOTE));
-  for (const q of ['Do you know what the rent is?', 'Do you think two rooms are enough?', 'Can you tell me what a deposit is for?', 'What is a deposit for?', 'How much is the rent?', 'What do you think about the price?', 'How would you explain a deposit?', 'Is the area quiet?', 'What would you recommend?', ''])
+  for (const q of ['Do you know what the rent is?', 'Do you think two rooms are enough?', 'Can you tell me what a deposit is for?', 'What is a deposit for?', 'How much is the rent?', 'What do you think about the price?', 'How would you explain a deposit?', 'Is the area quiet?', 'What would you recommend?', 'Is there a parking space?', 'Does the offer include breakdown service?', 'Is the price clear to everyone?', 'Can you send me the price list?', 'Can you check that yourself for me?', ''])
     test(`neither: ${q || '(empty)'}`, () => assert.equal(note(q), ''));
   test('the tail the app adds to a follow-up is not read as the question', () => assert.equal(note('And the rent? (follow-up to: "Do you smoke?")'), ''));
 });

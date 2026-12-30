@@ -44,8 +44,11 @@ const LEAD = String.raw`^(?:(?:and|so|but|ok(?:ay)?|right|well|sorry|just|also|o
 const ASKS_SOMETHING_ELSE_RE = /\b(?:do|did|would|can|could|will) you (?:know|think|believe|agree|recommend|suggest|say|mean|explain|tell|describe|see|understand|hear|remember|mind|like me|want me|need me)\b/i;
 const YES_NO_RE = new RegExp(`${LEAD}(?:${[
   String.raw`(?:do|did|are|were|have|will|would) you\b`,
-  String.raw`(?:is|are|will) (?:anyone|anybody|someone|somebody|your)\b`,
-  String.raw`(?:would|does|will|is) .{2,40}\b(?:work|okay|ok|fine|suit) (?:for |with )?you\b`,
+  // What they are able to do; "can you send me…" is a request.
+  String.raw`can you (?:swim|drive|cook|ride|ski|sing|dance|sew|lift)\b`,
+  // Without "you" as the one who does it: "Does anybody else drive the car?", "Does your partner work too?"
+  String.raw`(?:do|does|did|is|are|was|were|has|have|will|would) (?:anyone|anybody|someone|somebody|your)\b`,
+  String.raw`(?:would|does|do|will|is|are) .{2,40}\b(?:work|okay|ok|fine|suit|suitable|important|a problem|an issue|enough) (?:for |with |to )?you\b`,
 ].join('|')})`, 'i');
 const OPEN_RE = new RegExp(`${LEAD}(?:how many (?:people|of you)\\b|(?:what|why|when|where|who|how)\\b.*\\b(?:you|your)\\b)`, 'i');
 const RESOLVER_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/i;
