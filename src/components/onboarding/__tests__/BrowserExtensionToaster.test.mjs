@@ -100,8 +100,8 @@ test('auto-dismisses the moment the extension connects', () => {
 test('Escape and backdrop click both dismiss (a "later": the ledger decides)', () => {
   assert.ok(source.includes("if (e.key === 'Escape') handleDismiss();"));
   assert.ok(rendered.includes('onBackdropClick={handleDismiss}'));
-  assert.ok(modal.includes('if (e.target === e.currentTarget && !closing) onBackdropClick?.();'),
-    'a click on the dim, not on the card');
+  assert.ok(modal.includes('if (e.target === e.currentTarget && !closing && !drawing) onBackdropClick?.();'),
+    'a click on the dim, not on the card, and not before the card can be seen');
 });
 
 test('"Not now" is a plain close: a strike, never a permanent flag or a skip', () => {
@@ -175,8 +175,8 @@ test('the report fires once, however many ways out are taken', () => {
 
 test('clicks pass through while the card drains away', () => {
   // Otherwise "Add to Chrome" could still be hit mid-close.
-  assert.ok(modal.includes("pointerEvents: closing ? 'none' : 'auto'"));
-  assert.ok(modal.includes("...(closing ? { pointerEvents: 'none' } : null)"), 'the dim too');
+  assert.ok(modal.includes("pointerEvents: closing || drawing ? 'none' : 'auto'"));
+  assert.ok(modal.includes("...(closing || (drawing && !answersClick) ? { pointerEvents: 'none' } : null)"), 'the dim too');
 });
 
 test('the genie is drawn by one per-frame write, straight to the DOM', () => {

@@ -60,6 +60,14 @@ export const WINDOWS_EXCEPTIONS = Object.freeze({
   0xc0000139: 'STATUS_ENTRYPOINT_NOT_FOUND',
 })
 
+/**
+ * What Crashpad writes as the exception when Chromium asks for a dump and goes
+ * on (DumpWithoutCrashing): nothing crashed. 'CPsx' on macOS, on Windows its own number.
+ */
+export const DUMP_WITHOUT_CRASH = 'dump_without_crash'
+const SIMULATED_MACOS = 0x43507378
+const SIMULATED_WINDOWS = 0x0517a7ed
+
 /** Mach exception types (macOS). */
 export const MACH_EXCEPTIONS = Object.freeze({
   1: 'EXC_BAD_ACCESS',
@@ -102,6 +110,9 @@ export const ANNOTATION_ALLOW = Object.freeze({
   'utility-sub-type': /^[A-Za-z0-9_.:-]{1,80}$/,
   natively_meeting: /^(yes|no)$/,
   natively_models: /^[a-z0-9_,.-]{0,120}$/,
+  // 2026-12-26: which models (our catalogue's ids) and the names of the last events (eventTrail.ts).
+  natively_model_ids: /^[A-Za-z0-9_,./*-]{0,400}$/,
+  natively_events: /^[a-z0-9_,]{0,600}$/,
   natively_phase: /^[a-z0-9_-]{1,40}$/,
   natively_window: /^[a-z0-9_-]{1,40}$/,
   natively_capture: /^[a-z0-9_,-]{0,60}$/,
@@ -388,7 +399,9 @@ function scanStack(mods, stack, regs) {
 const hex = (n) => `0x${BigInt(n).toString(16)}`
 
 function describeException(os, ex) {
-  if (!ex) return { exception: 'dump_without_crash', detail: null, near_null: null }
+  if (!ex || (os === OS.MACOS && ex.code === SIMULATED_MACOS) || (os === OS.WIN32_NT && ex.code === SIMULATED_WINDOWS)) {
+    return { exception: DUMP_WITHOUT_CRASH, detail: null, near_null: null }
+  }
   if (os === OS.WIN32_NT) {
     const name = WINDOWS_EXCEPTIONS[ex.code] || `code_${hex(ex.code)}`
     let detail = null

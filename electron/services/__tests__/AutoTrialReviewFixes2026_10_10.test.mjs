@@ -17,7 +17,8 @@ test('an unreadable credential store never starts a trial by itself', () => {
   // had a trial". The hook would spend an existing customer's one trial, and
   // could not switch them onto it (CredentialsManager refuses writes then).
   const hook = ipc.slice(ipc.indexOf('const autoStartTrialForMeeting = async'), ipc.indexOf('appState.autoStartTrialForMeeting ='));
-  assert.ok(hook.includes('credentialsReadable: !cm.isCredentialStoreDegraded(),'));
+  // Also a denied keychain, which refuses no write (run in TrialLeavesPaidThings2026_12_25).
+  assert.ok(hook.includes('credentialsReadable: !cm.mayLackStoredKeys(),'));
   assert.ok(hook.indexOf('credentialsReadable') < hook.indexOf("tell({ state: 'pending' })"), 'decided before the overlay is told anything');
 });
 
@@ -39,7 +40,7 @@ test('transcription is not rebuilt under an audio start-up that is still running
   // startMeeting's audio init (seconds long) is still building the captures.
   // Stopping and rebuilding them under it is the hazard endMeeting already
   // guards by waiting for the same promise.
-  const body = main.slice(main.indexOf('private async _doReconfigureSttProvider(): Promise<void> {'), main.indexOf('PR #173: Audio Recovery Handler'));
+  const body = main.slice(main.indexOf('private async _doReconfigureSttProvider('), main.indexOf('PR #173: Audio Recovery Handler'));
   const wait = body.indexOf('await this._audioInitPromise');
   assert.ok(wait !== -1, 'the rebuild waits for the start-up');
   assert.ok(wait < body.indexOf('this.systemAudioCapture?.stop()'), 'before any capture is stopped');
@@ -63,13 +64,13 @@ test('second review: the trial is live before transcription is rebuilt', () => {
   // model switch and the "trial started" broadcast must not wait behind it, or
   // a question asked in those seconds fails and the overlay says nothing.
   const flow = ipc.slice(ipc.indexOf('async function startTrialFlow('), ipc.indexOf("safeHandle('trial:status'"));
-  const rebuild = flow.indexOf('await appState.reconfigureSttProvider()');
+  const rebuild = flow.indexOf('await appState.reconfigureSttProvider(');
   assert.ok(rebuild !== -1);
   assert.ok(flow.indexOf('llmHelper.setNativelyKey(TRIAL_SENTINEL_KEY)') < rebuild, 'the model route first');
   assert.ok(flow.indexOf('syncNativelyModelRuntime()') < rebuild);
   assert.ok(flow.indexOf("win.webContents.send('trial-started'") < rebuild, 'and every window told');
   // Still awaited, so the automatic start's "settled" follows working transcription.
-  assert.match(flow, /if \(sttProviderChanged\) await appState\.reconfigureSttProvider\(\);/);
+  assert.match(flow, /if \(sttProviderChanged\) await appState\.reconfigureSttProvider\(\{ keepWithoutAudio: true \}\);/);
 });
 
 test('a refusal that is not about this device is not asked again at every meeting', () => {
@@ -89,7 +90,7 @@ test('a rebuild that outlives its meeting starts nothing and keeps nothing', () 
   // one of those waits used to be followed by fresh captures and transcription
   // being STARTED, with no meeting: an open microphone and, on a trial, voice
   // minutes billed until the next meeting.
-  const body = main.slice(main.indexOf('private async _doReconfigureSttProvider()'), main.indexOf('PR #173: Audio Recovery Handler'));
+  const body = main.slice(main.indexOf('private async _doReconfigureSttProvider('), main.indexOf('PR #173: Audio Recovery Handler'));
   assert.match(body, /const rebuildGeneration = this\._meetingGeneration;/);
   assert.match(body, /const isRebuildMeeting = \(\) => this\.isMeetingActive && this\._meetingGeneration === rebuildGeneration;/);
   const setup = body.indexOf('await this.setupSystemAudioPipeline();');

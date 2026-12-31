@@ -1,6 +1,8 @@
 import { app } from 'electron';
+import { tellSetupChanged } from '../utils/setupSignal';
 import fs from 'fs';
 import path from 'path';
+import { throughLockSync } from './outputs/atomicFile';
 
 export interface AppSettings {
     /** The Pro mode a Pro pack's provider rule switched off (2026-11-16): put
@@ -224,7 +226,8 @@ export interface AppSettings {
     /** Cohere Transcribe only: microphone and system audio share one loaded
      *  copy of the model instead of one each (audio/whisper/cohere/
      *  sharedWorker.ts). About half the memory; while both channels speak at
-     *  once the second transcript comes later. Off by default. */
+     *  once the second transcript comes later. Unset: on for Nano, off for
+     *  the 2B model. */
     localCohereSharedWorker?: boolean;
     /** Tell apart people sharing the microphone (a room): diarize the mic
      *  channel and split its voices at save (meeting/roomSpeakers.ts). Off by
@@ -490,6 +493,7 @@ export class SettingsManager {
     }
 
     public get<K extends keyof AppSettings>(key: K): AppSettings[K] {
+        if (this.settingsUnreadable) this.readAgain();
         return this.settings[key];
     }
 
@@ -505,6 +509,7 @@ export class SettingsManager {
      * was unchanged, so the setting silently reverted on restart.
      */
     public set<K extends keyof AppSettings>(key: K, value: AppSettings[K]): boolean {
+        if (this.settingsUnreadable) this.readAgain();
         // R-15: when the store is degraded, saveSettings() refuses. Mutating
         // in-memory first left the process believing the write succeeded while
         // disk still held the old value — and roughly fifteen IPC handlers report
@@ -689,7 +694,7 @@ export class SettingsManager {
         try {
             this.freshInstall = !fs.existsSync(this.settingsPath);
             if (!this.freshInstall) {
-                const data = fs.readFileSync(this.settingsPath, 'utf8');
+                const data = throughLockSync(() => fs.readFileSync(this.settingsPath, 'utf8'));
                 try {
                     const parsed = JSON.parse(data);
                     // Minimal validation to ensure it's an object before assigning
@@ -720,8 +725,7 @@ export class SettingsManager {
             // object. (A genuinely absent file is handled by the existsSync
             // branch above and stays writable, so first-run is unaffected.)
             console.error('[SettingsManager] Failed to read settings file; continuing READ-ONLY for this session:', e);
-            this.settings = {};
-            this.settingsUnreadable = true;
+            this.continueUnread();
         }
         this.turnAmbientChatOffOnce();
     }
@@ -772,6 +776,38 @@ export class SettingsManager {
     }
 
     /**
+     * Until the file can be read the app runs on defaults, but for one: the file
+     * may say that usage statistics are off, so nothing is counted or sent.
+     * (Never saved: every write is refused.)
+     */
+    private continueUnread(): void {
+        this.settings = { telemetryEnabled: false };
+        this.settingsUnreadable = true;
+        this.readAgainAt = Date.now() + 1000;
+    }
+
+    private readAgainAt = 0;
+    /**
+     * A file held by a virus scanner or a backup for a moment at the start is
+     * free soon after. Looked at once a second, because the defaults allow what
+     * the user may have switched off: the meeting, the files and the résumé went
+     * to the cloud for the whole session (2026-12-25).
+     */
+    private readAgain(): void {
+        if (Date.now() < this.readAgainAt) return;
+        this.readAgainAt = Date.now() + 1000;
+        try {
+            const parsed = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8'));
+            if (typeof parsed !== 'object' || parsed === null) return;
+            this.settings = parsed;
+            this.settingsUnreadable = false;
+        } catch { return; }
+        console.log('[SettingsManager] settings.json can be read again; the saved settings are in use');
+        this.migrateLegacySettings();
+        this.turnAmbientChatOffOnce();
+    }
+
+    /**
      * R-15: a file that cannot be PARSED will never parse — the content is
      * deterministic — so refusing writes for "this session" actually refused them
      * on every launch, forever, with no recovery path (isDegraded() had no
@@ -802,7 +838,7 @@ export class SettingsManager {
                 cause,
             );
         } catch (renameErr) {
-            this.settingsUnreadable = true;
+            this.continueUnread();
             console.error(
                 '[SettingsManager] settings.json could not be parsed AND could not be quarantined; '
                 + 'continuing READ-ONLY so the existing file is not overwritten. Parse cause:',
@@ -831,7 +867,8 @@ export class SettingsManager {
             } finally {
                 fs.closeSync(fd);
             }
-            fs.renameSync(tmpPath, this.settingsPath);
+            throughLockSync(() => fs.renameSync(tmpPath, this.settingsPath));
+            tellSetupChanged();
             return true;
         } catch (e) {
             console.error('[SettingsManager] Failed to save settings:', e);

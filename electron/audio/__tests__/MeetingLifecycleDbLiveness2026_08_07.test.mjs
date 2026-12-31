@@ -28,6 +28,7 @@
 // handlers, and removes both. It never touches the DatabaseManager singleton —
 // closing shared state from a test poisons every file that runs after it.
 
+import './_noNetwork.mjs';   // nothing here leaves the computer
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';

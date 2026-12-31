@@ -51,4 +51,25 @@ export class AudioDevices {
             return [];
         }
     }
+
+    /**
+     * The same lists for a window that asks, made on a worker thread. macOS: every device
+     * is asked, and one that is slow to answer held the app for 10 to 12 s each time
+     * Settings opened. Windows: the first one after a start loads Windows' audio system and
+     * held the whole app for 65-92 ms (both 2026-12-29). Whenever that fails: as above.
+     */
+    public static async list(
+        kind: 'input' | 'output',
+        platform: NodeJS.Platform = process.platform,
+        native: { listDevices?: (outputs: boolean) => Promise<AudioDevice[]> } | null = NativeModule,
+    ): Promise<AudioDevice[]> {
+        if ((platform === 'darwin' || platform === 'win32') && typeof native?.listDevices === 'function') {
+            try {
+                return filterSelectableDevices(await native.listDevices(kind === 'output'));
+            } catch (e) {
+                console.warn(`[AudioDevices] The ${kind} list failed on the worker thread, asking again:`, e);
+            }
+        }
+        return kind === 'output' ? AudioDevices.getOutputDevices() : AudioDevices.getInputDevices();
+    }
 }

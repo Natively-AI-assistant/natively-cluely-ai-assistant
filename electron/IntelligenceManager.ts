@@ -286,6 +286,11 @@ export class IntelligenceManager extends EventEmitter {
         return this.engine.cancelAutomaticAnswer(reason);
     }
 
+    /** The Stop key: end the running answer, keep the session. See IntelligenceEngine.stopRunningAnswer. */
+    stopRunningAnswer(): number {
+        return this.engine.stopRunningAnswer();
+    }
+
     /** Auto Answer V3 offer card: register an externally built action so accept/dismiss IPC resolves it. */
     registerDynamicAction(action: import('./services/dynamic-actions/DynamicAction').DynamicAction): void {
         this.engine.registerDynamicAction(action);
@@ -496,6 +501,11 @@ export class IntelligenceManager extends EventEmitter {
     /** Called with the meeting id each time a meeting's notes are saved or regenerated. */
     setMeetingNotesSavedListener(listener: ((meetingId: string) => void) | null): void {
         this.persistence.setNotesSavedListener(listener);
+    }
+
+    /** Called with the meeting id each time recovery wrote a meeting that never had a Stop. */
+    setMeetingRecoveredListener(listener: ((meetingId: string) => void) | null): void {
+        this.persistence.setRecoveredListener(listener);
     }
 
     /** Regenerate V3 notes for a saved meeting (optionally with a different mode/tone). */

@@ -1,4 +1,6 @@
 export const MEMORY_HIGH_MB: number;
+export const MEMORY_STEPS_MB: readonly number[];
+export function breakdownFromMetrics(metrics: unknown): Record<string, number>;
 
 export interface ResourceSummaryProps {
   mem_peak_mb?: number;
@@ -6,10 +8,13 @@ export interface ResourceSummaryProps {
   cpu_peak_pct?: number;
   cpu_mean_pct?: number;
   samples: number;
+  computer_cpu_peak_pct?: number;
+  computer_cpu_mean_pct?: number;
+  ram_free_min_gb?: number;
 }
 
 export function createResourceSummary(): {
-  add(sample: { memMb: number; cpuPct: number } | null | undefined): void;
+  add(sample: { memMb: number; cpuPct: number; detail?: () => Record<string, unknown>; computer?: { cpuPct?: number; freeGb?: number } } | null | undefined): void;
   summary(): ResourceSummaryProps;
 };
 
@@ -24,5 +29,8 @@ export interface ResourceMonitor {
 
 export function createResourceMonitor(deps: {
   emit: (name: 'resource_summary' | 'memory_high', props: Record<string, unknown>) => void;
-  memoryHighMb?: number;
+  about?: () => Record<string, unknown>;
+  onHigh?: () => Record<string, unknown>;
+  computer?: () => { cpuPct?: number; freeGb?: number };
+  steps?: readonly number[];
 }): ResourceMonitor;

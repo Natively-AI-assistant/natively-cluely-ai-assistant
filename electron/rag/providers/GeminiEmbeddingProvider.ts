@@ -30,11 +30,8 @@ const MAX_BATCH_REQUESTS = 100;
 // Per-key cooldown after a 429 so a rate-limited key is skipped until its window
 // likely resets, instead of being hammered. Mirrors the backend's key-pool cooldown.
 const KEY_COOLDOWN_MS = Number(process.env.NATIVELY_GEMINI_EMBED_COOLDOWN_MS) || 60_000;
-// When ALL keys are cooling, wait at most this long for the soonest to free up
-// before giving up (so a re-index drains rather than hard-failing on a transient
-// full-pool rate-limit). The per-minute Gemini window is ~60s, so the default
-// budget must exceed that or an all-keys-hot pool never drains — set to 75s.
-// Bounded so a persistent multi-minute outage still eventually degrades gracefully.
+// The check at startup waits this long at most for the soonest key when ALL are
+// cooling. The per-minute Gemini window is ~60s, so it must exceed that.
 const MAX_COOLDOWN_WAIT_MS = Number(process.env.NATIVELY_GEMINI_EMBED_MAX_WAIT_MS) || 75_000;
 
 export class GeminiEmbeddingProvider implements IEmbeddingProvider {
@@ -48,6 +45,7 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
   private readonly apiKeys: string[];
   private readonly coolingUntil: number[]; // epoch ms; 0 = healthy
   private readonly authDead: boolean[];
+  private refusedKey: Error | null = null;
   private keyCursor = 0;
 
   constructor(
@@ -150,32 +148,28 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
     });
   }
 
+  /** Every key is resting: how long the soonest still does, for a caller that knows how long it can wait. */
+  private allResting(method: string): Error {
+    const ms = this.msUntilSoonestHealthy();
+    return Object.assign(new Error(`Gemini v2 ${method} 429: all ${this.apiKeys.length} keys rate-limited; soonest free in ${ms}ms`), {
+      status: 429,
+      provider: this.name,
+      retryAfter: Math.ceil(ms / 1000),
+    });
+  }
+
   /**
    * POST to a Gemini embedding endpoint, rotating across the key pool. On a 429 for
-   * one key, mark it cooling and try the next healthy key. If ALL keys are cooling,
-   * wait (bounded) for the soonest to free up, then retry. Non-429 errors propagate
-   * (the caller's serial-backoff handles transient 503s). Returns the parsed JSON.
+   * one key, mark it cooling and try the next healthy key. With all keys cooling it
+   * says so at once. It waited here for a minute, and the pipeline gives a call 30 s:
+   * a document on a key with a small quota was sent again and again and never got
+   * its vectors (2026-12-26). Other errors propagate. Returns the parsed JSON.
    */
   private async postWithKeyRotation(method: 'embedContent' | 'batchEmbedContents', body: unknown): Promise<any> {
     const url = this.url(method);
-    let waitedForCooldown = false;
-    // Bounded attempts: at most one pass per key, plus one post-wait pass.
-    const maxAttempts = this.apiKeys.length + 1;
-    let lastErr: Error | null = null;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      let idx = this.pickHealthyKeyIndex();
-      if (idx === null) {
-        // All keys cooling. Wait once for the soonest, if within budget.
-        const wait = this.msUntilSoonestHealthy();
-        if (waitedForCooldown || wait <= 0 || wait > MAX_COOLDOWN_WAIT_MS) {
-          throw lastErr || new Error(`Gemini v2 ${method}: all ${this.apiKeys.length} keys rate-limited (429); soonest free in ${wait}ms > budget ${MAX_COOLDOWN_WAIT_MS}ms`);
-        }
-        console.warn(`[GeminiEmbeddingProvider] all keys cooling — waiting ${wait}ms for the soonest to free up`);
-        await new Promise((r) => setTimeout(r, wait + 50));
-        waitedForCooldown = true;
-        idx = this.pickHealthyKeyIndex();
-        if (idx === null) throw lastErr || new Error(`Gemini v2 ${method}: all keys still cooling after wait`);
-      }
+    for (let attempt = 0; attempt < this.apiKeys.length; attempt++) {
+      const idx = this.pickHealthyKeyIndex();
+      if (idx === null) break;
       let res: Response;
       try {
         res = await fetch(url, { method: 'POST', headers: this.headersFor(idx), body: JSON.stringify(body) });
@@ -188,13 +182,12 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
         // cooldown matches the actual per-minute window instead of a fixed guess.
         const bodyText = await res.text().catch(() => '');
         this.markCooling(idx, this.parseRetryDelayMs(bodyText));
-        lastErr = new Error(`Gemini v2 ${method} 429 on key #${idx}`);
         continue; // try next healthy key
       }
       if (!res.ok) {
         const bodyText = await res.text().catch(() => '');
         if (this.isPermanentAuthFailure(res.status, bodyText)) {
-          lastErr = this.markAuthDead(idx, method, res.status, bodyText);
+          this.refusedKey = this.markAuthDead(idx, method, res.status, bodyText);
           continue;
         }
         throw Object.assign(new Error(`Gemini v2 ${method} failed: ${res.status} ${res.statusText} ${bodyText}`), {
@@ -204,11 +197,20 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
       }
       return res.json();
     }
-    throw lastErr || new Error(`Gemini v2 ${method}: exhausted key rotation`);
+    // A key that only rests can still do it; with refused keys alone there is nothing to wait for.
+    throw this.authDead.every(Boolean) && this.refusedKey ? this.refusedKey : this.allResting(method);
   }
 
   async isAvailable(): Promise<boolean> {
-    try { await this.embed('test'); return true; } catch (error: any) {
+    try {
+      await this.embed('test').catch(async (error: any) => {
+        const waitMs = this.msUntilSoonestHealthy();
+        if (error?.status !== 429 || waitMs > MAX_COOLDOWN_WAIT_MS) throw error;
+        await new Promise((r) => setTimeout(r, waitMs + 50));
+        await this.embed('test');
+      });
+      return true;
+    } catch (error: any) {
       if (error?.permanentAuthFailure) throw error;
       // Say why — see probeError.ts.
       console.warn(`[GeminiEmbeddingProvider] availability probe failed: ${describeProbeError(error)}`);
@@ -259,6 +261,10 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
     const data = await this.postWithKeyRotation('embedContent', {
       content: { parts: [{ text: formatted }] },
       outputDimensionality: this.dimensions,
+    }).catch((e: any) => {
+      // Somebody waits for the answer, and not for a minute: tried again shortly, then searched by words.
+      if (e?.status === 429) delete e.retryAfter;
+      throw e;
     });
     return this.validateVector(data?.embedding?.values, 'embedQuery');
   }
@@ -279,14 +285,14 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
       }));
       let data: any;
       try {
-        // Key-rotating POST: a 429 rotates to the next healthy key (and waits for a
-        // cooldown if the whole pool is hot) BEFORE we drop to the slower serial path.
+        // Key-rotating POST: a 429 rotates to the next healthy key.
         data = await this.postWithKeyRotation('batchEmbedContents', { requests });
       } catch (e: any) {
-        // Only after key rotation is exhausted (or a non-429 error) do we fall back
-        // to serial single-embed, which preserves order and survives a partial
+        // One by one asks the same resting keys a hundred times.
+        if (e?.status === 429) throw e;
+        // Any other error: serial single-embed preserves order and survives a partial
         // batch-endpoint outage (re-index must be error-tolerant).
-        console.warn(`[GeminiEmbeddingProvider] batchEmbedContents failed for batch ${start}-${start + batch.length - 1} after key rotation: ${e?.message || e}. Falling back to serial.`);
+        console.warn(`[GeminiEmbeddingProvider] batchEmbedContents failed for batch ${start}-${start + batch.length - 1}: ${e?.message || e}. Falling back to serial.`);
         out.push(...await this.embedSerial(batch, opts));
         continue;
       }
@@ -304,12 +310,8 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
     return out;
   }
 
-  // Serial fallback for the batch endpoint. The batch path only reaches here
-  // AFTER a batch failure (often a 429), so firing 100 un-throttled single-doc
-  // embeds would hammer an already rate-limited endpoint and exhaust quota even
-  // faster (LOW #6). Each embed retries on 429/503 with capped exponential
-  // backoff so a transient rate-limit drains instead of cascading into hard
-  // failures across the whole sub-batch.
+  // Serial fallback for the batch endpoint, after it failed for another reason than a
+  // rate limit. Each embed retries on a 503 with capped exponential backoff (LOW #6).
   private async embedSerial(texts: string[], opts: EmbedOptions): Promise<number[][]> {
     const out: number[][] = [];
     for (const t of texts) out.push(await this.embedWithBackoff(t, opts));
@@ -324,7 +326,7 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
         return await this.embed(text, opts);
       } catch (e: any) {
         const msg = String(e?.message || e);
-        const isTransient = / 429 | 503 |RESOURCE_EXHAUSTED|UNAVAILABLE/.test(msg) || /\b(429|503)\b/.test(msg);
+        const isTransient = e?.status !== 429 && /\b503\b|UNAVAILABLE/.test(msg);
         if (!isTransient || attempt >= maxRetries) throw e;
         // 0.5s, 1s, 2s, 4s — bounded so the serial drain can't stall the
         // whole re-index for minutes on a persistent outage.

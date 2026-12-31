@@ -39,13 +39,13 @@ test('every string has a row in every language', () => {
 });
 
 test('the strings already translated elsewhere really are, in every language', () => {
-  const dict = ['i18n.tsx', 'i18n.ru.generated2.ts', 'i18n.zh.generated.ts', 'i18n.ja.generated.ts', 'i18n.es.generated.ts']
+  const dict = ['i18n.tables.ts', 'i18n.ru.generated2.ts', 'i18n.zh.generated.ts', 'i18n.ja.generated.ts', 'i18n.es.generated.ts']
     .map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
   for (const s of ALREADY) assert.ok(new RegExp(`['"]${s}['"]\\s*:`).test(dict), s);
 });
 
 test('the tables are part of the app dictionary', () => {
-  const dict = fs.readFileSync(path.join(SRC, 'i18n.tsx'), 'utf8');
+  const dict = fs.readFileSync(path.join(SRC, 'i18n.tables.ts'), 'utf8');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.ok(dict.includes(`...PURCHASE_REASON_${lang},`), lang);
 });
 

@@ -19,9 +19,14 @@
 //
 // Entry flags: `expected: true` marks every event of that name; `relay: false`
 // keeps the event in the local log only; `routine: true` marks a high-volume
-// event, which the relay limits per day and drops first (desktopRelayCore.mjs).
+// event, which the relay limits per day and drops first (desktopRelayCore.mjs);
+// `computer: true` puts the catalogue's `computer_fields` on the event (which
+// computer: diagnostics/computerCore.mjs), and `ram_share_of` names its field in
+// MB that ram_share_pct sets against the memory installed. A caller cannot set them.
 //
 // Pure: no electron, no fs. Never throws: telemetry must not break a caller.
+
+import { ramShare } from '../../diagnostics/computerCore.mjs'
 
 const LIST_MAX = 20
 
@@ -104,16 +109,26 @@ export function filterByCatalogue(event, catalogue) {
   }
 }
 
+/** The computer's fields for an event whose entry asks for them, each as `computer_fields` allows it. */
+function computerProps(entry, props, catalogue, computer) {
+  if (entry?.computer !== true || !computer) return {}
+  const specs = plainProps(catalogue?.computer_fields)
+  const all = { ...computer.fields, ram_share_pct: entry.ram_share_of ? ramShare(props[entry.ram_share_of], computer.totalMem) : undefined }
+  return Object.fromEntries(Object.entries(all).filter(([k, v]) => v !== undefined && fit(v, specs[k]) !== undefined))
+}
+
 /**
  * What TelemetryService needs for one event: the filtered event (with
- * `expected: true` added when the entry says so), whether the name is known,
- * and whether it may leave the machine (`relay: false` keeps it local).
+ * `expected: true` added when the entry says so, and the computer when it asks
+ * for it), whether the name is known, and whether it may leave the machine
+ * (`relay: false` keeps it local). `computer`: diagnostics/computer.ts thisComputer().
  */
-export function routeByCatalogue(event, catalogue) {
+export function routeByCatalogue(event, catalogue, computer) {
   try {
     const { event: filtered, droppedFields } = filterByCatalogue(event, catalogue)
     const entry = catalogueEntry(filtered.name, catalogue)
     if (entry && entry.expected === true) filtered.properties.expected = true
+    Object.assign(filtered.properties, computerProps(entry, filtered.properties, catalogue, computer))
     return { event: filtered, droppedFields, known: Boolean(entry), relay: !(entry && entry.relay === false), routine: Boolean(entry && entry.routine === true) }
   } catch {
     return { event: { name: '', properties: { uncatalogued: true } }, droppedFields: [], known: false, relay: true, routine: false }

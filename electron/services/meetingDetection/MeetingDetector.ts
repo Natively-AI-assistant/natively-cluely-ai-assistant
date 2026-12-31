@@ -8,16 +8,21 @@
  * longer); it is announced once, and only announced again after it
  * has been gone for `rearmMs` (a new call). While a Natively meeting runs,
  * whatever call is on counts as handled, so stopping Natively mid-call doesn't
- * prompt for that same call.
+ * prompt for that same call; a call already over when Natively's meeting ends
+ * is forgotten unless it is back at once, so the next one is announced however
+ * soon it starts.
  *
  * Timers and clock are injected for the tests; polling runs only while enabled.
  */
 import { detectMeeting, type DetectInput, type Detection } from './detectMeeting';
+import { appOfProcess } from './meetingApps';
 
 export interface MeetingDetectorDeps {
     /** Everything detectMeeting needs, read fresh on each poll. */
     read: () => DetectInput;
     isMeetingActive: () => boolean;
+    /** The user is muted in the meeting app: some let go of the microphone for it, and the call goes on. */
+    muted?: () => boolean;
     onDetected: (detection: Detection) => void;
     /**
      * An announced call is no longer seen (once, until it is seen again),
@@ -57,9 +62,17 @@ interface CallRecord {
     firstSeen: number;
     lastSeen: number;
     announced: boolean;
+    /** Not seen when Natively's meeting ended: over, unless it is back within BLIP_MS. */
+    over?: boolean;
     goneReported?: boolean;
     via?: Detection['via'];
+    /** Detection.call, and when its window was last seen (`lastSeen` goes on while the browser keeps the microphone). */
+    call?: string;
+    shownAt?: number;
 }
+
+/** Changing the microphone in a call lets go of it for a few polls. Nobody leaves a call, presses Stop and joins the next one in that time. */
+const BLIP_MS = 8_000;
 
 export class MeetingDetector {
     private readonly pollMs: number;
@@ -77,6 +90,9 @@ export class MeetingDetector {
     private hadMicList = false;
     /** Reads skipped in a row as failed. */
     private skippedReads = 0;
+    /** At the last poll: a Natively meeting ran, and the user was muted in it. */
+    private wasActive = false;
+    private wasMuted = false;
 
     constructor(private readonly deps: MeetingDetectorDeps, options: MeetingDetectorOptions = {}) {
         this.pollMs = options.pollMs ?? 2_000;
@@ -99,6 +115,7 @@ export class MeetingDetector {
             this.calls.clear();
             this.hadMicList = false;
             this.skippedReads = 0;
+            this.wasActive = this.wasMuted = false;
         }
     }
 
@@ -126,7 +143,17 @@ export class MeetingDetector {
             const input = this.deps.read();
             if (input.micUsers !== null) this.hadMicList = true;
             else if (this.hadMicList) failed = true;
-            if (!failed) detection = detectMeeting(input);
+            if (!failed) {
+                detection = detectMeeting(input);
+                // A call known by its window's title is still on behind another tab: its
+                // browser keeps the microphone. Taken as over after a minute, it was
+                // offered again when the tab came back, or started by itself, after the
+                // user had said Not now or pressed Stop (2026-12-25).
+                for (const p of input.micUsers ?? []) {
+                    const inBrowser = `browser:${appOfProcess(input.platform, p)?.name}:`;
+                    for (const [id, call] of this.calls) if (call.announced && !call.over && id.startsWith(inBrowser)) call.lastSeen = now;
+                }
+            }
         } catch (err) {
             console.warn('[MeetingDetector] reading the signals failed:', (err as Error)?.message);
             failed = true;
@@ -145,14 +172,20 @@ export class MeetingDetector {
             this.skippedReads = 0;
         }
         if (detection) {
-            const known = this.calls.get(detection.id);
+            let known = this.calls.get(detection.id);
+            if (known?.over && now - known.lastSeen > BLIP_MS) known = undefined;
+            // Away for a while and back as another one: the next call, though something else in the browser
+            // kept the microphone in between. It was never offered (2026-12-26).
+            if (known?.call && detection.call && known.call !== detection.call && known.shownAt! < this.lastTickAt) known = undefined;
             // Missed at least one poll (or reported gone) and back: a withdrawn
             // offer for it may come back (wireMeetingDetection).
             const back = !!known && known.announced && (known.goneReported === true || known.lastSeen < this.lastTickAt);
             const call = known ?? { firstSeen: now, lastSeen: now, announced: false };
             call.lastSeen = now;
-            call.goneReported = false;
+            call.over = call.goneReported = false;
             call.via = detection.via;
+            call.call = detection.call ?? call.call;
+            call.shownAt = now;
             this.calls.set(detection.id, call);
             if (back) {
                 try { this.deps.onBack?.(detection.id); } catch (err) { console.warn('[MeetingDetector] onBack failed:', (err as Error)?.message); }
@@ -168,6 +201,16 @@ export class MeetingDetector {
                 }
             }
         }
+        const active = this.deps.isMeetingActive();
+        if (this.wasActive && !active && !this.wasMuted) {
+            const over = [...this.calls.values()].filter((c) => c.lastSeen < now).map((c) => c.lastSeen);
+            for (const [id, c] of this.calls) {
+                if (c.lastSeen < now) c.over = true;
+                else if (over.some((at) => c.firstSeen > at)) this.calls.delete(id);
+            }
+        }
+        this.wasActive = active;
+        this.wasMuted = active && this.deps.muted?.() === true;
         this.lastTickAt = now;
         for (const [id, call] of this.calls) {
             // An announced call missing from this poll: whoever waits on it

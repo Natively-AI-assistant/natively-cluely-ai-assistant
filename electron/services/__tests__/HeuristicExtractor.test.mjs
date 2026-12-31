@@ -428,3 +428,20 @@ describe('heuristicResumeExtract — projects section robustness', () => {
   });
 });
 });
+
+// "2021-2026" has nine characters of digits and dashes, which was all a phone number needed: a résumé without a
+// number got its years as one, and with years above the number the real one was lost (2026-12-27).
+describe('phone number: never the years or dates of a résumé', () => {
+  const phone = (text) => heuristicResumeExtract(`Alex Doe\n${text}`).identity.phone;
+  for (const text of ['Engineer, Acme 2021-2026', '2019 - 2021\n2015 - 2018', '01/2019 03.2020 - 04.2021', '2021-05-14', 'Acme (2021) 2023', 'T-Mobile 2019 - 2021', 'T-Mobile: 2019 - 2021', 'Course in graph 2019 - 2021', '2018 - 2020 - 2022']) {
+    test(`none in ${JSON.stringify(text)}`, () => assert.equal(phone(text), ''));
+  }
+  for (const [text, want] of [
+    ['2018-2020\n+1 (415) 555-0100', '+1 (415) 555-0100'], ['2018 - 2020\n2020 - 2024\nPhone: 415-555-0100', '415-555-0100'],
+    ['+47 2012 2034', '+47 2012 2034'], ['020 2012 2034', '020 2012 2034'], ['Tel: 2012 2034', '2012 2034'], ['Mobile: 2012-2034', '2012-2034'], ['tel 2012 2034', '2012 2034'],
+    ...['Telephone:', 'Telefon:', 'Phone number:', 'Tel. no.:', 'T:'].map((l) => [`${l} 2012 2034`, '2012 2034']), ['(11) 2012-2034', '11) 2012-2034'],
+    ['2018 - 2020\n415-555-0100', '415-555-0100'], ['Phone: 415-555-0100\n2018 - 2020\n2015 - 2018', '415-555-0100'], ['415-555-0100\r\n2018 - 2020', '415-555-0100'],
+    ['Phone: +49 170\n1234567 89', '+49 170\n1234567 89'],
+    ['415.555.0100', '415.555.0100'], ['98765 43210', '98765 43210'], ['+91 98765-43210 | Pune', '+91 98765-43210'],
+  ]) test(`${want} in ${JSON.stringify(text)}`, () => assert.equal(phone(text), want));
+});

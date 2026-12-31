@@ -145,3 +145,90 @@ export function withoutUnsaidCommitments(conversation: string | undefined): stri
   }
   return changed ? lines.join('\n') : conversation;
 }
+
+/** Nothing in these words is an answer: "okay, one moment", "um, right". */
+const FILLER_WORDS = new Set(['um', 'uh', 'hmm', 'mhm', 'okay', 'ok', 'right', 'well', 'sure', 'yeah', 'yes', 'yep', 'one', 'a', 'moment', 'second', 'sec', 'let', 'me', 'see', 'so', 'hold', 'on', 'just', 'thanks', 'thank', 'you', 'sorry', 'good', 'question', 'oh', 'ah', 'and', 'hang', 'please']);
+const SPOKEN_MAX_CHARS = 300;
+
+/**
+ * WHAT THE USER REALLY SAID OUTRANKS THE SUGGESTION (2026-12-30, the owner's decision: "listen for the answer he's
+ * saying and take that in the context for next answers"). The history lists the speech first and the app's suggestions
+ * after it, so the last thing the model read about a question was the line the user did NOT say. On a support call the
+ * user said "I will make an exception for you, a new one goes out by express today"; "So what happens now?" was then
+ * answered from the suggestion ("repairs take 10 working days"), 2 of 2. With their words repeated under the suggestion:
+ * 0 of 2, and every other follow-up of twelve calls came out right.
+ *
+ * Added only under a suggestion for a question heard in the meeting, and only when the user answered it in other words.
+ * The suggestion itself stays, so "that one" still resolves. For the request of a heard question only: a typed "what did
+ * you suggest I say?" is answered from the suggestions. NATIVELY_SPOKEN_ANSWERS=0 turns it off.
+ */
+export function withSpokenAnswers(conversation: string | undefined): string | undefined {
+  return readSpokenAnswers(conversation).text;
+}
+
+/** The user's own answers to questions the app had suggested something else for, oldest first, as they said them. */
+export function spokenAnswers(conversation: string | undefined): string[] {
+  return readSpokenAnswers(conversation).said;
+}
+
+type SpeechLine = { who: string; text: string };
+const speechLines = (conversation: string): SpeechLine[] => conversation.split('\n').flatMap((line) => { const m = SPEECH_RE.exec(line); return m ? [{ who: m[1], text: m[2].trim() }] : []; });
+/** What the user said between this question and the next thing the other side asked or told them. */
+function saidTo(speech: readonly SpeechLine[], question: string): string {
+  const q = norm(question);
+  let at = -1;
+  if (q) speech.forEach((s, i) => { if (s.who !== 'ME' && (norm(s.text) === q || (q.length >= 12 && norm(s.text).endsWith(q)))) at = i; });
+  if (at < 0) return '';
+  const mine: string[] = [];
+  for (const s of speech.slice(at + 1)) {
+    if (s.who === 'ME') { mine.push(s.text); continue; }
+    // "Okay.", "I see." in the middle of the user's answer does not end it.
+    if (s.text.includes('?') || norm(s.text).split(' ').length > 3) break;
+  }
+  return mine.join(' ').trim();
+}
+/** Nothing said yet ("well, let me see"), or only what was suggested. */
+const saysNothingNew = (said: string, suggestion: string): { nothing: boolean; same: boolean } => {
+  const spoken = norm(said).split(' ').filter(Boolean);
+  const suggested = new Set(norm(suggestion).split(' '));
+  return { nothing: !spoken.length || spoken.every((w) => FILLER_WORDS.has(w)), same: spoken.filter((w) => suggested.has(w)).length / Math.max(1, spoken.length) >= 0.7 };
+};
+
+/** The user's own answer to `question` when it was not what the app had suggested, cut to `max` characters; else ''. */
+export function answeredAloud(conversation: string | undefined, question: string | undefined, suggestion: string, max: number): string {
+  if (!conversation || !question || process.env.NATIVELY_SPOKEN_ANSWERS === '0') return '';
+  const said = saidTo(speechLines(conversation), question);
+  const { nothing, same } = saysNothingNew(said, suggestion);
+  return nothing || same ? '' : said.length > max ? `${said.slice(0, max).trimEnd()}...` : said;
+}
+
+function readSpokenAnswers(conversation: string | undefined): { text: string | undefined; said: string[] } {
+  const all: string[] = [];
+  const unchanged = { text: conversation, said: all };
+  if (!conversation || process.env.NATIVELY_SPOKEN_ANSWERS === '0') return unchanged;
+  if (!/^Assistant:/m.test(conversation) || !/^\[ME\]:/m.test(conversation)) return unchanged;
+  const lines = conversation.split('\n');
+  const speech = speechLines(conversation);
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    out.push(lines[i]);
+    const heard = HEARD_RE.exec(lines[i]);
+    if (!heard || !lines[i + 1]?.startsWith('Assistant:')) continue;
+    let end = i + 2;
+    while (end < lines.length && !BLOCK_START_RE.test(lines[end])) end += 1;
+    const block = lines.slice(i + 1, end);
+    i = end - 1;
+    const said = saidTo(speech, heard[1]);
+    const { nothing, same } = saysNothingNew(said, block.join(' '));
+    const options = /^Assistant:\s*\*\*[^*\n]{2,120}:\*\*/.test(block[0]) && block.slice(1).some((l) => /^\s*\*\*[^*\n]{2,120}:\*\*/.test(l));
+    if (nothing || (same && !options)) { out.push(...block); continue; }
+    let tail = block.length;
+    while (tail > 1 && !block[tail - 1].trim()) tail -= 1;
+    const quote = said.length > SPOKEN_MAX_CHARS ? `${said.slice(0, SPOKEN_MAX_CHARS).trimEnd()}...` : said;
+    out.push(...block.slice(0, tail), options
+      ? `Of these, the user said aloud, and this is what holds from here on: "${quote}"`
+      : `The user did not say that line. They answered aloud, and this is what holds from here on: "${quote}"`, ...block.slice(tail));
+    all.push(quote);
+  }
+  return all.length ? { text: out.join('\n'), said: all } : unchanged;
+}

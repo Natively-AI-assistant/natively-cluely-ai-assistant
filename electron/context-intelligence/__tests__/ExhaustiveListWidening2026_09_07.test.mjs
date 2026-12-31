@@ -174,7 +174,7 @@ describe('the widening reaches the hybrid retriever (source assertions)', () => 
   test('ModeContextRetriever forwards rerankPoolMultiplier; ModeHybridRetriever widens the pool with a 2× ceiling', () => {
     assert.match(src('electron/services/ModeContextRetriever.ts'), /rerankPoolMultiplier: options\.rerankPoolMultiplier,/);
     const h = src('electron/services/modes/ModeHybridRetriever.ts');
-    assert.match(h, /this\.maybeRerankCandidates\(queryText, candidates, rerankPoolMultiplier\)/);
+    assert.match(h, /this\.maybeRerankCandidates\(queryText, candidates, rerankPoolMultiplier, \(\) => waitedFor\)/);
     assert.match(h, /Math\.min\(2 \* RERANK_CANDIDATE_POOL, resolveRerankPoolSize\(\) \* mult\)/);
   });
 });

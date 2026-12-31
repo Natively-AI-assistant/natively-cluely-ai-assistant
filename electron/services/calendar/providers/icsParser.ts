@@ -20,8 +20,8 @@
  * A rule it cannot read (FREQ=HOURLY, BYYEARDAY, BYWEEKNO) keeps the first
  * occurrence only rather than guessing the rest.
  *
- * Pure: no Electron, no I/O. Bounded: at most MAX_VEVENTS events and
- * MAX_RULE_STEPS rule periods per series.
+ * Pure: no Electron, no I/O. Bounded: at most MAX_VEVENTS events (single ones
+ * already over are not counted) and MAX_RULE_STEPS rule periods per series.
  */
 import { cleanEventDescription } from '../calendarSessionMatch';
 import type { CalendarAttendee, CalendarEvent } from './types';
@@ -135,6 +135,8 @@ interface Observance {
     startNaive: number;
     rule: RRule | null;
     rdates: number[];
+    /** onsetsAround's answers, by calendar year. */
+    onsets: Map<number, number[]>;
 }
 interface VTimezoneRules {
     observances: Observance[];
@@ -187,20 +189,33 @@ function parseTime(value: string, params: Record<string, string>, ctx: ParseCont
     return { kind: 'floating', naive: stamp.naive };
 }
 
+/**
+ * An observance's onsets in `year` and the 400 days before it, which hold the
+ * latest one before any time in that year. Kept per year: Outlook starts these
+ * rules in 1601, and walking up from there for each time of each event took
+ * seconds of the main thread for a calendar of a few hundred.
+ */
+function onsetsAround(o: Observance, year: number): number[] {
+    if (!o.rule) return [o.startNaive];
+    const known = o.onsets.get(year);
+    if (known) return known;
+    // A retired rule (the US before 2007) ends at its UNTIL; its last onset stays in force.
+    const untilNaive = o.rule.until ? parseStamp(o.rule.until)?.naive ?? null : null;
+    const onsets = expandRule(o.rule, o.startNaive, {
+        windowStart: Math.min(Date.UTC(year, 0, 1), untilNaive ?? Infinity) - 400 * DAY_MS,
+        windowEnd: Date.UTC(year + 1, 0, 1),
+        untilNaive,
+    });
+    o.onsets.set(year, onsets);
+    return onsets;
+}
+
 /** The offset VTIMEZONE rules give at a wall time: the observance whose latest onset is at or before it. */
 function rulesOffsetAt(rules: VTimezoneRules, naive: number): number {
+    const year = new Date(naive).getUTCFullYear();
     let best: { onset: number; offset: number } | null = null;
     for (const o of rules.observances) {
-        const onsets = o.rule
-            ? expandRule(o.rule, o.startNaive, {
-                windowStart: naive - 400 * DAY_MS,
-                windowEnd: naive,
-                // A retired rule (the US before 2007) ends at its UNTIL.
-                untilNaive: o.rule.until ? parseStamp(o.rule.until)?.naive ?? null : null,
-            })
-            : [o.startNaive];
-        for (const extra of o.rdates) onsets.push(extra);
-        for (const onset of onsets) {
+        for (const onset of [...onsetsAround(o, year), ...o.rdates]) {
             if (onset <= naive && (!best || onset > best.onset)) best = { onset, offset: o.offsetToMs };
         }
     }
@@ -246,7 +261,7 @@ function readTimezones(cal: IcsComponent, ctx: ParseContext): void {
             const rule = ruleText ? parseRRule(ruleText) : null;
             const rdates = props(o, 'RDATE').flatMap((p) => p.value.split(','))
                 .map((v) => parseStamp(v)?.naive).filter((n): n is number => typeof n === 'number');
-            observances.push({ offsetToMs: offset, startNaive: start.naive, rule: rule && rule.supported ? rule : null, rdates });
+            observances.push({ offsetToMs: offset, startNaive: start.naive, rule: rule && rule.supported ? rule : null, rdates, onsets: new Map() });
         }
         if (observances.length > 0) ctx.zones.set(tzid, { rules: { observances } });
     }
@@ -483,11 +498,29 @@ interface MasterEvent {
 }
 
 /**
+ * A feed's text without its single events that ended before `fromMs`. A
+ * calendar kept for years is mostly those. They filled MAX_VEVENTS before the
+ * events to come were reached (most feeds are oldest first), so nothing was
+ * listed and no reminder came, and each read spent its time on them. Left out
+ * only when the raw text says so plainly: one end, more than two days past
+ * (whatever its zone), and nothing that repeats or stands for an occurrence.
+ */
+function withoutPastEvents(text: string, fromMs: number): string {
+    const over = Number(utcStamp(fromMs - 2 * DAY_MS).slice(0, 8));
+    return text.replace(/^BEGIN:VEVENT[ \t]*\r?\n[\s\S]*?^END:VEVENT[ \t]*(?:\r?\n|$)/gim, (event) => {
+        const lines = event.replace(/\r?\n[ \t]/g, '');
+        const ends = lines.match(/^DTEND[^\r\n]*/gim);
+        const end = ends?.length === 1 ? /:(\d{8})(?:T\d{4,6}Z?)?[ \t]*$/.exec(ends[0]) : null;
+        return end && Number(end[1]) < over && !/^(?:RRULE|RDATE|RECURRENCE-ID)[;:]/im.test(lines) ? '' : event;
+    });
+}
+
+/**
  * The timed events of a feed overlapping [fromMs, toMs], soonest first, each
  * occurrence of a series as its own event. Null when the text is not a calendar.
  */
 export function readIcsCalendar(text: string, fromMs: number, toMs: number, options: IcsReadOptions = {}): IcsCalendar | null {
-    const cal = parseIcs(text);
+    const cal = parseIcs(withoutPastEvents(text, fromMs));
     if (!cal) return null;
     const ctx: ParseContext = { zones: new Map(), floatingZone: options.floatingZone || systemTimeZone() };
     readTimezones(cal, ctx);

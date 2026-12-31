@@ -26,7 +26,9 @@ export const AutoSendSection: React.FC<{
     const t = useT();
     const tones = useSettingsTones();
     const [folderId, setFolderId] = useState<string | null>(null);
-    const [target, setTarget] = useState(0);
+    const [chosen, setTarget] = useState(0);
+    // The chosen channel may have been removed since.
+    const target = chosen < destinations.length ? chosen : 0;
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const mine = rules.filter((r) => destinations.some((d) => sameDestination(d.destination, r.destination)));
@@ -60,7 +62,7 @@ export const AutoSendSection: React.FC<{
                             <div key={r.id} className="flex items-center gap-4 px-4 py-3">
                                 <div className="min-w-0 flex-1">
                                     <div className="truncate settings-title text-text-primary">
-                                        {folderName(folders, r.folderId, all)}
+                                        {folderName(folders, r.folderId, all, t('Deleted folder'))}
                                         {destinations.length > 1 ? <span className="text-text-secondary"> {t('to')} {labelOf(r)}</span> : null}
                                     </div>
                                     <DeliveryLine delivery={r.lastDelivery} />

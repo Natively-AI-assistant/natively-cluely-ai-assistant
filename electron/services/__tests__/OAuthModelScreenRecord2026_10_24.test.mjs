@@ -299,14 +299,14 @@ describe('wiring of the two callers that are not an answer', () => {
     const body = src('ipcHandlers.ts').split("safeHandle('live-notes:attach-image'")[1].split('safeHandle(')[0];
     assert.match(body, /awaitDescriptionWithin\(/);
     assert.match(body, /SCREEN_UNDERSTANDING_TOTAL_BUDGET_MS/);
-    assert.match(body, /notePendingImageDescription\(entry, late\.then\(/);
+    assert.match(body, /notePendingImageDescription\(entry, described\)/);
     assert.doesNotMatch(body, /await transcribeScreenForMemory/, 'the handler must not wait out the whole record');
     assert.ok(body.indexOf('try {') < body.indexOf("require('./services/screen/screenTranscription')"), 'a module that fails to load must not fail the attach');
   });
   test('the notes writer waits for pending descriptions before it reads them', () => {
     const mp = src('MeetingPersistence.ts');
     const wait = mp.indexOf('await awaitPendingImageDescriptions(metadata?.attachedImages)');
-    assert.ok(wait > 0 && wait < mp.indexOf('attachedImagesBlockFor(metadata?.attachedImages)'));
+    assert.ok(wait > 0 && wait < mp.indexOf('attachedPictures(resumeCarry?.attachedImages, metadata?.attachedImages)'));
   });
 });
 

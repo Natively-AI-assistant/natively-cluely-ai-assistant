@@ -348,6 +348,32 @@ describe('the expression parser reads what was meant, and refuses typos', () => 
     assert.equal(at('3(x+1)', 1), 6);
   });
 
+  // The middle between two points seldom lies near the pole, so looking there
+  // alone joined tan(x) from +22 to -8 (2026-12-25).
+  test('no curve is joined through a pole, wherever it lies between two points', () => {
+    const third = Math.PI / 2;
+    for (const [expression, min, max, poles] of [
+      ['tan(x)', 0, 10, [third, third * 3, third * 5]],
+      ['tan(x)', -5, 5, [-third * 3, -third, third, third * 3]],
+      ['1/(x^2-2)', -4, 4, [-Math.SQRT2, Math.SQRT2]],
+      ['1/sin(x)', -6.2, 6.2, [-Math.PI, 0, Math.PI]],
+      ['1/(x-0.7)', -5, 5, [0.7]],
+      ['(x+1)/(x-2.03)', -10, 10, [2.03]],
+    ]) {
+      const { xs, ys } = evaluateFunction({ expression, min, max });
+      for (const pole of poles) {
+        const k = xs.findIndex((x) => x > pole);
+        assert.ok(ys[k - 1] === null || ys[k] === null, `${expression} at ${pole}: ${ys[k - 1]} is joined to ${ys[k]}`);
+      }
+    }
+  });
+
+  test('a steep curve is one line where it crosses the axis', () => {
+    for (const expression of ['1/(1+exp(-300*(x-0.31)))-0.5', 'sin(6*x+1)', '(x-0.3)*(x+1.21)*(x-2.2)', '100*x-7', 'x^3-x/50']) {
+      assert.ok(evaluateFunction({ expression, min: -3, max: 3 }).ys.every((y) => y !== null), expression);
+    }
+  });
+
   test('the two branches of 1/x are not joined through the pole', () => {
     const r = evaluateFunction({ expression: '1/x', min: -3, max: 3, samples: 60 });
     assert.equal(r.ok, true);

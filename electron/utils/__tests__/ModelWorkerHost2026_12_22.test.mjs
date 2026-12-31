@@ -23,6 +23,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { childGoneProps } from '../../diagnostics/crashReportsCore.mjs';
+import { breakdownFromMetrics } from '../../services/telemetry/resourceCore.mjs';
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -500,6 +501,32 @@ test('the speech worker listens on either host, says hello last, and keeps speec
   assert.equal(src.match(/speechForLog\(text, (80|60)\)/g)?.length, 4);
 });
 
+test('every helper this app starts for a model has a name of its own in both reports', () => {
+  const allowed = JSON.parse(read('electron/services/telemetry/eventCatalogue.json')).events.find((e) => e.name === 'child_gone').fields.service.values;
+  for (const { serviceName } of [H.SPEECH_WORKER, H.SEARCH_WORKER]) {
+    const { service } = childGoneProps({ type: 'Utility', reason: 'crashed', exitCode: 6, name: serviceName }, null);
+    assert.notEqual(service, 'other', serviceName);
+    // A name the catalogue does not know is dropped on the way out: the search process's was, until 2026-12-30.
+    assert.ok(allowed.includes(service), service);
+    assert.equal(breakdownFromMetrics([{ type: 'Utility', name: serviceName, memory: { workingSetSize: 200 * 1024 } }]).other_mb, undefined, serviceName);
+  }
+});
+
+test('child_gone: how long the helper lived and how long the app had run; not said when unknown', () => {
+  const before = Date.now();
+  setup();
+  const at = H.helperStartedAt('Natively Speech');
+  assert.ok(at >= before && at <= Date.now());
+  assert.equal(H.helperStartedAt('Audio Service'), undefined);
+  assert.equal(H.helperStartedAt(undefined), undefined);
+  const gone = { type: 'Utility', reason: 'crashed', exitCode: -2147483645, name: 'Natively Speech' };
+  const props = childGoneProps(gone, { meeting: false, childStartedAt: Date.now() - 400, runStartedAt: Date.now() - 65_000 });
+  assert.ok(props.lived_sec >= 0.4 && props.lived_sec < 2, JSON.stringify(props));
+  assert.ok(props.run_sec >= 65 && props.run_sec < 67, JSON.stringify(props));
+  const unknown = childGoneProps(gone, { meeting: false, childStartedAt: undefined });
+  assert.equal('lived_sec' in unknown || 'run_sec' in unknown, false);
+});
+
 test('child_gone: which helper crashed, why, its code; the speech process by name', () => {
   assert.deepEqual(
     childGoneProps({ type: 'Utility', reason: 'crashed', exitCode: 11, name: 'Natively Speech', serviceName: 'node.mojom.NodeService' }, { meeting: true }),
@@ -521,7 +548,7 @@ test('child_gone: which helper crashed, why, its code; the speech process by nam
   const entry = entries.find((e) => e.name === 'child_gone');
   assert.ok(entry, 'child_gone is in the catalogue');
   const samples = [
-    childGoneProps({ type: 'Utility', reason: 'launch-failed', exitCode: 1, name: 'Natively Speech' }, { meeting: true }),
+    childGoneProps({ type: 'Utility', reason: 'launch-failed', exitCode: 1, name: 'Natively Speech' }, { meeting: true, childStartedAt: 1, runStartedAt: 1 }),
     childGoneProps({ type: 'GPU', reason: 'abnormal-exit', exitCode: 5 }, null),
     childGoneProps({ type: 'Utility', reason: 'integrity-failure', name: 'Network Service' }, null),
   ];
@@ -538,5 +565,5 @@ test('child_gone: which helper crashed, why, its code; the speech process by nam
   const at = main.indexOf("app.on('child-process-gone'");
   const handler = main.slice(at, main.indexOf('\n  });', at));
   assert.match(handler, /if \(appState\.isQuitting\?\.\(\)\) \{[\s\S]*?return;\s*\}/, 'nothing while quitting');
-  assert.match(handler, /if \(isProcessCrashReason\(details\?\.reason\)\) \{[\s\S]*childGoneProps\(details, getDiagnosticState\(\)\)[\s\S]*name: 'child_gone', status: 'error'[\s\S]*scheduleCrashScan\(20_000\);/);
+  assert.match(handler, /if \(isProcessCrashReason\(details\?\.reason\)\) \{[\s\S]*childGoneProps\(details, \{ \.\.\.getDiagnosticState\(\), lastEvents: lastEvents\(\), childStartedAt: require\('\.\/utils\/modelWorkerHost'\)\.helperStartedAt\(details\?\.name\), runStartedAt: RUN_STARTED_AT_MS \}\)[\s\S]*name: 'child_gone', status: 'error'[\s\S]*scheduleCrashScan\(20_000\);/);
 });

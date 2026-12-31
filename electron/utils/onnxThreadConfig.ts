@@ -54,6 +54,8 @@ export interface OnnxThreadBounds {
     executionMode: 'sequential' | 'parallel';
     enableCpuMemArena?: boolean;
     enableMemPattern?: boolean;
+    /** onnxruntime's own settings, by their names (onnxruntime-node hands them on). */
+    extra?: { session: { intra_op: { allow_spinning: '0' } } };
 }
 
 function readIntEnv(name: string, fallback: number): number {
@@ -126,16 +128,22 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *   asks for 2 GB free before each worker loads, which covers either. Not
  *   measured on a Windows PC, or on any machine with fewer than 4 fast cores.
  *
- *   Tried on the same machine and left alone, because none moved a 10 s Nano
- *   clip by more than run-to-run noise (about 30% on a Mac doing other work):
- *   fewer threads for the decoder only (5.9 / 5.3 / 5.3 ms a token on
- *   1 / 2 / 4), the memory arena, and threads that sleep instead of spinning
- *   when idle (`allow_spinning` 0; five interleaved rounds, two workers).
+ *   Tried on the same machine: the memory arena moved a 10 s Nano clip by no
+ *   more than run-to-run noise, and is left alone. Neither did fewer threads
+ *   for the decoder only (5.9 / 5.3 / 5.3 ms a token on 1 / 2 / 4) or threads
+ *   that sleep instead of spinning, but that looked at the wait alone. In
+ *   processor time (2026-12-29, 13 s clip, two rounds, the same words):
+ *
+ *     as before                          933-1028 ms wait   3.6-3.9 s
+ *     sleeping threads                    846-872 ms        2.8-2.9 s
+ *     ... and the decoder on one thread   947-952 ms        2.3-2.4 s
+ *
+ *   So both are on: 'cohere-nano-decode' is that one thread.
  *
  *   One loaded model for both channels (as Nemotron has, sharedWorkerRegistry
- *   .ts) is built as an option, off by default: cohere/sharedWorker.ts,
- *   turned on in Settings > Audio > Local Models ("One copy for both
- *   channels") or forced either way with NATIVELY_COHERE_SHARED_WORKER. The
+ *   .ts) is an option, on by default for Nano and off for 2B: cohere/
+ *   sharedWorker.ts, set in Settings > Audio > Local Models ("One copy for
+ *   both channels") or forced either way with NATIVELY_COHERE_SHARED_WORKER. The
  *   two arrangements were compared on
  *   one build through the compiled worker's own messages, each run in a
  *   fresh process, alternating, on the same M4 with no other heavy work
@@ -192,7 +200,7 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *   machine it is run on, with clips from the repository. It is Node only
  *   and written to run on Windows; it has not been run there.
  */
-export type OnnxWorkload = 'default' | 'rnnt-decode' | 'whisper-encode' | 'cohere-transcribe';
+export type OnnxWorkload = 'default' | 'rnnt-decode' | 'whisper-encode' | 'cohere-transcribe' | 'cohere-nano-decode';
 
 /**
  * Intra-op default for the transducer decode loop and the Whisper encoder.
@@ -231,7 +239,10 @@ function defaultPerfCoreIntraOpThreads(): number {
  * measurements above stay reproducible without a new build.
  */
 export function getBoundedOnnxSessionOptions(workload: OnnxWorkload = 'default'): OnnxThreadBounds {
-    const intraDefault = workload === 'default' ? 1 : defaultPerfCoreIntraOpThreads();
+    const intraDefault = workload === 'default' || workload === 'cohere-nano-decode' ? 1 : defaultPerfCoreIntraOpThreads();
+    // A waiting thread spins on a core of its own unless told to sleep. Not told so in the
+    // transducer loop: it wakes its threads thousands of times a second, and was not measured.
+    const sleeps = workload !== 'rnnt-decode' && !readBoolEnv('NATIVELY_ONNX_ALLOW_SPINNING', false);
     return {
         intraOpNumThreads: readIntEnv('NATIVELY_ONNX_INTRA_OP_THREADS', intraDefault),
         interOpNumThreads: readIntEnv('NATIVELY_ONNX_INTER_OP_THREADS', 1),
@@ -242,6 +253,7 @@ export function getBoundedOnnxSessionOptions(workload: OnnxWorkload = 'default')
         // for perf experiments without shipping a new build.
         enableCpuMemArena: readBoolEnv('NATIVELY_ONNX_ENABLE_CPU_MEM_ARENA', false),
         enableMemPattern: readBoolEnv('NATIVELY_ONNX_ENABLE_MEM_PATTERN', false),
+        ...(sleeps ? { extra: { session: { intra_op: { allow_spinning: '0' as const } } } } : {}),
     };
 }
 
@@ -277,6 +289,8 @@ interface OnnxSemaphore {
     exclusiveInFlight: number;
     waitersNormal: Array<() => void>;
     waitersHigh: Array<() => void>;
+    /** An Auto Answer decision is running (tryAcquireDecisionSlot). */
+    decisionInFlight?: boolean;
 }
 const _sem: OnnxSemaphore = (() => {
     const g = globalThis as unknown as Record<string, OnnxSemaphore | undefined>;
@@ -345,7 +359,7 @@ function canAcquireNow(priority: OnnxSlotPriority, weight: number): boolean {
     // when nothing else is in flight, then let it run alone even though it
     // temporarily exceeds the nominal cap.
     if (weight > cap) {
-        return current === 0;
+        return current === 0 && !_sem.decisionInFlight;
     }
     if (priority === 'high') {
         // Latency-critical STT channels draw on their OWN budget — see
@@ -451,10 +465,37 @@ export async function acquireOnnxSlot(priority: OnnxSlotPriority = 'normal', wei
         // canAcquireNow itself (the `while` loop above) and re-enqueues if
         // it still doesn't fit — waking more than necessary is safe, just
         // slightly less efficient than a targeted wake.
-        const highWaiters = _sem.waitersHigh.splice(0);
-        const normalWaiters = _sem.waitersNormal.splice(0);
-        highWaiters.forEach(resolve => resolve());
-        normalWaiters.forEach(resolve => resolve());
+        wakeAllWaiters();
+    };
+}
+
+function wakeAllWaiters(): void {
+    const highWaiters = _sem.waitersHigh.splice(0);
+    const normalWaiters = _sem.waitersNormal.splice(0);
+    highWaiters.forEach(resolve => resolve());
+    normalWaiters.forEach(resolve => resolve());
+}
+
+/**
+ * A slot for ONE Auto Answer decision: now, or null. It never waits, and it does
+ * not count against the background cap.
+ *
+ * The on-device embedding model and the reranker each hold a background slot
+ * until the app quits. With both on, the decider never got one: every question
+ * waited its whole 0.9 s for nothing, which left the cloud judge too little time
+ * to answer (2026-12-24). The decider's session stays loaded for the whole
+ * meeting whatever this returns, so a slot of its own adds no session; it only
+ * keeps a decision from running beside an exclusive holder, which must run alone.
+ */
+export function tryAcquireDecisionSlot(): (() => void) | null {
+    if ((_sem.exclusiveInFlight ?? 0) > 0 || _sem.decisionInFlight) return null;
+    _sem.decisionInFlight = true;
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        _sem.decisionInFlight = false;
+        wakeAllWaiters();
     };
 }
 
@@ -850,6 +891,7 @@ export function __resetOnnxGateForTests(): void {
     _sem.inFlightNormal = 0;
     _sem.inFlightHigh = 0;
     _sem.exclusiveInFlight = 0;
+    _sem.decisionInFlight = false;
     _sem.waitersNormal.length = 0;
     _sem.waitersHigh.length = 0;
 }

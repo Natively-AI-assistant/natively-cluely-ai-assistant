@@ -60,6 +60,7 @@ const onListeners = new Map();
 const resized = [];
 const streamChatCalls = [];
 const dropped = [];
+const deleted = [];
 let exposed = null;
 
 function fakeWebContents(name) {
@@ -75,6 +76,7 @@ function fakeWebContents(name) {
 }
 const overlay = { id: 2, isDestroyed: () => false, webContents: fakeWebContents('overlay') };
 const launcher = { id: 1, isDestroyed: () => false, webContents: fakeWebContents('launcher') };
+let mainWindow = overlay; // the launcher while no meeting runs
 
 const noop = () => {};
 const fakeElectron = {
@@ -132,10 +134,11 @@ const intelligenceManager = new Proxy({
 }, { get: (t, k) => (k in t ? t[k] : k === 'then' ? undefined : noop) });
 const appState = {
   getWindowHelper: () => ({ getOverlayWindow: () => overlay, getLauncherWindow: () => launcher }),
-  getMainWindow: () => overlay,
+  getMainWindow: () => mainWindow,
   getIntelligenceManager: () => intelligenceManager,
   takePhoneChatImages: () => [PHONE_PHOTO],
   dropPhoneImage: (p) => dropped.push(p),
+  deleteScreenshot: async (p) => { deleted.push(p); return { success: true }; },
   processingHelper: {
     // Whatever else the phone path asks the helper answers "no".
     getLLMHelper: () => new Proxy({
@@ -237,6 +240,18 @@ describe('overlay → phone, executed', () => {
     assert.ok(overlay.webContents.sent.some((s) => s.channel === 'phone-mirror:incoming-chat'), 'the overlay is told (it clears its tray)');
   });
 
+  test('with no meeting running (the launcher in front) it is still the overlay that hears of it', async () => {
+    mainWindow = launcher;
+    const heard = (w) => w.webContents.sent.filter((s) => /^(phone-mirror:incoming-chat|gemini-stream-)/.test(s.channel)).length;
+    const before = { overlay: heard(overlay), launcher: heard(launcher) };
+    try {
+      await askFromPhone('what does this say?');
+      await settle(60);
+    } finally { mainWindow = overlay; }
+    assert.ok(heard(overlay) >= before.overlay + 2, 'the question and how its answer ended');
+    assert.equal(heard(launcher), before.launcher, 'a chat open in the launcher would take the answer for its own');
+  });
+
   test('a phone photo the overlay has sent or removed does not ride along again', async () => {
     exposed.phoneMirrorSetAttachments([{ path: CAPTURE, preview: thumb(1) }]);
     await settle(20);
@@ -264,6 +279,8 @@ describe('overlay → phone, executed', () => {
     const told = overlay.webContents.sent.filter((s) => s.channel === 'phone-mirror:detach');
     assert.deepEqual(told.map((s) => s.data), [{ path: PHONE_PHOTO }], 'the overlay is told which one, by path');
     assert.deepEqual(dropped, [PHONE_PHOTO]);
+    // Code hint and Brainstorm read the screenshot queue when nothing is attached (review 2026-12-24).
+    assert.deepEqual(deleted, [PHONE_PHOTO], 'and its file goes, off the queue too');
     assert.equal(typeof exposed.onPhoneMirrorDetach, 'function', 'the overlay can listen for it');
   });
 
@@ -362,7 +379,7 @@ describe('the overlay reports its tray (renderer call sites)', () => {
     const stop = src.indexOf('setIsManualRecording(false);\n', src.indexOf('const handleAnswerNow = async'));
     const reported = src.indexOf('window.electronAPI?.phoneMirrorSetRecording?.(false);', stop);
     assert.ok(stop > 0 && reported > stop, 'reported at the stop');
-    for (const send of ['ragQueryLive?.(question)', 'streamGeminiChat(', 'beginDirectAssist(', 'handleWhatToSay()']) {
+    for (const send of ['ragQueryLive?.(question', 'streamGeminiChat(', 'beginDirectAssist(', 'handleWhatToSay()']) {
       assert.ok(reported < src.indexOf(send, stop), `before ${send}`);
     }
   });

@@ -20,7 +20,7 @@ import { Worker } from 'worker_threads';
 import path from 'path';
 import fs from 'fs';
 import { acquireOnnxSlot, hasEnoughMemoryForOnnxSession } from '../../utils/onnxThreadConfig';
-import { keepExitTracked, retireOnnxWorker, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
+import { describeLocalModel, keepExitTracked, retireOnnxWorker, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
 import {
   writeLoadSentinel, clearLoadSentinel, consumePoisonedOnnxLoad, isSentinelWithinTtl,
 } from '../../utils/onnxLoadSentinel';
@@ -154,6 +154,7 @@ export class RouterModel {
     if (this.worker) return this.worker;
     writeLoadSentinel('router', ROUTER_MODEL_ID);
     const w = trackOnnxWorker(new Worker(this.workerPath()), 'router');
+    describeLocalModel(w, { id: ROUTER_MODEL_ID, runtime: 'onnx' });
     w.on('message', (msg: any) => {
       if (msg?.type === 'status') {
         this.status = msg.status;

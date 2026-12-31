@@ -3,11 +3,13 @@
  * Uses Electron's safeStorage API for encryption at rest
  */
 
+import { tellSetupChanged } from '../utils/setupSignal';
 import { app, safeStorage } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import * as crypto from 'crypto';
 import { deriveFallbackKey, encryptCredentialBlob, decryptCredentialBlob } from './credentialFallbackCrypto';
+import { throughLockSync } from './outputs/atomicFile';
 // Pure, dependency-free predicates — the single source of truth for "can this
 // custom provider carry an image" and "does it stay on this machine". Imported
 // rather than re-implemented: the duplicated `multimodal === true` test that
@@ -57,6 +59,7 @@ const PROVENANCE_PATH = path.join(app.getPath('userData'), 'credentials.provenan
  * holding a different key.
  */
 const KEY_CANARY_PLAINTEXT = 'natively.safe-storage.key-canary.v1';
+const sha256 = (bytes: Buffer): string => crypto.createHash('sha256').update(bytes).digest('hex');
 const DECRYPT_FAIL_PERMANENT_THRESHOLD = 3;
 
 export interface CustomProvider {
@@ -541,6 +544,31 @@ export class CredentialsManager {
      */
     private credentialStoresAmbiguous = false;
 
+    /**
+     * A keyring file exists, but the OS keyring was unavailable at load (macOS: a
+     * denied keychain prompt, a locked keychain), so nothing read it. That used to
+     * pass for "nothing stored", and the first save, often one nobody asked for
+     * (Phone Mirror's token at launch), deleted the file with every key in it.
+     *
+     * Saves still work: they go to the fallback, also when the keyring comes back
+     * during the session, and the keyring file stays. The next launch that can read
+     * it finds the newer fallback beside it and runs from both (R-10 above).
+     */
+    private keyringNotRead = false;
+    /** The above, and no fallback was read either: what is stored is not known this session. */
+    private storedSetUnknown = false;
+
+    /**
+     * The keyring file (its hash) whose keys are all in `credentials`; null = none, or
+     * not known. While the stores are ambiguous every save goes to the fallback and the
+     * keyring file keeps what it had, so a key the user removed came back from it at
+     * the next launch, each time, until the "two key sets" card was answered.
+     */
+    private keyringFileHeld: string | null = null;
+
+    /** After scrubMemory() at quit: `credentials` is empty, and a save would store that. */
+    private scrubbed = false;
+
     private constructor() {
         // Load on construction after app ready
     }
@@ -587,7 +615,17 @@ export class CredentialsManager {
      * rather than user-intended.
      */
     public wasExistingStoreUnreadable(): boolean {
-        return this.keyringUnreadable || this.keyMismatchWouldDestroy();
+        return this.keyringUnreadable || this.storedSetUnknown || this.keyMismatchWouldDestroy();
+    }
+
+    /**
+     * True when keys may be stored that this session does not have, so that a missing
+     * licence, key or trial says nothing about Pro. Beyond the above: the keychain was
+     * denied at a second launch in a row, and what a setting saved in the first left in
+     * the fallback is all that was read.
+     */
+    public mayLackStoredKeys(): boolean {
+        return this.wasExistingStoreUnreadable() || (this.keyringNotRead && !this.keyringFileHeld);
     }
 
     /**
@@ -625,8 +663,8 @@ export class CredentialsManager {
     private readStoreForResolution(which: 'keyring' | 'fallback'): StoredCredentials | null {
         try {
             const raw = which === 'keyring'
-                ? safeStorage.decryptString(fs.readFileSync(CREDENTIALS_PATH))
-                : decryptCredentialBlob(fs.readFileSync(FALLBACK_PATH), this.getFallbackKey());
+                ? safeStorage.decryptString(throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH)))
+                : decryptCredentialBlob(throughLockSync(() => fs.readFileSync(FALLBACK_PATH)), this.getFallbackKey());
             const parsed = JSON.parse(raw);
             return (typeof parsed === 'object' && parsed !== null) ? parsed : null;
         } catch {
@@ -782,8 +820,31 @@ export class CredentialsManager {
     /** Record that we just wrote `bytes` to `key` ('enc' | 'fallback'). */
     private stampProvenance(key: 'enc' | 'fallback', bytes: Buffer): void {
         const next = this.readProvenance();
-        next[key] = crypto.createHash('sha256').update(bytes).digest('hex');
+        next[key] = sha256(bytes);
         this.writeProvenance(next);
+    }
+
+    /**
+     * Record that the fallback just written came from a set that held all of the keyring
+     * file beside it: what it lacks was removed on purpose. Names this one pair of files,
+     * so a file restored or replaced later is united with the other as before.
+     */
+    private stampUnion(blob: Buffer): void {
+        const next = this.readProvenance();
+        if (this.keyringFileHeld) next.union = `${this.keyringFileHeld}:${sha256(blob)}`;
+        else if ('union' in next) delete next.union;
+        else return;
+        this.writeProvenance(next);
+    }
+
+    /** The keyring file's hash when `blob` already holds all of it, else null. */
+    private keyringHeldBy(blob: Buffer): string | null {
+        try {
+            const keyring = sha256(throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH)));
+            return this.readProvenance().union === `${keyring}:${sha256(blob)}` ? keyring : null;
+        } catch {
+            return null;
+        }
     }
 
     /** Stamp the canary with the key THIS session holds. Always paired with an
@@ -845,8 +906,7 @@ export class CredentialsManager {
         const recorded = this.readProvenance()[key];
         if (!recorded) return false;
         try {
-            const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-            return actual === recorded;
+            return sha256(fs.readFileSync(filePath)) === recorded;
         } catch {
             return false;
         }
@@ -1518,11 +1578,12 @@ export class CredentialsManager {
         return this.credentials.disabledProviders || [];
     }
 
-    public setDisabledProviders(providers: string[]): void {
-        if (this.refuseWriteWhileDegraded('set disabled providers')) return;
+    public setDisabledProviders(providers: string[]): boolean {
+        if (this.refuseWriteWhileDegraded('set disabled providers')) return false;
         this.credentials.disabledProviders = providers;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Disabled providers updated (${providers.length})`);
+        return persisted;
     }
 
     /** Empty array means "no filter" — all of this provider's models are allowed. */
@@ -1740,52 +1801,58 @@ export class CredentialsManager {
     // Setters (auto-save)
     // =========================================================================
 
-    public setGeminiApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set gemini api key')) return;
+    public setGeminiApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set gemini api key')) return false;
         const trimmed = (key || '').trim();
         this.credentials.geminiApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] Gemini API Key updated');
+        return persisted;
     }
 
-    public setGroqApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set groq api key')) return;
+    public setGroqApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set groq api key')) return false;
         const trimmed = (key || '').trim();
         this.credentials.groqApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] Groq API Key updated');
+        return persisted;
     }
 
-    public setOpenaiApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set openai api key')) return;
+    public setOpenaiApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set openai api key')) return false;
         const trimmed = (key || '').trim();
         this.credentials.openaiApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] OpenAI API Key updated');
+        return persisted;
     }
 
-    public setClaudeApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set claude api key')) return;
+    public setClaudeApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set claude api key')) return false;
         const trimmed = (key || '').trim();
         this.credentials.claudeApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] Claude API Key updated');
+        return persisted;
     }
 
-    public setDeepseekApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set deepseek api key')) return;
+    public setDeepseekApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set deepseek api key')) return false;
         const trimmed = key.trim();
         this.credentials.deepseekApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] DeepSeek API Key updated');
+        return persisted;
     }
 
-    public setNvidiaNimApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set NVIDIA NIM api key')) return;
+    public setNvidiaNimApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set NVIDIA NIM api key')) return false;
         const trimmed = (key || '').trim();
         this.credentials.nvidiaNimApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] NVIDIA NIM API Key updated');
+        return persisted;
     }
 
     /**
@@ -1815,8 +1882,8 @@ export class CredentialsManager {
      * key on a re-save keeps the stored one, because the Settings field is
      * masked and left empty when the user is only changing max-tokens.
      */
-    public setNinerouterConfig(apiKey: string, baseURL: string, maxTokens?: number, thinking?: string): void {
-        if (this.refuseWriteWhileDegraded('set ninerouter config')) return;
+    public setNinerouterConfig(apiKey: string, baseURL: string, maxTokens?: number, thinking?: string): boolean {
+        if (this.refuseWriteWhileDegraded('set ninerouter config')) return false;
         const trimmedURL = (baseURL || '').trim();
         const trimmedKey = (apiKey || '').trim();
         const previousURL = (this.credentials.ninerouterBaseURL || '').trim();
@@ -1829,9 +1896,9 @@ export class CredentialsManager {
             this.credentials.ninerouterVisionModels = undefined;
             this.credentials.ninerouterThinking = undefined;
             this.credentials.ninerouterModelMeta = undefined;
-            this.saveCredentials();
+            const cleared = this.saveCredentials();
             console.log('[CredentialsManager] 9Router config cleared');
-            return;
+            return cleared;
         }
         // Repointing at a different instance invalidates the default AND the
         // discovered catalogue: which models a 9Router serves is a function of
@@ -1848,12 +1915,13 @@ export class CredentialsManager {
         const mt = Number(maxTokens);
         this.credentials.ninerouterMaxTokens = Number.isFinite(mt) && mt > 0 ? Math.floor(mt) : undefined;
         this.credentials.ninerouterThinking = (thinking || '').trim() || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] 9Router config updated');
+        return persisted;
     }
 
-    public setLitellmConfig(apiKey: string, baseURL: string, maxTokens?: number): void {
-        if (this.refuseWriteWhileDegraded('set litellm config')) return;
+    public setLitellmConfig(apiKey: string, baseURL: string, maxTokens?: number): boolean {
+        if (this.refuseWriteWhileDegraded('set litellm config')) return false;
         const trimmedURL = (baseURL || '').trim();
         const trimmedKey = (apiKey || '').trim();
         const previousURL = (this.credentials.litellmBaseURL || '').trim();
@@ -1862,9 +1930,9 @@ export class CredentialsManager {
             this.credentials.litellmBaseURL = undefined;
             this.credentials.litellmMaxTokens = undefined;
             this.credentials.litellmPreferredModel = undefined;
-            this.saveCredentials();
+            const cleared = this.saveCredentials();
             console.log('[CredentialsManager] LiteLLM config cleared');
-            return;
+            return cleared;
         }
         // Repointing at a different proxy invalidates the default the same way it
         // invalidates the discovered-model cache (dropped by the IPC handler): the
@@ -1880,8 +1948,9 @@ export class CredentialsManager {
         this.credentials.litellmBaseURL = trimmedURL;
         const mt = Number(maxTokens);
         this.credentials.litellmMaxTokens = Number.isFinite(mt) && mt > 0 ? Math.floor(mt) : undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] LiteLLM config updated');
+        return persisted;
     }
 
     /**
@@ -1946,21 +2015,23 @@ export class CredentialsManager {
         return persisted;
     }
 
-    public setOpenAiSttBaseUrl(url: string): void {
-        if (this.refuseWriteWhileDegraded('set open ai stt base url')) return;
+    public setOpenAiSttBaseUrl(url: string): boolean {
+        if (this.refuseWriteWhileDegraded('set open ai stt base url')) return false;
         // Store undefined (not empty string) when clearing, so callers can fall back
         // to the default api.openai.com endpoint with a simple truthiness check.
         const trimmed = url.trim();
         this.credentials.openAiSttBaseUrl = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] OpenAI STT Base URL set to: ${trimmed || '(default)'}`);
+        return persisted;
     }
 
-    public setGroqSttModel(model: string): void {
-        if (this.refuseWriteWhileDegraded('set groq stt model')) return;
+    public setGroqSttModel(model: string): boolean {
+        if (this.refuseWriteWhileDegraded('set groq stt model')) return false;
         this.credentials.groqSttModel = model;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Groq STT Model set to: ${model}`);
+        return persisted;
     }
 
     public setElevenLabsApiKey(key: string): boolean {
@@ -1981,11 +2052,12 @@ export class CredentialsManager {
         return persisted;
     }
 
-    public setAzureRegion(region: string): void {
-        if (this.refuseWriteWhileDegraded('set azure region')) return;
+    public setAzureRegion(region: string): boolean {
+        if (this.refuseWriteWhileDegraded('set azure region')) return false;
         this.credentials.azureRegion = region;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Azure Region set to: ${region}`);
+        return persisted;
     }
 
     public setIbmWatsonApiKey(key: string): boolean {
@@ -1997,11 +2069,12 @@ export class CredentialsManager {
         return persisted;
     }
 
-    public setIbmWatsonRegion(region: string): void {
-        if (this.refuseWriteWhileDegraded('set ibm watson region')) return;
+    public setIbmWatsonRegion(region: string): boolean {
+        if (this.refuseWriteWhileDegraded('set ibm watson region')) return false;
         this.credentials.ibmWatsonRegion = region;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] IBM Watson Region set to: ${region}`);
+        return persisted;
     }
 
     public setSonioxApiKey(key: string): boolean {
@@ -2019,19 +2092,21 @@ export class CredentialsManager {
         return this.saveCredentials();
     }
 
-    public setTavilyApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set tavily api key')) return;
+    public setTavilyApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set tavily api key')) return false;
         // Store undefined (not empty string) when removing, so hasKey() checks stay consistent
         this.credentials.tavilyApiKey = key.trim() || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] Tavily API Key updated');
+        return persisted;
     }
 
-    public setSttLanguage(language: string): void {
-        if (this.refuseWriteWhileDegraded('set stt language')) return;
+    public setSttLanguage(language: string): boolean {
+        if (this.refuseWriteWhileDegraded('set stt language')) return false;
         this.credentials.sttLanguage = language;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] STT Language set to: ${language}`);
+        return persisted;
     }
 
     /**
@@ -2060,17 +2135,19 @@ export class CredentialsManager {
         }
     }
 
-    public setAiResponseLanguage(language: string): void {
-        if (this.refuseWriteWhileDegraded('set ai response language')) return;
+    public setAiResponseLanguage(language: string): boolean {
+        if (this.refuseWriteWhileDegraded('set ai response language')) return false;
         this.credentials.aiResponseLanguage = language;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] AI Response Language set to: ${language}`);
+        return persisted;
     }
-    public setDefaultModel(model: string): void {
-        if (this.refuseWriteWhileDegraded('set default model')) return;
+    public setDefaultModel(model: string): boolean {
+        if (this.refuseWriteWhileDegraded('set default model')) return false;
         this.credentials.defaultModel = model;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Default Model set to: ${model}`);
+        return persisted;
     }
 
     /**
@@ -2265,8 +2342,8 @@ export class CredentialsManager {
         return changed;
     }
 
-    public setNativelyApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set natively api key')) return;
+    public setNativelyApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set natively api key')) return false;
         const trimmed = key.trim();
         // A different saved key starts fresh: whatever ran the old one out does
         // not apply to it, so the held pack key goes back to standing by.
@@ -2321,8 +2398,9 @@ export class CredentialsManager {
             this.applyNativelyAutoDefaultRevert('Natively key cleared');
         }
 
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] Natively API Key updated');
+        return persisted;
     }
 
     public getPreferredModel(provider: PreferredModelProvider): string | undefined {
@@ -2330,16 +2408,17 @@ export class CredentialsManager {
         return this.credentials[key] as string | undefined;
     }
 
-    public setPreferredModel(provider: PreferredModelProvider, modelId: string): void {
-        if (this.refuseWriteWhileDegraded('set preferred model')) return;
+    public setPreferredModel(provider: PreferredModelProvider, modelId: string): boolean {
+        if (this.refuseWriteWhileDegraded('set preferred model')) return false;
         const key = `${provider}PreferredModel` as keyof StoredCredentials;
         (this.credentials as any)[key] = modelId;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] ${provider} preferred model set to: ${modelId}`);
+        return persisted;
     }
 
-    public saveCustomProvider(provider: CustomProvider): void {
-        if (this.refuseWriteWhileDegraded('save custom provider')) return;
+    public saveCustomProvider(provider: CustomProvider): boolean {
+        if (this.refuseWriteWhileDegraded('save custom provider')) return false;
         if (!this.credentials.customProviders) {
             this.credentials.customProviders = [];
         }
@@ -2350,16 +2429,18 @@ export class CredentialsManager {
         } else {
             this.credentials.customProviders.push(provider);
         }
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Custom Provider '${provider.name}' saved`);
+        return persisted;
     }
 
-    public deleteCustomProvider(id: string): void {
-        if (this.refuseWriteWhileDegraded('delete custom provider')) return;
-        if (!this.credentials.customProviders) return;
+    public deleteCustomProvider(id: string): boolean {
+        if (this.refuseWriteWhileDegraded('delete custom provider')) return false;
+        if (!this.credentials.customProviders) return true;
         this.credentials.customProviders = this.credentials.customProviders.filter(p => p.id !== id);
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Custom Provider '${id}' deleted`);
+        return persisted;
     }
 
     public getCurlProviders(): CurlProvider[] {
@@ -2391,8 +2472,8 @@ export class CredentialsManager {
         ] as CustomProvider[];
     }
 
-    public saveCurlProvider(provider: CurlProvider): void {
-        if (this.refuseWriteWhileDegraded('save curl provider')) return;
+    public saveCurlProvider(provider: CurlProvider): boolean {
+        if (this.refuseWriteWhileDegraded('save curl provider')) return false;
         if (!this.credentials.curlProviders) {
             this.credentials.curlProviders = [];
         }
@@ -2402,16 +2483,18 @@ export class CredentialsManager {
         } else {
             this.credentials.curlProviders.push(provider);
         }
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Curl Provider '${provider.name}' saved`);
+        return persisted;
     }
 
-    public deleteCurlProvider(id: string): void {
-        if (this.refuseWriteWhileDegraded('delete curl provider')) return;
-        if (!this.credentials.curlProviders) return;
+    public deleteCurlProvider(id: string): boolean {
+        if (this.refuseWriteWhileDegraded('delete curl provider')) return false;
+        if (!this.credentials.curlProviders) return true;
         this.credentials.curlProviders = this.credentials.curlProviders.filter(p => p.id !== id);
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Curl Provider '${id}' deleted`);
+        return persisted;
     }
 
     // ── Free Trial ─────────────────────────────────────────────
@@ -2459,7 +2542,8 @@ export class CredentialsManager {
         this.saveSoon('persist trial clock');
     }
 
-    private saveSoonPending = false;
+    /** What the pending save is for, while there is one. */
+    private saveSoonPending: string | null = null;
     /**
      * Save on the next turn of the event loop, not inside the caller. The trial
      * clock and the trial-ended mark are written from proAccess.isProOrTrialActive,
@@ -2470,16 +2554,20 @@ export class CredentialsManager {
      */
     private saveSoon(op: string): void {
         if (this.saveSoonPending) return;
-        this.saveSoonPending = true;
-        setTimeout(() => {
-            this.saveSoonPending = false;
-            try {
-                if (this.refuseWriteWhileDegraded(op)) return;
-                this.saveCredentials();
-            } catch (e: any) {
-                console.warn(`[CredentialsManager] ${op} failed:`, e?.message || e);
-            }
-        }, 0);
+        this.saveSoonPending = op;
+        setTimeout(() => this.savePending(), 0);
+    }
+
+    private savePending(): void {
+        const op = this.saveSoonPending;
+        if (!op) return;
+        this.saveSoonPending = null;
+        try {
+            if (this.refuseWriteWhileDegraded(op)) return;
+            this.saveCredentials();
+        } catch (e: any) {
+            console.warn(`[CredentialsManager] ${op} failed:`, e?.message || e);
+        }
     }
 
     /**
@@ -2595,9 +2683,14 @@ export class CredentialsManager {
     }
 
     public clearAll(): void {
+        this.saveSoonPending = null;
         this.scrubMemory();
+        // The app goes on with an empty store: what is saved from here on is meant.
+        this.scrubbed = false;
+        this.keyringNotRead = false;
+        this.storedSetUnknown = false;
         if (fs.existsSync(CREDENTIALS_PATH)) {
-            fs.unlinkSync(CREDENTIALS_PATH);
+            throughLockSync(() => fs.unlinkSync(CREDENTIALS_PATH));
         }
         const plaintextPath = CREDENTIALS_PATH + '.json';
         if (fs.existsSync(plaintextPath)) {
@@ -2617,8 +2710,14 @@ export class CredentialsManager {
     /**
      * Scrub all API keys from memory to minimize exposure window.
      * Called on app quit and credential clear.
+     *
+     * Nothing is saved after it: the app still runs for a moment while it quits,
+     * and a trial-clock save or a token refresh that landed then wrote the emptied
+     * set over every stored key. A save already waiting for its turn goes first.
      */
     public scrubMemory(): void {
+        this.savePending();
+        this.scrubbed = true;
         // Overwrite each string field with empty before discarding
         for (const key of Object.keys(this.credentials) as (keyof StoredCredentials)[]) {
             const val = this.credentials[key];
@@ -2671,7 +2770,7 @@ export class CredentialsManager {
         if (fs.existsSync(SALT_PATH)) {
             let existing: Buffer;
             try {
-                existing = fs.readFileSync(SALT_PATH);
+                existing = throughLockSync(() => fs.readFileSync(SALT_PATH));
             } catch (err) {
                 // The salt file exists but we couldn't read it right now. Regenerating
                 // would permanently strand any existing encrypted fallback, so refuse.
@@ -2684,7 +2783,7 @@ export class CredentialsManager {
         const salt = crypto.randomBytes(32);
         const tmp = SALT_PATH + '.tmp';
         fs.writeFileSync(tmp, salt, { mode: 0o600 });
-        fs.renameSync(tmp, SALT_PATH);
+        throughLockSync(() => fs.renameSync(tmp, SALT_PATH));
         return salt;
     }
 
@@ -2729,6 +2828,10 @@ export class CredentialsManager {
      * to decide whether to warn.
      */
     private saveCredentials(): boolean {
+        if (this.scrubbed) {
+            console.warn('[CredentialsManager] Not saved: the app is quitting and the keys are already out of memory');
+            return false;
+        }
         // REFUSE to write over a keyring file we could not read at load.
         // `this.credentials` is empty-or-partial in that state, and this method
         // serializes the whole object, so writing would replace intact stored
@@ -2778,7 +2881,10 @@ export class CredentialsManager {
         }
         // Every writer of the AI or speech choice ends here: one setting_changed per
         // route this write moved. Reads the stored fields; never throws.
-        if (persisted) routeTelemetry()?.tellRoutes(this.routeFields());
+        if (persisted) {
+            routeTelemetry()?.tellRoutes(this.routeFields());
+            tellSetupChanged();
+        }
         return persisted;
     }
 
@@ -2826,6 +2932,10 @@ export class CredentialsManager {
     }
 
     private refuseWriteWhileDegraded(op: string): boolean {
+        if (this.scrubbed) {
+            console.warn(`[CredentialsManager] "${op}" not applied: the app is quitting and the keys are already out of memory`);
+            return true;
+        }
         if (!this.keyringUnreadable && !this.keyMismatchWouldDestroy()) return false;
         // Permanent failure: the user is re-entering by hand and must be allowed
         // to. Mirrors the same escape hatch in saveCredentials() — the two have to
@@ -2866,12 +2976,13 @@ export class CredentialsManager {
             // user's current credentials after a whole-profile restore. Skip to the
             // fallback branch, which is additionally stopped from calling
             // removeKeyringFile(), so BOTH files survive.
-            if (safeStorage.isEncryptionAvailable() && !this.credentialStoresAmbiguous) {
+            // The same goes for a keyring file nothing read (keyringNotRead).
+            if (safeStorage.isEncryptionAvailable() && !this.credentialStoresAmbiguous && !this.keyringNotRead) {
                 const data = JSON.stringify(this.credentials);
                 const encrypted = safeStorage.encryptString(data);
                 const tmpEnc = CREDENTIALS_PATH + '.tmp';
                 fs.writeFileSync(tmpEnc, encrypted);
-                fs.renameSync(tmpEnc, CREDENTIALS_PATH);
+                throughLockSync(() => fs.renameSync(tmpEnc, CREDENTIALS_PATH));
                 // Record that these exact bytes are OURS, so a later unreadable
                 // load can tell a transient decrypt failure from a foreign file.
                 this.stampProvenance('enc', Buffer.from(encrypted));
@@ -2908,8 +3019,9 @@ export class CredentialsManager {
             const blob = encryptCredentialBlob(JSON.stringify(this.credentials), this.getFallbackKey());
             const tmpFb = FALLBACK_PATH + '.tmp';
             fs.writeFileSync(tmpFb, blob, { mode: 0o600 });
-            fs.renameSync(tmpFb, FALLBACK_PATH);
+            throughLockSync(() => fs.renameSync(tmpFb, FALLBACK_PATH));
             this.stampProvenance('fallback', Buffer.from(blob));
+            if (this.credentialStoresAmbiguous || this.keyringNotRead) this.stampUnion(Buffer.from(blob));
             // Stale keyring file is now out of sync (the fallback has the latest
             // credentials). Remove it so loadCredentials() does not find it on
             // next startup and treat the old keyring data as authoritative —
@@ -2920,6 +3032,9 @@ export class CredentialsManager {
                     + '(both credential stores are present and neither can be proven newer). '
                     + 'RECOVERY: if your keys look out of date, quit the app and delete credentials.fallback.enc from the '
                     + 'user-data directory — the keyring file still holds the other set.');
+            } else if (this.keyringNotRead) {
+                console.warn('[CredentialsManager] Saved to the app-managed fallback. The keyring file was not read this session '
+                    + '(the OS keyring was unavailable at launch) and is left as it is: a launch that can read it has both.');
             } else {
                 this.removeKeyringFile();
                 console.warn('[CredentialsManager] OS keyring unavailable; saved via app-managed encrypted fallback (machine-bound, will survive restart)');
@@ -2935,7 +3050,7 @@ export class CredentialsManager {
     private removeFallbackFile(): void {
         try {
             if (fs.existsSync(FALLBACK_PATH)) {
-                fs.unlinkSync(FALLBACK_PATH);
+                throughLockSync(() => fs.unlinkSync(FALLBACK_PATH));
                 // Drop its provenance too, or a file restored later at the same
                 // path would still look like ours.
                 this.clearProvenance('fallback');
@@ -2955,7 +3070,7 @@ export class CredentialsManager {
     private removeKeyringFile(): void {
         try {
             if (fs.existsSync(CREDENTIALS_PATH)) {
-                fs.unlinkSync(CREDENTIALS_PATH);
+                throughLockSync(() => fs.unlinkSync(CREDENTIALS_PATH));
                 this.clearProvenance('enc');
                 console.log('[CredentialsManager] Removed keyring credential file');
             }
@@ -3016,6 +3131,16 @@ export class CredentialsManager {
         return this.keyringUnreadable || this.keyMismatchWouldDestroy();
     }
 
+    /**
+     * True while refuseWriteWhileDegraded() turns every change away. A setter that
+     * answered `false` then changed nothing, in memory either; one that answered
+     * `false` while this is false holds the change until the app is closed (the
+     * disk could not be written).
+     */
+    public refusesWrites(): boolean {
+        return this.scrubbed || (this.isCredentialStoreDegraded() && !this.reentryRequired);
+    }
+
     private loadCredentials(): void {
         // True when the keyring reported itself AVAILABLE but the keyring file
         // still failed to decrypt/parse. Distinct from "keyring unavailable":
@@ -3026,6 +3151,10 @@ export class CredentialsManager {
         // Recomputed from scratch on every load (init() may run more than once).
         this.keyringUnreadable = false;
         this.credentialStoresAmbiguous = false;
+        this.keyringNotRead = false;
+        this.storedSetUnknown = false;
+        this.keyringFileHeld = null;
+        this.scrubbed = false;
         // KEY IDENTITY, checked BEFORE anything can be written.
         //
         // Every other protection here reacts to a decrypt that was attempted and
@@ -3074,6 +3203,7 @@ export class CredentialsManager {
             if (fs.existsSync(CREDENTIALS_PATH)) {
                 let keyringAvailable = false;
                 try { keyringAvailable = safeStorage.isEncryptionAvailable(); } catch { keyringAvailable = false; }
+                this.keyringNotRead = !keyringAvailable;
 
                 if (keyringAvailable && fs.existsSync(FALLBACK_PATH)) {
                     try {
@@ -3143,7 +3273,7 @@ export class CredentialsManager {
                 }
 
                 if (keyringAvailable && !preferFallbackThisLoad && fs.existsSync(CREDENTIALS_PATH)) {
-                    const encrypted = fs.readFileSync(CREDENTIALS_PATH);
+                    const encrypted = throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH));
                     let keyringSuccess = false;
                     try {
                         const decrypted = safeStorage.decryptString(encrypted);
@@ -3207,7 +3337,7 @@ export class CredentialsManager {
             // 2) App-managed encrypted fallback.
             if (fs.existsSync(FALLBACK_PATH)) {
                 try {
-                    const blob = fs.readFileSync(FALLBACK_PATH);
+                    const blob = throughLockSync(() => fs.readFileSync(FALLBACK_PATH));
                     const decrypted = decryptCredentialBlob(blob, this.getFallbackKey());
                     const parsed = JSON.parse(decrypted);
                     if (typeof parsed === 'object' && parsed !== null) {
@@ -3218,17 +3348,33 @@ export class CredentialsManager {
                             // (measured: a restored fallback holding only geminiApiKey hid
                             // the user's openai and claude keys, and the next save wrote that
                             // reduced set to disk). Union them, fallback winning on conflict.
+                            // Not again once the fallback was saved from that union: what it
+                            // lacks then, the user has removed since.
                             let keyringSet: StoredCredentials = {};
-                            try {
-                                const kr = JSON.parse(safeStorage.decryptString(fs.readFileSync(CREDENTIALS_PATH)));
-                                if (typeof kr === 'object' && kr !== null) keyringSet = kr;
-                            } catch { /* unreadable — the fallback alone is the best we have */ }
+                            this.keyringFileHeld = this.keyringHeldBy(blob);
+                            if (!this.keyringFileHeld) {
+                                try {
+                                    const bytes = throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH));
+                                    const kr = JSON.parse(safeStorage.decryptString(bytes));
+                                    if (typeof kr === 'object' && kr !== null) {
+                                        keyringSet = kr;
+                                        this.keyringFileHeld = sha256(bytes);
+                                    }
+                                } catch { /* unreadable — the fallback alone is the best we have */ }
+                            }
+                            // A key bought while the keyring could not be read has ended the
+                            // trial that only the keyring's file still holds. Brought back,
+                            // it was over at the next launch and took the résumé with it.
+                            if (parsed.nativelyApiKey && parsed.nativelyApiKey !== '__trial__' && !parsed.trialToken) {
+                                keyringSet = { ...keyringSet, trialToken: undefined, trialExpiresAt: undefined, trialStartedAt: undefined };
+                            }
                             this.credentials = { ...keyringSet, ...parsed };
                             console.warn('[CredentialsManager] Both credential stores are present and neither can be proven newer. '
                                 + 'Running from their union (app-managed fallback wins on conflict); BOTH files are preserved and '
                                 + 'saves will not overwrite the keyring file this session.');
                         } else {
                             this.credentials = parsed;
+                            if (this.keyringNotRead) this.keyringFileHeld = this.keyringHeldBy(blob);
                             console.log('[CredentialsManager] Loaded credentials from app-managed fallback');
                         }
                     } else {
@@ -3246,7 +3392,7 @@ export class CredentialsManager {
                     if (fs.existsSync(CREDENTIALS_PATH)) {
                         let recovered = false;
                         try {
-                            const kr = JSON.parse(safeStorage.decryptString(fs.readFileSync(CREDENTIALS_PATH)));
+                            const kr = JSON.parse(safeStorage.decryptString(throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH))));
                             if (typeof kr === 'object' && kr !== null) {
                                 this.credentials = kr;
                                 recovered = true;
@@ -3384,6 +3530,10 @@ export class CredentialsManager {
                     + 'credentials this session. The existing credential file is preserved and saves are DISABLED so it '
                     + 'cannot be overwritten; restart after unlocking your keychain / signing in to your profile.',
                 );
+            } else if (this.keyringNotRead) {
+                this.storedSetUnknown = true;
+                console.warn('[CredentialsManager] There are stored credentials, but the OS keyring is unavailable, so they could not be '
+                    + 'read. Starting without them; the file is kept. RECOVERY: quit and reopen the app, and allow it to use the keychain.');
             } else {
                 console.log('[CredentialsManager] No stored credentials found');
             }

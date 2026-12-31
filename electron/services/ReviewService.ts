@@ -34,6 +34,7 @@ const REVIEW_STATE_FILE = "review-state.json"
 import { shouldShowPromptLocal, REVIEW_PROMPT_CONSTANTS, resolveReviewIdentityKind } from "./ReviewPromptLogic"
 import type { ReviewIdentityKind } from "./ReviewPromptLogic"
 import { normalizeContactEmail } from "../../src/lib/reviewContactEmail.mjs"
+import { throughLockSync } from "./outputs/atomicFile"
 export { shouldShowPromptLocal }
 
 const { PROMPT_REDISPLAY_DELAY_MS } = REVIEW_PROMPT_CONSTANTS
@@ -109,7 +110,7 @@ export class ReviewService {
     private loadFromDisk() {
         try {
             if (fs.existsSync(this.statePath)) {
-                const raw = fs.readFileSync(this.statePath, "utf8")
+                const raw = throughLockSync(() => fs.readFileSync(this.statePath, "utf8"))
                 const parsed = JSON.parse(raw)
                 if (parsed && typeof parsed === "object") {
                     this.state = { ...DEFAULT_STATE, ...parsed }
@@ -137,7 +138,7 @@ export class ReviewService {
         try {
             const tmp = this.statePath + ".tmp"
             fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), "utf8")
-            fs.renameSync(tmp, this.statePath)
+            throughLockSync(() => fs.renameSync(tmp, this.statePath))
         } catch (err) {
             console.warn("[ReviewService] Could not persist review-state.json:", (err as Error)?.message)
         }

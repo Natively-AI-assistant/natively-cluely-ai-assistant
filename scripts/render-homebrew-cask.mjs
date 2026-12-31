@@ -24,8 +24,11 @@
 
 import { createHash } from 'node:crypto';
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath, createRequire } from 'node:url';
+import { fileURLToPath } from 'node:url';
+
+import { isEntryScript } from './lib/is-entry-script.mjs';
 
 // The on-disk app identity + DMG file name come from productName (sourced from
 // scripts/disguise-name.cjs — now the brand, "Natively", stealth reverted). The
@@ -90,7 +93,7 @@ const ARCHES = [
   { key: 'intel', suffix: '' },
 ];
 
-function renderCask({ tag, version, sha }) {
+export function renderCask({ tag, version, sha }) {
   return `cask "natively" do
   arch arm: "-arm64"
 
@@ -183,7 +186,9 @@ async function main() {
   process.stderr.write(`\nWrote ${path.relative(REPO_ROOT, CASK_PATH)} for ${tag}.\n`);
 }
 
-main().catch((err) => {
-  process.stderr.write(`\nrender-homebrew-cask: ${err.message}\n`);
-  process.exit(1);
-});
+if (isEntryScript(import.meta.url)) {
+  main().catch((err) => {
+    process.stderr.write(`\nrender-homebrew-cask: ${err.message}\n`);
+    process.exit(1);
+  });
+}

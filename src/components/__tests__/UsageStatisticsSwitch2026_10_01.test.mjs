@@ -19,7 +19,7 @@ const overlay = read('../SettingsOverlay.tsx');
 const row = overlay.slice(overlay.indexOf('{/* Usage statistics */}'), overlay.indexOf('{/* Debug Logging */}'));
 
 const LABEL = 'Usage statistics';
-const DESC = 'Sends which features are used and how often. Never what you say, see or type.';
+const DESC = 'Sends which features are used, how the app is set up, and errors. Never what you say, see or type.';
 
 test('the row sits directly above Debug logging, inside the advanced section', () => {
   assert.ok(row.length > 0, 'the Usage statistics row must come before the Debug Logging row');
@@ -45,7 +45,7 @@ test('the copy carries no long dashes', () => {
 });
 
 test('both strings are translated in every language Debug logging is', () => {
-  for (const file of ['../../i18n.tsx', '../../i18n.es.generated.ts', '../../i18n.zh.generated.ts', '../../i18n.ja.generated.ts']) {
+  for (const file of ['../../i18n.tables.ts', '../../i18n.es.generated.ts', '../../i18n.zh.generated.ts', '../../i18n.ja.generated.ts']) {
     const text = read(file);
     assert.ok(text.includes('Debug logging'), `${file}: precondition`);
     for (const key of [LABEL, DESC]) {

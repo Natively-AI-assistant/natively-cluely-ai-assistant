@@ -173,7 +173,7 @@ describe('totalDeadlineMs bounds the WHOLE pre-pass, not just the gaps between r
       systemPrompt: 's',
       userPrompt: 'u',
       perProviderTimeoutMs: 12_000,
-      totalDeadlineMs: 1000,
+      totalDeadlineMs: 3000,   // the picture alone takes a second on a busy PC
       providers: [
         rung('dead', (params) => new Promise((_r, reject) => {
           params.signal.addEventListener('abort', () => reject(new Error('per-provider-timeout')), { once: true });
@@ -186,7 +186,7 @@ describe('totalDeadlineMs bounds the WHOLE pre-pass, not just the gaps between r
     });
     assert.equal(res.attempts[0].errorClass, 'timeout', 'the first rung should still have timed out');
     assert.ok(secondRungBudget !== null, 'the second rung was never invoked at all');
-    assert.ok(secondRungBudget > 100,
+    assert.ok(secondRungBudget > 300,
       `the second rung got ${secondRungBudget}ms — a leading rung must not eat the whole budget`);
     assert.equal(res.ok, true, 'the chain should still succeed on the second rung');
     assert.equal(res.providerUsed, 'the-users-own-provider');
@@ -196,7 +196,7 @@ describe('totalDeadlineMs bounds the WHOLE pre-pass, not just the gaps between r
     // The share cap is about protecting LATER rungs; it must not shrink the
     // budget when there is nothing to protect.
     const imagePath = await ensureFixture();
-    let onlyRungBudget = null;
+    let onlyRungBudget = null; let before = 0; const started = Date.now();
     await runVisionFallback({
       imagePath,
       mode: 'vision_first',
@@ -204,10 +204,11 @@ describe('totalDeadlineMs bounds the WHOLE pre-pass, not just the gaps between r
       userPrompt: 'u',
       perProviderTimeoutMs: 12_000,
       totalDeadlineMs: 5000,
-      providers: [rung('only', async (params) => { onlyRungBudget = params.timeoutMs; return 'ok'; })],
+      providers: [rung('only', async (params) => { onlyRungBudget = params.timeoutMs; before = Date.now() - started; return 'ok'; })],
     });
-    assert.ok(onlyRungBudget >= 4000,
-      `a sole rung should get ~the whole budget, got ${onlyRungBudget}ms`);
+    // Preparing the picture counts too: over a second of it on a busy PC, so what is left is compared, not a fixed number.
+    assert.ok(onlyRungBudget + before >= 4950,
+      `a sole rung should get the whole rest of the budget, got ${onlyRungBudget}ms after ${before}ms`);
   });
 
   test('a healthy fast rung inside the budget is unaffected', async () => {

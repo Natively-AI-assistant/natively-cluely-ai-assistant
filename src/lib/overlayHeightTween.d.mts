@@ -24,3 +24,9 @@ export function shouldReportTweenHeight(input: {
   height: number;
   intervalMs?: number;
 }): boolean;
+
+export function windowHeightInWidthRun(input: {
+  panelHeight: number;
+  committedHeight: number;
+  bufferPx: number;
+}): number | null;

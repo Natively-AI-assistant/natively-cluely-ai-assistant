@@ -171,7 +171,7 @@ test('SystemAudioCapture.ts: a set-up still running at the stop is held, anythin
   const src = read('electron/audio/SystemAudioCapture.ts');
   const stop = src.slice(src.indexOf('public stop(): Promise<void>'));
   const backend = stop.indexOf('monitor.getActiveBackend()');
-  const nativeStop = stop.indexOf('monitor?.stop();');
+  const nativeStop = stop.indexOf('await stopNative(monitor);');
   assert.ok(backend > 0 && backend < nativeStop, 'read before the native stop');
   assert.ok(stop.indexOf('this.startWatch.settleAfterDetachedSetup(startToken, flushed)') > nativeStop);
   assert.ok(stop.indexOf('const flushed = flushNativeCaptureLog();') > nativeStop, 'the lines the stop drained are passed on');
@@ -184,7 +184,8 @@ test('lib.rs: per-run flags, no wait for a run setting up, a bounded wait for on
   assert.match(start, /self\.stop_signal = Arc::new\(AtomicBool::new\(false\)\);/, 'a fresh stop flag per run');
   assert.match(start, /self\.sample_rate = Arc::new\(AtomicU32::new\(CANONICAL_STT_RATE\)\);/, "a stale run can't publish over this one");
   assert.doesNotMatch(start, /self\.stop_signal\.store\(false/, 'the shared flag is never reset (that revived a let-go run)');
-  assert.match(start, /let limit = if capturing \{ STOP_JOIN_LIMIT \} else \{ Duration::ZERO \};/);
+  assert.match(start, /capturing: self\.capturing\.load\(Ordering::SeqCst\),/);
+  assert.match(start, /let limit = if self\.capturing \{ STOP_JOIN_LIMIT \} else \{ Duration::ZERO \};/);
   assert.match(lib, /const STOP_JOIN_LIMIT: Duration = Duration::from_millis\(3000\);/);
   // The let-go run checks its flag before it publishes or reports anything.
   const publish = start.indexOf('*b = stream.backend_name().to_string();');

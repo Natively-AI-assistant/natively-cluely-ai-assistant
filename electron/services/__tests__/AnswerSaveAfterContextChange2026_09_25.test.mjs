@@ -112,6 +112,7 @@ const appState = stub({
   getIntelligenceManager: () => intelligenceManager,
   processingHelper: { getLLMHelper: () => llmHelper },
   getMainWindow: () => win,
+  getWindowHelper: () => stub({ getOverlayWindow: () => win }),
 });
 
 const phoneListeners = [];

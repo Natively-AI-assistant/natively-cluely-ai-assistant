@@ -8,10 +8,11 @@ import { VectorStore, ScoredChunk } from '../../rag/VectorStore';
 import { EmbeddingPipeline } from '../../rag/EmbeddingPipeline';
 import Database from 'better-sqlite3';
 import { buildDocumentMap, resolveTargetSections, sectionAwareChunksFromMap, selectTableOfContentsEntries, sentenceAwareWindows, tabularChunks } from './DocumentMap';
-import { wordsOf, buildLexicalStats, queryWeights, weightedOverlapScore, anchorTerms, anchorCoverage, corpusAnchorsQuestion, smallPoolAnchorsQuestion, isProbeFunctionWord, type LexicalStats } from './lexicalTokens';
-import { CHUNKER_VERSION, semanticChunks, normalizeLineEndings } from './semanticChunker';
+import { wordsOf, poolWords, buildLexicalStats, queryWeights, weightedOverlapScore, anchorTerms, anchorCoverage, corpusAnchorsQuestion, smallPoolAnchorsQuestion, isProbeFunctionWord, type LexicalStats } from './lexicalTokens';
+import { chunkerVersionOf, semanticChunks, normalizeLineEndings } from './semanticChunker';
 import { resolveRerankBudgetMs, rerankBudgetFitsDeadline, type RerankSurface } from '../reranking/rerankBudget';
 import { buildRerankPool, RERANK_CANDIDATE_POOL, resolveRerankPoolSize } from './rerankPool';
+import { spreadOverFiles } from './spreadOverFiles';
 // Round-8 (seminar-fix-2): use the SHARED 6-clause evidence rule so the hybrid
 // (live) path gives the model the SAME completeness + off-topic-redirect guidance
 // as the lexical path. Previously formatContext had a stale 1-sentence copy.
@@ -140,9 +141,22 @@ export type ModeReferenceIndexStatus = 'pending' | 'indexing' | 'ready' | 'faile
  */
 export function isPlaceholderOnlyContent(content: string): boolean {
   const s = String(content ?? '');
-  if (!/\[Page \d+\]/.test(s)) return false;
-  const stripped = s.replace(/\[Page \d+\]/g, '').replace(/\s+/g, '');
-  return stripped.length < 40;
+  const [before, ...pages] = s.split(/\[Page \d+\]/);
+  if (!pages.length) return false;
+  const size = (text: string) => text.replace(/\s+/g, '').length;
+  if (pages.some((page) => size(page) > 200)) return false; // asked on every question: a text ends here, mostly at page 1
+  if (size(before + pages.join('')) < 40) return true;
+
+  // A scan with a line stamped on every page ("Scanned with…", "DocuSign
+  // Envelope ID…", "3 / 12") holds no more than one without (2026-12-24): it was
+  // embedded, and shown as Indexed. Short pages only, and four of them: an invoice
+  // in three copies says the same thing on every page too.
+  if (pages.length < 4 || before.trim()) return false;
+  const on = new Map<string, number>();
+  const linesOf = pages.map((page) => page.split('\n').map((line) => line.trim()).filter(Boolean));
+  for (const lines of linesOf) for (const line of new Set(lines)) on.set(line, (on.get(line) ?? 0) + 1);
+  const own = linesOf.flat().filter((line) => on.get(line)! < pages.length * 0.6 && !/^\D{0,8}\d+(?:\D{1,4}\d+)?$/.test(line));
+  return size(own.join('')) < 40;
 }
 
 const DEFAULT_TOKEN_BUDGET = 1800;
@@ -283,6 +297,9 @@ class IndexConcurrencyGate {
   }
 }
 const indexGate = new IndexConcurrencyGate(MODE_INDEX_MAX_CONCURRENT_FILES);
+
+/** One indexing job. `removed`: its file was deleted, so it writes and sends nothing more. */
+interface IndexRun { removed: boolean }
 const MIN_COMBINED_SCORE = 0.15;
 
 const FTS_WEIGHT = 0.4;  // alpha for combined score: alpha * fts + (1-alpha) * vector
@@ -415,7 +432,8 @@ function indexHash(content: string): string {
     // Normalizing inside the hash rather than at each call site is the point: a
     // fourth caller cannot reintroduce the drift, and `indexFileInner` passing
     // already-trimmed content stays correct because trim is idempotent.
-    return `${hashContent((content || '').trim())}.c${CHUNKER_VERSION}`;
+    const text = (content || '').trim();
+    return `${hashContent(text)}.c${chunkerVersionOf(text)}`;
 }
 
 interface ChunkCandidate {
@@ -632,7 +650,13 @@ export class ModeHybridRetriever {
      * status 'failed' (embedding outage → 'lexical_only') and retrieval
      * degrades to lexical for that file.
      */
-    private inflightIndex = new Map<string, Promise<void>>();
+    private inflightIndex = new Map<string, { job: Promise<void>; run: IndexRun }>();
+
+    /**
+     * Files the user deleted. Their ids are never used again, and a prewarm or
+     * retry pass that read its list before the delete still comes to them.
+     */
+    private removedFiles = new Set<string>();
 
     // T13 / D4.6 — "at session start, re-embed any file whose vectors sit in a
     // non-primary space" is ALREADY IMPLEMENTED, and a second implementation was
@@ -649,18 +673,20 @@ export class ModeHybridRetriever {
     // threshold, so there is nothing for a repair pass to find.
 
     public async indexFile(file: ModeReferenceFile): Promise<void> {
+        if (this.removedFiles.has(file.id)) return;
         const existing = this.inflightIndex.get(file.id);
-        if (existing) return existing;
+        if (existing) return existing.job;
+        const run: IndexRun = { removed: false };
         // Bounded process-wide (GAP-4). Five simultaneous uploads used to start
         // five independent batch loops against one API key; the gate makes the
         // extra ones wait rather than compete, and the single-flight map above
         // still collapses a double-upload of the SAME file to one job.
         const job = (async () => {
             await indexGate.acquire();
-            try { await this.indexFileInner(file); }
+            try { await this.indexFileInner(file, run); }
             finally { indexGate.release(); }
-        })().finally(() => this.inflightIndex.delete(file.id));
-        this.inflightIndex.set(file.id, job);
+        })().finally(() => { if (this.inflightIndex.get(file.id)?.run === run) this.inflightIndex.delete(file.id); });
+        this.inflightIndex.set(file.id, { job, run });
         return job;
     }
 
@@ -680,9 +706,11 @@ export class ModeHybridRetriever {
     private async embedSubBatchWithRetry(
         slice: string[],
         label: string,
+        run: IndexRun,
     ): Promise<{ embeddings: number[][]; space: string | null }> {
         let lastErr: any = null;
         for (let attempt = 0; attempt <= MODE_INDEX_BATCH_RETRIES; attempt++) {
+            if (run.removed) break;   // deleted during the wait below: its text is not sent again
             try {
                 const result = await this.embeddingPipeline.getEmbeddingsWithFallback(slice);
                 if (!Array.isArray(result.embeddings) || result.embeddings.length !== slice.length) {
@@ -706,7 +734,13 @@ export class ModeHybridRetriever {
         throw lastErr;
     }
 
-    private async indexFileInner(file: ModeReferenceFile): Promise<void> {
+    /**
+     * `run.removed` is asked after every wait: the file may have been deleted
+     * meanwhile, and whatever is written then puts its text back for good
+     * (2026-12-24: 960 of 1,200 paragraphs of a deleted file were).
+     */
+    private async indexFileInner(file: ModeReferenceFile, run: IndexRun): Promise<void> {
+        if (run.removed) return;
         const content = (file.content || '').trim();
         if (!content) return;
         // Versioned (T9): this is the value compared against the stored state, so
@@ -813,6 +847,7 @@ export class ModeHybridRetriever {
                     ensureProviderLoaded?: (ms?: number) => Promise<boolean>;
                 }).ensureProviderLoaded?.();
             } catch { /* fall through to lexical_only below */ }
+            if (run.removed) return;
         }
 
         if (!this.isEmbeddingAvailable() || !activeSpace) {
@@ -877,7 +912,8 @@ export class ModeHybridRetriever {
             if (resumeAt > 0) console.log(`[ModeHybridRetriever] ${file.fileName}: resuming at chunk ${resumeAt}/${chunks.length}`);
             const plan = planEmbedBatches(chunks.slice(resumeAt), INDEX_BATCH, MODE_INDEX_EMBED_BATCH_CHARS);
             if (plan.length === 1 && resumeAt === 0) {
-                const result = await this.embedSubBatchWithRetry(chunks, file.fileName);
+                const result = await this.embedSubBatchWithRetry(chunks, file.fileName, run);
+                if (run.removed) return;
                 const embeddings = result.embeddings;
                 const wrote = this.persistChunks(file.id, chunks, embeddings, result.space);
                 // Derived from the rows, not from what the loop believed it had.
@@ -903,7 +939,8 @@ export class ModeHybridRetriever {
                 for (const slice of plan) {
                     const start = embeddedVectors.length;
                     try {
-                        const result = await this.embedSubBatchWithRetry(slice, file.fileName);
+                        const result = await this.embedSubBatchWithRetry(slice, file.fileName, run);
+                        if (run.removed) return;
                         // One file, one space. A sustained outage can promote the
                         // fallback between two sub-batches; its vectors used to be
                         // appended to the primary's and the whole file stored under
@@ -930,6 +967,7 @@ export class ModeHybridRetriever {
                         }
                         console.log(`[ModeHybridRetriever] ${file.fileName}: embedded ${embeddedVectors.length}/${chunks.length} chunks`);
                     } catch (batchErr) {
+                        if (run.removed) return;
                         failedOffset = start;
                         console.warn(`[ModeHybridRetriever] ${file.fileName}: sub-batch at offset ${start} failed after retries (${batchErr instanceof Error ? batchErr.message : batchErr}); keeping ${embeddedVectors.length} embedded + rest lexical. embedded_chunk_count makes the tail resumable.`);
                         break;
@@ -977,6 +1015,7 @@ export class ModeHybridRetriever {
                 }
             }
         } catch (e) {
+            if (run.removed) return;
             console.warn(`[ModeHybridRetriever] indexFile failed for ${file.fileName}:`, e instanceof Error ? e.message : e);
             // Sub-batches checkpointed before the throw are paid for. Rewriting
             // the file as lexical-only here deleted them, and the retry bought
@@ -1203,7 +1242,6 @@ export class ModeHybridRetriever {
         }
     }
 
-    /** Remove a deleted file's chunks + index state. */
     /**
      * Drop every index whose file id starts with `prefix` except `keepId`. Profile
      * documents are indexed under `profile:<kind>:<contentHash>` (they are not mode
@@ -1219,7 +1257,9 @@ export class ModeHybridRetriever {
                 "SELECT file_id AS id FROM mode_reference_index_state WHERE file_id LIKE ? ESCAPE '\\' "
                 + "UNION SELECT file_id AS id FROM mode_reference_chunks WHERE file_id LIKE ? ESCAPE '\\'",
             ).all(like, like) as Array<{ id: string }>).map((r) => r.id))].filter((id) => id !== keepId);
-            for (const id of ids) this.removeFileIndex(id);
+            // One still running may have no row yet: the older version of the same document.
+            for (const id of this.inflightIndex.keys()) if (id.startsWith(prefix) && id !== keepId && !ids.includes(id)) ids.push(id);
+            for (const id of ids) this.dropFileIndex(id);
             return ids.length;
         } catch (e) {
             console.warn('[ModeHybridRetriever] pruneFileIndexesByPrefix failed:', e);
@@ -1227,7 +1267,37 @@ export class ModeHybridRetriever {
         }
     }
 
+    /**
+     * Index rows of mode files that are gone. Before 2026-12-24 a file deleted
+     * while it was being indexed left its text here, where nothing lists it and
+     * nothing removed it. Only `ref_` ids: a profile document has no file row.
+     */
+    public dropIndexesOfMissingFiles(): number {
+        try {
+            const gone = this.db.prepare(
+                "SELECT file_id AS id FROM mode_reference_index_state WHERE file_id LIKE 'ref!_%' ESCAPE '!' AND file_id NOT IN (SELECT id FROM mode_reference_files) "
+                + "UNION SELECT file_id AS id FROM mode_reference_chunks WHERE file_id LIKE 'ref!_%' ESCAPE '!' AND file_id NOT IN (SELECT id FROM mode_reference_files)",
+            ).all() as Array<{ id: string }>;
+            for (const { id } of gone) this.dropFileIndex(id);
+            return gone.length;
+        } catch (e) {
+            console.warn('[ModeHybridRetriever] dropIndexesOfMissingFiles failed:', e);
+            return 0;
+        }
+    }
+
+    /** A deleted file: its chunks and index state go, its running job stops, and nothing indexes it again. */
     public removeFileIndex(fileId: string): void {
+        this.removedFiles.add(fileId);
+        this.dropFileIndex(fileId);
+    }
+
+    private dropFileIndex(fileId: string): void {
+        const running = this.inflightIndex.get(fileId);
+        if (running) {
+            running.run.removed = true;
+            this.inflightIndex.delete(fileId);   // the same document uploaded again starts a job of its own
+        }
         this.dropPersistedVectors(fileId);
         try {
             this.db.prepare('DELETE FROM mode_reference_chunks WHERE file_id = ?').run(fileId);
@@ -1303,6 +1373,45 @@ export class ModeHybridRetriever {
             console.warn('[ModeHybridRetriever] loadPersistedEmbeddings failed:', e);
         }
         return out;
+    }
+
+    /** What readAhead last went through: the files as they were indexed then. */
+    private readAheadOf = '';
+
+    /**
+     * Take the files into memory before the first question needs them. That question read every
+     * stored vector from the disk and counted the words of every file, all in one go: five files
+     * of 200 pages, first question after a start, 1.3 s in which the app stood still (later ones
+     * 0.1 s, 2026-12-25). Here it is the same reading in small steps, `pause` between them. A
+     * question that comes meanwhile does the rest itself, as before.
+     */
+    public async readAhead(files: ModeReferenceFile[], pause: () => Promise<void>): Promise<void> {
+        const space = this.embeddingPipeline.getActiveSpaceKey?.() ?? null;
+        const state = JSON.stringify([space, ...files.map((file) => [file.id, this.persistedVectorStamp(file.id)])]);
+        if (state === this.readAheadOf) return;
+        this.readAheadOf = state;
+        const touch = this.db.prepare('SELECT substr(embedding, -1) FROM mode_reference_chunks WHERE file_id = ? AND chunk_index BETWEEN ? AND ?');
+        const words = new Map<string, Array<Set<string>>>();
+        let room = PERSISTED_VECTOR_CACHE_MAX;
+        for (const file of files) {
+            await pause();
+            if (this.removedFiles.has(file.id)) continue;
+            const pieces = this.getModeFileChunks([file]);
+            room -= pieces.length;
+            const stored = !!space && room >= 0 && this.getIndexState(file.id)?.status === 'ready'
+                && !this.needsReindexing(file) && !this.persistedVecCache.has(file.id);
+            const sets: Array<Set<string>> = [];
+            for (let from = 0; from < pieces.length; from += 64) {
+                await pause();
+                if (stored) touch.all(file.id, from, from + 63);
+                for (const piece of pieces.slice(from, from + 64)) sets.push(poolWords(piece.text));
+            }
+            words.set(file.id, sets);
+            if (stored && !this.removedFiles.has(file.id)) this.loadPersistedEmbeddings([file.id], space);
+        }
+        await pause();
+        const kept = files.filter((file) => !this.removedFiles.has(file.id));
+        this.lexicalStatsFor(this.getModeFileChunks(kept), kept.flatMap((file) => words.get(file.id) ?? []));
     }
 
     /**
@@ -1422,7 +1531,7 @@ export class ModeHybridRetriever {
      */
     private lexicalStatsCache: { pool: ChunkCandidate[]; stats: LexicalStats | null; index: Map<string, number> } | null = null;
 
-    private lexicalStatsFor(pool: ChunkCandidate[]): { stats: LexicalStats | null; index: Map<string, number> } {
+    private lexicalStatsFor(pool: ChunkCandidate[], counted?: Array<Set<string>>): { stats: LexicalStats | null; index: Map<string, number> } {
         if (this.lexicalStatsCache?.pool === pool) return this.lexicalStatsCache;
         // ACROSS QUESTIONS (autopilot 2026-11-27): getModeFileChunks() returns a new array every retrieve(), so the
         // identity check above never held from one question to the next and a ~500k-token file rebuilt its idf table
@@ -1436,7 +1545,7 @@ export class ModeHybridRetriever {
             this.lexicalStatsCache = { pool, stats: prev.stats, index: prev.index };
             return this.lexicalStatsCache;
         }
-        const stats = buildLexicalStats(pool.map((c) => c.text));
+        const stats = buildLexicalStats(pool.map((c) => c.text), counted);
         const index = new Map<string, number>();
         pool.forEach((c, i) => index.set(`${c.sourceId}:${c.chunkIndex}`, i));
         this.lexicalStatsCache = { pool, stats, index };
@@ -1491,8 +1600,8 @@ export class ModeHybridRetriever {
             && cached.chunkArrays.every((c, i) => c === chunkArrays[i])) {
             return cached;
         }
-        const texts = pool.map((c) => c.text);
-        this.probePoolCache = { chunkArrays, texts, stats: buildLexicalStats(texts) };
+        // The search's own statistics of the same pool, not a second set of them.
+        this.probePoolCache = { chunkArrays, texts: pool.map((c) => c.text), stats: this.lexicalStatsFor(pool).stats };
         return this.probePoolCache;
     }
 
@@ -2387,7 +2496,8 @@ export class ModeHybridRetriever {
                 // default keeps the 1200ms that protects a first-useful token.
                 // See rerankBudget.ts for the measured case this fixes.
                 markH4HybridStage('rerank_enter', { candidateCount: candidates.length, budgetMs: RERANK_BUDGET_MS });
-                const rerankPromise = this.maybeRerankCandidates(queryText, candidates, rerankPoolMultiplier);
+                let waitedFor = true;
+                const rerankPromise = this.maybeRerankCandidates(queryText, candidates, rerankPoolMultiplier, () => waitedFor);
                 let rerankTimer: NodeJS.Timeout | undefined;
                 const raced = await Promise.race([
                     rerankPromise.then((value) => ({ value, timedOut: false })),
@@ -2396,6 +2506,7 @@ export class ModeHybridRetriever {
                     }),
                 ]);
                 if (rerankTimer) clearTimeout(rerankTimer);
+                waitedFor = false;
                 if (raced.timedOut) {
                     markH4HybridStage('rerank_timeout', { budgetMs: RERANK_BUDGET_MS });
                     rerankPromise.catch(() => { /* late optional rerank never rejects the turn */ });
@@ -2531,6 +2642,8 @@ export class ModeHybridRetriever {
         queryText: string,
         sorted: ChunkCandidate[],
         poolMultiplier: number = 1,
+        /** False once the caller has gone on without the ranking: the batches left would be work for nobody. */
+        stillWaitedFor: () => boolean = () => true,
     ): Promise<ChunkCandidate[] | null> {
         let enabled = false;
         try {
@@ -2652,6 +2765,7 @@ export class ModeHybridRetriever {
 
             const allResults: Array<{ index: number; score: number; originalIndex: number }> = [];
             for (let i = 0; i < poolTexts.length; i += rerankBatchSize) {
+                if (!stillWaitedFor()) return null;
                 const batchTexts = poolTexts.slice(i, i + rerankBatchSize);
                 const batchResults = await reranker.rerank(queryText, batchTexts);
                 // A PARTIAL ranking is worse than none. rankScore(c, true)
@@ -3198,40 +3312,16 @@ export class ModeHybridRetriever {
         // PER-FILE FLOOR (multi-doc grounded modes): a large file (e.g. a 14k-row
         // dataset → 120 chunks) can crowd every slot and starve a small file (e.g. a
         // 142-row dataset), so a query for an entity in the small file retrieves
-        // nothing from it and the model says "not in the documents". Guarantee the
-        // top-N highest-scoring chunks from EACH file first, then fill the rest by
-        // global score. N=2 (not 1) because the single top chunk of a file is often
-        // not the one holding the specific fact (a normative clause / a particular
-        // data row / an equation), so one extra per file materially improves recall
-        // without blowing topK. Cheap: at most (#files * PER_FILE_FLOOR) reserved slots.
-        const PER_FILE_FLOOR = Number(process.env.NATIVELY_RETRIEVAL_PER_FILE_FLOOR) || 2;
+        // nothing from it and the model says "not in the documents". The best chunk
+        // of EACH file is taken first, whatever a large file's chunks score, then the
+        // rest in the order of spreadOverFiles.
+        const order = guaranteePerFile ? spreadOverFiles(sorted, (c) => c.sourceId, topK) : sorted;
         if (guaranteePerFile) {
-            // ROUND-ROBIN, not global order (deep-test D3, 2026-08-01): walking
-            // `sorted` globally let a large file's chunks consume the token
-            // budget before a small file's turn ever came — tryAdd rejects on
-            // budget, so the "guarantee" silently guaranteed nothing for
-            // whichever files ranked late. One chunk per file per round means
-            // every file gets its first pick before any file gets its second.
-            const byFile = new Map<string, ChunkCandidate[]>();
-            for (const c of sorted) {
-                const list = byFile.get(c.sourceId);
-                if (list) list.push(c);
-                else byFile.set(c.sourceId, [c]);
-            }
-            // When every file's floor fits, all of it is reserved, as before.
-            // When it cannot (2026-10-29: a mode with 30 PDFs, 12 slots), the
-            // floor used to fill all 12 with one chunk from each of 12 files, so
-            // the file the question was about got one chunk and eleven barely
-            // related files got the rest. Now half the slots are reserved, for
-            // the files that rank best (byFile is in best-chunk order), and the
-            // other half go by score.
-            const reserved = byFile.size * PER_FILE_FLOOR <= topK ? topK : Math.ceil(topK / 2);
-            for (let round = 0; round < PER_FILE_FLOOR; round++) {
-                for (const list of byFile.values()) {
-                    if (selected.length >= reserved) break;
-                    const c = list[round];
-                    if (c) tryAdd(c);
-                }
+            const files = new Set<string>();
+            for (const c of order) {
+                if (files.has(c.sourceId)) break;
+                files.add(c.sourceId);
+                tryAdd(c);
             }
         }
 
@@ -3254,7 +3344,7 @@ export class ModeHybridRetriever {
         const SECTION_CAP = Number(process.env.NATIVELY_RETRIEVAL_SECTION_CAP) || 4;
         {
             const perSection = new Map<string, number>();
-            for (const c of sorted) {
+            for (const c of order) {
                 if (selected.length >= topK) break;
                 const sec = sectionOf(c);
                 const n = perSection.get(sec) || 0;
@@ -3263,7 +3353,7 @@ export class ModeHybridRetriever {
             }
         }
 
-        for (const candidate of sorted) {
+        for (const candidate of order) {
             if (selected.length >= topK) break;
             tryAdd(candidate);
         }

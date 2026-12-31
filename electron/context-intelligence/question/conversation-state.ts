@@ -21,6 +21,9 @@ import { scopeKey } from '../contracts/types';
 import { isRetrievalFixEnabled } from '../contracts/retrieval-flags';
 import { isBareFollowUp, isResponseRequest, isContinuationFragment, responseRequestNamesItsSubject } from './turn-classifier';
 import { isRefinementFollowUp, requestNamesItsObject, comparativeNamesAThing } from '../../llm/FollowUpResolver';
+import { mentionsToolWord } from '../../llm/experienceQuestion';
+import { answeredAloud } from '../generation/unsaidCommitments';
+import { capScreenText, SCREEN_TRUNCATION_MARKER } from '../../services/screen/screenDescription';
 
 export interface ConversationTurn {
   role: 'user' | 'interviewer' | 'assistant';
@@ -105,6 +108,10 @@ export function screenSourceKey(from: { imagePaths?: readonly string[]; page?: s
   return createHash('sha1').update([...[...paths].sort(), page ? `page:${page}` : ''].join('\n')).digest('hex').slice(0, 16);
 }
 
+/** The parts of the state a follow-up is resolved against. */
+type FollowUpAnchors = Pick<ConversationState,
+  'previousQuestion' | 'activeTopic' | 'activePerson' | 'activeEntities' | 'previousDecision'>;
+
 export interface ConversationState {
   scopeId: string;
   /**
@@ -128,6 +135,8 @@ export interface ConversationState {
   activePerson?: string;
   activeEntities: string[];
   previousQuestion?: string;
+  /** What `previousQuestion` itself was resolved against, for a second run of it (see stateBefore). */
+  anchorsBefore?: FollowUpAnchors;
   /** A SUMMARY of the assistant's last answer, usable only to resolve
    *  references. Never promoted to evidence.
    *
@@ -203,8 +212,10 @@ export const MAX_SUMMARY_CHARS = 280;
 export const MAX_HISTORY_TURNS = 400;
 /** Per-answer cap in the ring. Deliberately far above MAX_SUMMARY_CHARS (280),
  *  which truncated a screenshot description mid-sentence and dropped the
- *  details every follow-up then asked about. */
-export const MAX_TURN_ANSWER_CHARS = 1200;
+ *  details every follow-up then asked about. At 1,200 "Translate it to German" and "Make the last
+ *  paragraph friendlier" saw only the first half of a mail (2026-12-25). Twenty long answers in a
+ *  row make the prompt 4% longer: what goes out of the ring is limited where the prompt is made. */
+export const MAX_TURN_ANSWER_CHARS = 6000;
 /** Per-turn cap on the SCREEN transcription, separate from the answer cap.
  *
  *  They were the same constant, and that was wrong in kind rather than in
@@ -222,12 +233,7 @@ export const MAX_TURN_ANSWER_CHARS = 1200;
  *  this against the old prompt's output would have quietly re-imposed the
  *  summary the transcription was written to replace. ~2k tokens per screen. */
 export const MAX_TURN_SCREEN_CHARS = 8000;
-/** Appended when a screen transcription IS cut, so the model knows the screen
- *  continued rather than that it has seen all of it. Without this a truncated
- *  transcription is indistinguishable from a short screen, and the model
- *  answers "that is everything that was shown" about a page it half saw. */
-export const SCREEN_TRUNCATION_MARKER =
-  '\n[TRUNCATED: the rest of this screen transcription is NOT available. Do not infer or extrapolate anything from the missing part.]';
+export { SCREEN_TRUNCATION_MARKER };
 
 /** Per-turn cap on the USER side of a history exchange.
  *
@@ -254,10 +260,7 @@ export function appendTurn(
     : rawQuestion;
   const answer = String(a ?? '').slice(0, MAX_TURN_ANSWER_CHARS);
   if (!question.trim() || !answer.trim()) return [...turns];
-  const rawShot = String(screen ?? '').trim();
-  const shot = rawShot.length > MAX_TURN_SCREEN_CHARS
-    ? rawShot.slice(0, MAX_TURN_SCREEN_CHARS) + SCREEN_TRUNCATION_MARKER
-    : rawShot;
+  const shot = capScreen(screen);
   return [...turns, {
     q: question, a: answer, ...(shot ? { screen: shot } : {}), ...(from ? { from } : {}), ...(shot && screenSource ? { screenSource } : {}),
   }]
@@ -267,7 +270,7 @@ export function appendTurn(
 /** The screen text as a turn stores it: trimmed, capped, marked when cut. */
 function capScreen(screen: unknown): string {
   const raw = String(screen ?? '').trim();
-  return raw.length > MAX_TURN_SCREEN_CHARS ? raw.slice(0, MAX_TURN_SCREEN_CHARS) + SCREEN_TRUNCATION_MARKER : raw;
+  return raw.length > MAX_TURN_SCREEN_CHARS ? capScreenText(raw, MAX_TURN_SCREEN_CHARS + SCREEN_TRUNCATION_MARKER.length) : raw;
 }
 
 /**
@@ -329,15 +332,26 @@ const SENTENCE_STARTERS = new Set(['tell', 'what', 'how', 'why', 'when', 'where'
 export function extractEntities(text: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  const add = (v: string) => { if (!seen.has(v)) { seen.add(v); out.push(v); } };
+  const add = (v: string) => {
+    if (seen.has(v)) return;
+    seen.add(v);
+    if (!STOP.has(v.toLowerCase())) out.push(v);
+  };
+  // A pasted text can hold thousands of capitals: what stands before one is read
+  // backwards from it, and the words with a capital in mid-sentence are collected once.
+  const lastBefore = (at: number): string => { let i = at; while (i > 0 && /\s/.test(text[i - 1])) i--; return text[i - 1] ?? ''; };
+  let midSentence: Set<string> | undefined;
+  const capitalInMidSentence = (token: string): boolean => {
+    midSentence ??= new Set([...text.matchAll(/(?<=\s)[A-Z]\w*/g)].filter((m) => /[^.!?]/.test(lastBefore(m.index))).map((m) => m[0]));
+    return midSentence.has(token);
+  };
 
   for (const m of text.matchAll(/\b([A-Z][A-Za-z0-9]{2,}(?:\s+[A-Z][A-Za-z0-9]{2,})?)\b/g)) {
     const token = m[1];
     const idx = m.index ?? 0;
     // Sentence-initial = start of string, or preceded only by whitespace after
     // sentence-ending punctuation.
-    const before = text.slice(0, idx);
-    const sentenceInitial = /(^|[.!?]\s*)$/.test(before);
+    const sentenceInitial = idx === 0 || /[.!?]/.test(lastBefore(idx));
     if (sentenceInitial && SENTENCE_STARTERS.has(token.split(/\s+/)[0].toLowerCase())) continue;
     // Any sentence's first word is capitalised, so that capital says nothing
     // (2026-09-24). SENTENCE_STARTERS only knew question words, and live STT
@@ -348,12 +362,15 @@ export function extractEntities(text: string): string[] {
     // it mid-sentence; acronyms, CamelCase and two-word names keep their
     // own signal.
     if (sentenceInitial && /^[A-Z][a-z0-9]+$/.test(token)
-        && !new RegExp(String.raw`[^.!?\s]\s+${token}\b`).test(text)) continue;
+        && !capitalInMidSentence(token)) continue;
     add(token);
+    if (out.length === MAX_ENTITIES) return out;
   }
-  for (const m of text.matchAll(/\b([a-z]+[A-Z]\w+|\w+\.\w+|\w+_\w+)\b/g)) add(m[1]);
-
-  return out.filter((e) => !STOP.has(e.toLowerCase())).slice(0, MAX_ENTITIES);
+  for (const m of text.matchAll(/\b([a-z]+[A-Z]\w+|\w+\.\w+|\w+_\w+)\b/g)) {
+    add(m[1]);
+    if (out.length === MAX_ENTITIES) return out;
+  }
+  return out;
 }
 
 /**
@@ -441,6 +458,27 @@ function trimLeadingFiller(name: string): string {
   return parts.join(' ');
 }
 
+/**
+ * Words before 's that name no person (2026-12-24). "There's also the import job", "Monday's interview, how long is it?"
+ * and "Kafka's retention" each took the place of the person being talked about, so after "Who is Sarah Chen?" the next
+ * "What did she say about the deadline?" went out as "(referring to: There)". "April", "May", "June" and "August" stay out
+ * of the list, and so do tools that are first names: a colleague may be called that.
+ */
+const NOT_A_PERSON = new Set(('there here she they one another other each someone somebody anyone anybody everyone everybody nobody nothing something everything '
+  + 'today yesterday tomorrow tonight monday tuesday wednesday thursday friday saturday sunday january february march july september october november december '
+  + 'sales marketing legal finance engineering product support operations management procurement').split(' '));
+const NAMES_AN_ORGANISATION = new Set(('google amazon microsoft apple facebook meta netflix uber airbnb spotify tesla intel nvidia adobe samsung apache natively '
+  + 'america europe china india germany france japan canada britain england').split(' '));
+const FIRST_NAME_AND_TOOL_RE = /^(?:cassandra|claude|jasmine|jenkins|julia|miro|ruby|travis)$/i;
+function personBeforePossessive(captured: string): string | undefined {
+  const parts = trimLeadingFiller(captured).split(/\s+/);
+  // "Today Sarah's team said ..." is about Sarah.
+  if (parts.length > 1 && /^(?:today|yesterday|tomorrow|tonight|there|here)$/i.test(parts[0])) parts.shift();
+  const head = parts[0].toLowerCase();
+  if (NAMES_AN_ORGANISATION.has(head) || (mentionsToolWord(parts[0]) && !FIRST_NAME_AND_TOOL_RE.test(head))) return undefined;
+  return parts.length === 1 && NOT_A_PERSON.has(head) ? undefined : parts.join(' ');
+}
+
 export function extractPersonEntities(text: string): string[] {
   const s = String(text);
   const out: string[] = [];
@@ -450,7 +488,7 @@ export function extractPersonEntities(text: string): string[] {
     if (!t || seen.has(t) || STOP.has(t.toLowerCase()) || SENTENCE_STARTERS.has(t.toLowerCase())) return;
     seen.add(t); out.push(t);
   };
-  for (const m of s.matchAll(POSSESSIVE_PERSON_RE)) add(m[1]);
+  for (const m of s.matchAll(POSSESSIVE_PERSON_RE)) add(personBeforePossessive(m[1]));
   for (const m of s.matchAll(TITLE_PERSON_RE)) add(m[1]);
   for (const m of s.matchAll(WHO_PERSON_RE)) add(m[1]);
   return out;
@@ -553,6 +591,44 @@ const boundDecision = (d: PriorTurnDecision): PriorTurnDecision => ({
   ...(d.precedenceReason ? { precedenceReason: d.precedenceReason } : {}),
 });
 
+const sameWords = (text: string | undefined) => String(text ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ').trim();
+
+/**
+ * Is `question` the previous question once more: the same words, or a follow-up that was answered too early and has its
+ * last words now? The early one counts only while it has no recorded answer: "Why?", answered, then "Why not?" are two.
+ */
+function isAskedAgain(question: string, state: ConversationState): boolean {
+  const before = sameWords(state.previousQuestion);
+  const now = sameWords(question);
+  if (!before || !now.startsWith(before)) return false;
+  return now === before || (now[before.length] === ' ' && isReferentialTurn(state.previousQuestion ?? '')
+    && sameWords(state.turns?.[state.turns.length - 1]?.q) !== before);
+}
+
+/** The anchors to keep for a second run of `question`, which is about to become the previous question. */
+export function anchorsBefore(question: string, state: ConversationState): FollowUpAnchors | undefined {
+  if (isAskedAgain(question, state)) return state.anchorsBefore;
+  const { previousQuestion, activeTopic, activePerson, activeEntities, previousDecision } = state;
+  return { previousQuestion, activeTopic, activePerson, activeEntities, previousDecision };
+}
+
+/**
+ * The state as it was before `question` was first asked; the state itself for a new question.
+ *
+ * The same follow-up is often run twice: the hotkey pressed again, a heard question answered before it was finished, a
+ * stopped answer asked once more. The first run had already become the previous question, so the second one was sent as
+ * "Why did you choose that? (follow-up to: "Why did you choose that?")" and what "that" meant was lost (2026-12-24).
+ */
+export function stateBefore(question: string, state: ConversationState): ConversationState {
+  if (!isAskedAgain(question, state)) return state;
+  const own = sameWords(question);
+  const turns = [...(state.turns ?? [])];
+  while (turns.length && sameWords(turns[turns.length - 1].q) === own) turns.pop();
+  return { ...state, ...(state.anchorsBefore ?? {
+    previousQuestion: undefined, activeTopic: undefined, activePerson: undefined, activeEntities: [], previousDecision: undefined,
+  }), turns };
+}
+
 /**
  * Advance the state after a turn.
  *
@@ -563,7 +639,8 @@ const boundDecision = (d: PriorTurnDecision): PriorTurnDecision => ({
 export function advance(prev: ConversationState | null, input: AdvanceInput): ConversationState {
   const sid = scopeKey(input.scope);
   // Same CONVERSATION, not same evidence scope — see conversationKey.
-  const base = prev && isSameConversation(prev, input.scope) ? prev : emptyState(input.scope);
+  const known = prev && isSameConversation(prev, input.scope) ? prev : emptyState(input.scope);
+  const base = stateBefore(input.question, known);
 
   const fresh = extractEntities(input.question);
   // A self-contained question moves the conversation on (2026-09-24): its
@@ -591,6 +668,7 @@ export function advance(prev: ConversationState | null, input: AdvanceInput): Co
     activePerson: persons[0] ?? base.activePerson,
     activeEntities: merged,
     previousQuestion: input.question,
+    anchorsBefore: anchorsBefore(input.question, known),
     previousAnswerSummary: input.answerSummary
       ? input.answerSummary.slice(0, MAX_SUMMARY_CHARS)
       : undefined,
@@ -601,8 +679,8 @@ export function advance(prev: ConversationState | null, input: AdvanceInput): Co
     // manual-chat path does not (the stream has not finished), and completes
     // the turn via recordAnswerSummary instead.
     turns: input.answerSummary
-      ? appendTurn(base.turns, input.question, input.answerSummary)
-      : [...base.turns],
+      ? appendTurn(known.turns, input.question, input.answerSummary)
+      : [...known.turns],
     previousEvidenceIds: input.evidenceIds ?? [],
     previousSourceIds: input.sourceIds ?? [],
     previousDecision: input.decision ? boundDecision(input.decision) : base.previousDecision,
@@ -920,7 +998,9 @@ export interface ResolvedReference {
     | 'VALUE_RECALL_FROM_HISTORY'
     // F-CTX-05 (2026-11-13): the previous question named nothing ("the second
     // one on your resume", "a project you're proud of"); its ANSWER did.
-    | 'RESOLVED_FROM_PREVIOUS_ANSWER';
+    | 'RESOLVED_FROM_PREVIOUS_ANSWER'
+    // 2026-12-31: the same, but the user had answered aloud in other words than the app suggested.
+    | 'RESOLVED_FROM_SPOKEN_ANSWER';
 }
 
 /** Words an answer commonly opens with that are capitalised only because they start it. */
@@ -986,7 +1066,8 @@ export function previousAnswerReferent(state: ConversationState | null): string 
     const opensSentence = /^[\s*_"'“‘(\[]*$/.test(first.slice(0, m.index ?? 0));
     if (opensSentence && /^[A-Z][a-z0-9]+$/.test(token)) {
       const spoken = [answer, pq, ...(state.turns ?? []).flatMap((t) => [t.q, t.a])].join('\n');
-      const midSentence = new RegExp(String.raw`[^.!?;:\s*_]\**\s+\**${token}\b`).test(spoken);
+      // On one line only: a question without its "?" ran on into the answer under it, and every opener counted (2026-12-24).
+      const midSentence = new RegExp(String.raw`[^.!?;:\s*_]\**[^\S\n]+\**${token}\b`).test(spoken);
       // An answer that INTRODUCES a name opens with it too: "Ledgerline, a Go reconciliation service I led", "Atlas is a
       // Python pipeline". That shape, on a word the conversation never writes in lowercase, is a name.
       const rest = first.slice((m.index ?? 0) + token.length);
@@ -1064,8 +1145,9 @@ export function resolveReference(
   state: ConversationState | null,
   scope?: EvidenceScope,
   /** `heard`: the question was spoken by the other side (not typed, not the user's own words). Optional so every
-   *  existing caller is unchanged; only a reading that is safe for heard questions alone looks at it. */
-  opts?: { heard?: boolean; modeId?: string },
+   *  existing caller is unchanged; only a reading that is safe for heard questions alone looks at it. `speech`: the
+   *  meeting's recent speech ("[ME]: ...", "[INTERVIEWER]: ..."). */
+  opts?: { heard?: boolean; modeId?: string; speech?: string },
 ): ResolvedReference {
   const q = question.trim();
   if (!state) return { resolved: q, usedState: false, reason: 'NO_CONVERSATION_STATE' };
@@ -1088,6 +1170,8 @@ export function resolveReference(
   if (scope && isRetrievalFixEnabled('referentScopeCheck') && !isSameConversation(state, scope)) {
     return { resolved: q, usedState: false, reason: 'SCOPE_CHANGED' };
   }
+  const latest = state;
+  state = stateBefore(q, state);
 
   // Pronoun DETECTION only: drop the `its own` / `their own` idiom, which can
   // never refer outside the sentence (see NONREFERENTIAL_POSSESSIVE_RE). `q`
@@ -1212,7 +1296,16 @@ export function resolveReference(
   // to the person slot only) and not for a rephrase request, which is about
   // how to say the previous answer, not about a thing it named.
   if (!personal && !rephrase && (pronoun || bare || fragment)) {
-    const fromAnswer = previousAnswerReferent(state);
+    // TYPED again, "Why?" asks about the answer it just got. HEARD again, it is one spoken question answered twice.
+    const fromAnswer = (opts?.heard === true ? undefined : previousAnswerReferent(latest)) ?? previousAnswerReferent(state);
+    // The user said something else than the app had suggested: then "it" is in their words (2026-12-31). Suggested "the
+    // Kafka setup", said "a billing service", and "How did you test it?" was answered about Kafka, 4 of 4. Not when
+    // they named the same thing in other words, and never the referent of later turns: it is a sentence, not a name.
+    const suggestion = state.turns?.[state.turns.length - 1]?.a ?? '';
+    const aloud = fromAnswer && opts?.heard === true ? answeredAloud(opts.speech, state.previousQuestion, suggestion, 160) : '';
+    if (fromAnswer && aloud && !aloud.toLowerCase().includes(fromAnswer.toLowerCase())) {
+      return { resolved: `${q} (referring to: what the user answered aloud, "${aloud}")`, usedState: true, reason: 'RESOLVED_FROM_SPOKEN_ANSWER' };
+    }
     if (fromAnswer) {
       return {
         resolved: `${q} (referring to: ${fromAnswer}, named in the previous answer)`,

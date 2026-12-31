@@ -65,6 +65,8 @@ export class DictationController {
     private startedAt = 0;
     private timer: unknown = null;
     private captureError: Error | null = null;
+    /** The microphone failed while recording, and the user was told. */
+    private micFailed = false;
     private generation = 0;
 
     constructor(private readonly deps: DictationDeps) {}
@@ -107,6 +109,7 @@ export class DictationController {
         this.audio = { frames: [], totalMs: 0 };
         this.heardSpeech = false;
         this.captureError = null;
+        this.micFailed = false;
         this.startedAt = (this.deps.now ?? Date.now)();
         const maxMs = this.deps.maxMs ?? DICTATION_MAX_MS;
         // The wait for the last words follows the provider (dictationSession.liveTimingFor).
@@ -136,6 +139,13 @@ export class DictationController {
                 if (gen !== this.generation) return;
                 this.captureError = err;
                 this.log(`microphone error: ${err?.message}`);
+                if (this.state !== 'recording') return; // still opening: the default one is tried next
+                // No more audio comes after an error (MicrophoneCapture). It used to go
+                // on "Listening" and drop what was said (2026-12-24): say so at once,
+                // and make text of what was heard.
+                this.micFailed = true;
+                this.notify('mic-failed');
+                void this.stop();
             },
         };
         try {
@@ -161,6 +171,11 @@ export class DictationController {
         }, maxMs);
     }
 
+    /** No words. Nothing to add when the user was just told that the microphone failed. */
+    private notifyNoWords(): void {
+        if (!this.micFailed) this.notify('nothing-heard');
+    }
+
     private async stop(): Promise<void> {
         if (this.state !== 'recording') return;
         const gen = this.generation;
@@ -177,13 +192,14 @@ export class DictationController {
         try {
             if (!this.audio.frames.length) {
                 live?.dispose();
-                this.notify(this.captureError ? 'mic-failed' : 'nothing-heard');
+                if (this.captureError && !this.micFailed) this.notify('mic-failed');
+                else this.notifyNoWords();
                 return;
             }
             if (!this.heardSpeech) {
                 // Nothing above the speech level: no audio leaves the machine for silence.
                 live?.dispose();
-                this.notify('nothing-heard');
+                this.notifyNoWords();
                 return;
             }
             let raw = '';
@@ -193,7 +209,7 @@ export class DictationController {
             } catch (liveErr) {
                 this.log(`live transcription failed (${(liveErr as Error)?.message}); transcribing the recording instead`);
                 const clip = clipOf(this.audio, this.startedAt);
-                if (!clip) { this.notify('nothing-heard'); return; }
+                if (!clip) { this.notifyNoWords(); return; }
                 try {
                     raw = await this.deps.transcribeClip(clip);
                 } catch (err) {
@@ -203,7 +219,7 @@ export class DictationController {
                 }
             }
             if (!raw.trim()) {
-                this.notify('nothing-heard');
+                this.notifyNoWords();
                 return;
             }
             let text = raw.trim();

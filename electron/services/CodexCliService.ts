@@ -41,7 +41,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import sharp from 'sharp';
+import sharp from '../utils/lazySharp';
 import { CodexOAuthService } from './CodexOAuthService';
 import { isChatGptUnsupportedCodexModel } from './CodexModelCatalog';
 import { readCodexCliAuth, type CodexCliAuthState } from './CodexCliAuth';
@@ -837,7 +837,8 @@ export class CodexCliService {
         // 4xx. Only before any text: a retry after that would repeat it.
         if (!yielded && retryWithoutServiceTier(String(e?.message ?? ''))) continue;
         if (e instanceof TransientStreamError) {
-          if (attempt >= TRANSIENT_RETRY_MAX) {
+          // Nor after text here: the retry writes the answer from its start again.
+          if (yielded || attempt >= TRANSIENT_RETRY_MAX) {
             throw new Error(e.message);
           }
           await sleepWithJitter(attempt);

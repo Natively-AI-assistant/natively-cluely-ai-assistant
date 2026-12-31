@@ -199,6 +199,8 @@ export interface BridgeInput {
    */
   diagramTurn?: { note?: string; activeDesignBlock?: string };
   conversationSummary?: string;
+  /** The language of the answers is fixed in Settings. See ComposeInput.answerLanguagePinned. */
+  answerLanguagePinned?: boolean;
   /** The speech of the whole meeting, for a typed question about what the user said. See ComposeInput.ownSpeech. */
   ownSpeech?: string;
   /**
@@ -365,6 +367,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
         ? { transcriptQuestion: question }
         : { manualQuestion: question }),
       questionHeard: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app',
+      speech: input.conversationSummary,
       questionConfidence: input.questionConfidence,
       userAnswerPolicy,
       isFollowUp: input.isFollowUp,
@@ -696,6 +699,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       codeRepos,
       diagramTurn,
       conversationSummary: convoSummary,
+      answerLanguagePinned: input.answerLanguagePinned,
       // What-to-answer answers the OTHER person's question: their "I" is theirs.
       heardQuestion: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app',
       questionSpokenByUser: input.surface === 'what-to-answer' && input.questionSpeaker === 'user',
@@ -716,6 +720,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       conversationHasScreenObservation: historyCarriesScreenText && Boolean(convoSummary),
       attachedSourceCount: input.attachedSourceCount,
       profileSourceCount: input.profileSourceCount,
+      profilePostingCount: input.resolvedProfileSources?.filter((s) => s.role === 'profile_job_description').length,
       // F-ACC-14: the source-available build has no Profile Intelligence; its
       // no-evidence wording must not send the user there.
       profileFeatureAvailable: profileFeatureAvailable(),

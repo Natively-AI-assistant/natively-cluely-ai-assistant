@@ -28,6 +28,7 @@ import { writeFileSync, rmSync, mkdtempSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { DIAGRAM_LIMITS } from '../../src/lib/diagram/diagramPolicy.mjs';
 
 const ROOT = process.cwd();
 const RENDERER = resolve(ROOT, 'src/lib/diagram/mermaidRenderer.ts');
@@ -172,6 +173,11 @@ app.whenReady().then(async () => {
       const dfa = d.compileVisualSource('notation', JSON.stringify({ kind: 'automaton', type: 'dfa', alphabet: ['a', 'b'], states: ['q0', 'q1', 'q2'], start: 'q0', accepting: ['q2'], transitions: [{ from: 'q0', symbol: 'a', to: 'q1' }, { from: 'q0', symbol: 'b', to: 'q0' }, { from: 'q1', symbol: 'a', to: 'q1' }, { from: 'q1', symbol: 'b', to: 'q2' }, { from: 'q2', symbol: 'a', to: 'q1' }, { from: 'q2', symbol: 'b', to: 'q0' }] }), colors);
       const dfaDrawn = await d.renderDiagram(dfa.mermaid, colors);
       const dfaSvg = dfaDrawn.ok ? dfaDrawn.svg : '';
+      // A lexer's automaton: its symbols are characters Mermaid reads as syntax.
+      const SYMBOLS = ['<', '>', '=', '&', '`', '\\n', '#', '|'];
+      const lexer = d.compileVisualSource('notation', JSON.stringify({ kind: 'automaton', type: 'nfa', alphabet: SYMBOLS, states: ['q0', '<=', '<>'], start: 'q0', accepting: ['<=', '<>'], transitions: SYMBOLS.map((symbol, i) => ({ from: ['q0', '<=', '<>'][i % 3], symbol, to: ['q0', '<=', '<>'][Math.floor(i / 3)] })) }), colors);
+      const lexerDrawn = lexer.ok ? await d.renderDiagram(lexer.mermaid, colors) : { ok: false, stage: 'compile', code: lexer.message };
+      const lexerTexts = lexerDrawn.ok ? [...new DOMParser().parseFromString(lexerDrawn.svg, 'image/svg+xml').querySelectorAll('text')].map((t) => t.textContent.replace(/\u2060/g, '').trim()) : [];
       // Families that are refused on purpose stay refused in the browser too.
       const refused = {};
       for (const [name, src] of Object.entries({ pie: 'pie title x\n    "a" : 1', xychart: 'xychart-beta\n    bar [1, 2]', quadrant: 'quadrantChart\n    title x', sankey: 'sankey-beta\nA,B,1', journey: 'journey\n    title x\n    section s\n      t: 3: me' })) {
@@ -241,6 +247,7 @@ app.whenReady().then(async () => {
           },
         },
         payloads,
+        lexer: { ok: lexerDrawn.ok, missing: [...SYMBOLS, 'q0', '<=', '<>'].filter((t) => !lexerTexts.includes(t)), message: lexerDrawn.ok ? '' : `${lexerDrawn.stage}:${lexerDrawn.code}` },
         dfa: { ok: dfaDrawn.ok, doubleCircles: (dfaSvg.match(/class="[^"]*outer-path|<g class="node[^"]*"[^>]*>\s*<g class="outer-path"/g) || []).length, circles: (dfaSvg.match(/<circle/g) || []).length, labels: ['q0', 'q1', 'q2'].every((q) => dfaSvg.includes(`>${q}<`)), startInvisible: /fill:\s*none[^"]*stroke:\s*none|stroke:\s*none[^"]*fill:\s*none/.test(dfaSvg), decodes: dfaSvg ? await decodes(dfaSvg) : false },
         refused,
         mindmap: { ok: shaped.ok, neutralised: shaped.ok ? shaped.neutralised : [], hasLabel: shaped.ok ? shaped.svg.includes('Launch') : false },
@@ -253,6 +260,7 @@ app.whenReady().then(async () => {
       check(`${p.id}: the drawing decodes as an image and is inert`, p.decodes && p.safe && p.sanitised, JSON.stringify(p));
     }
     check('a DFA draws: three states, labelled, with a double circle for the accepting one', families.dfa.ok && families.dfa.labels && families.dfa.circles >= 4 && families.dfa.decodes, JSON.stringify(families.dfa));
+    check('an automaton over <, >, =, &, ` and \\n draws every symbol', families.lexer.ok && families.lexer.missing.length === 0, JSON.stringify(families.lexer));
     check('…and its start arrow comes from an invisible node', families.dfa.startInvisible, JSON.stringify(families.dfa));
     check('numeric Mermaid families are refused by policy, not attempted', Object.values(families.refused).every(Boolean), JSON.stringify(families.refused));
     {
@@ -650,7 +658,7 @@ app.whenReady().then(async () => {
       const ms = performance.now() - t0;
       const rejected = await d.renderDiagram(tooBig, colors);
       return { ok: r.ok, ms, failure: r.ok ? null : r, complexity: d.checkDiagramSource(allowed).complexity, rejected: { ok: rejected.ok, stage: rejected.stage, code: rejected.code } };
-    }, DARK, largeFlowchart(50, 40), largeFlowchart(90, 60));
+    }, DARK, largeFlowchart(50, 40), largeFlowchart(DIAGRAM_LIMITS.maxNodes + 1, 60));
     check('a 50-node / 89-edge graph (inside the limits) renders', big.ok, JSON.stringify(big.failure));
     check('…in bounded time (< 4 s on this machine)', big.ms < 4000, `${big.ms.toFixed(0)} ms`);
     check('a graph over the node limit is rejected by policy, not attempted', !big.rejected.ok && big.rejected.stage === 'policy' && big.rejected.code === 'too_large', JSON.stringify(big.rejected));

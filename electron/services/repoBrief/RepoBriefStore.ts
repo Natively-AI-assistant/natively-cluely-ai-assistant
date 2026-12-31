@@ -56,14 +56,15 @@ export class RepoBriefStore {
     return path.join(this.dir, `repo-${safe}.json`);
   }
 
+  /** The saved list. Throws while the file is there but cannot be read (a Windows scanner holds it): that is not an empty list. */
   loadList(): StoredRepo[] {
+    const r = readTextFileSync(this.listFile());
+    if (r.state === 'missing') return [];
     try {
-      const r = readTextFileSync(this.listFile());
-      if (r.state === 'missing') return [];
       const parsed = JSON.parse(r.text) as ListFile;
       return Array.isArray(parsed?.repos) ? parsed.repos.filter((x) => x && typeof x.key === 'string') : [];
     } catch (e: any) {
-      console.warn('[RepoBriefStore] repos.json unreadable, starting empty:', e?.message);
+      console.warn('[RepoBriefStore] repos.json is damaged, starting empty:', e?.message);
       return [];
     }
   }

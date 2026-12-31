@@ -52,18 +52,37 @@ const SENTENCE_REJECT_THRESHOLD = 0.15;
 // judge in isolation and are folded into the whole-body score instead.
 const MIN_SENTENCE_WORDS_TO_SCORE = 4;
 
+type SourceLookup = (word: string) => boolean;
+
+/**
+ * Does the source contain this word (also inside a longer one)? Made once per
+ * document: every card used to lower-case the whole source twice and search it
+ * for each of its words, which held the main process for 0.3 s on a 70-page
+ * upload and 4.8 s on a 700-page one. A word the source has as a word needs no
+ * search at all, and any other is searched for once.
+ */
+function sourceLookup(sourceContent: string): SourceLookup {
+  const lower = sourceContent.toLowerCase();
+  const known = new Map<string, boolean>();
+  for (const word of contentWords(sourceContent)) known.set(word, true);
+  return (word) => {
+    let found = known.get(word);
+    if (found === undefined) known.set(word, found = lower.includes(word));
+    return found;
+  };
+}
+
 /**
  * Token-overlap grounding check: what fraction of the card body's unique
  * content words actually appear in the source content? A card whose body is
  * mostly invented (or copy-pasted from elsewhere) will score low.
  */
-function groundingScore(cardBody: string, sourceContent: string): number {
+function groundingScore(cardBody: string, inSource: SourceLookup): number {
   const bodyWords = new Set(contentWords(cardBody));
   if (bodyWords.size === 0) return 0;
-  const sourceLower = sourceContent.toLowerCase();
   let found = 0;
   for (const w of bodyWords) {
-    if (sourceLower.includes(w)) found++;
+    if (inSource(w)) found++;
   }
   return found / bodyWords.size;
 }
@@ -84,8 +103,7 @@ function groundingScore(cardBody: string, sourceContent: string): number {
  * sentences — one bad sentence should not be diluted by several good ones,
  * same reasoning as the whole-body check but applied at finer grain.
  */
-function minSentenceGroundingScore(cardBody: string, sourceContent: string): number | null {
-  const sourceLower = sourceContent.toLowerCase();
+function minSentenceGroundingScore(cardBody: string, inSource: SourceLookup): number | null {
   const sentences = cardBody.split(/(?<=[.!?])\s+/);
   let minScore: number | null = null;
   for (const sentence of sentences) {
@@ -94,7 +112,7 @@ function minSentenceGroundingScore(cardBody: string, sourceContent: string): num
     const uniqueWords = new Set(words);
     let found = 0;
     for (const w of uniqueWords) {
-      if (sourceLower.includes(w)) found++;
+      if (inSource(w)) found++;
     }
     const score = found / uniqueWords.size;
     if (minScore === null || score < minScore) minScore = score;
@@ -102,7 +120,11 @@ function minSentenceGroundingScore(cardBody: string, sourceContent: string): num
   return minScore;
 }
 
-export function verifyCard(card: KnowledgeCard, sourceContent: string): CardVerificationResult {
+export function verifyCard(
+  card: KnowledgeCard,
+  sourceContent: string,
+  inSource: SourceLookup = sourceLookup(sourceContent),
+): CardVerificationResult {
   const reasons: string[] = [];
 
   if (!card.type) reasons.push('empty type');
@@ -113,7 +135,7 @@ export function verifyCard(card: KnowledgeCard, sourceContent: string): CardVeri
     reasons.push('no source quote');
   }
 
-  const score = groundingScore(card.body, sourceContent);
+  const score = groundingScore(card.body, inSource);
   let downgradedConfidence: CardVerificationResult['downgradedConfidence'];
   if (score < REJECT_CONFIDENCE_THRESHOLD) {
     reasons.push(`body not grounded in source text (overlap=${score.toFixed(2)})`);
@@ -126,7 +148,7 @@ export function verifyCard(card: KnowledgeCard, sourceContent: string): CardVeri
   // body, which the whole-body average above can miss (the grounded
   // majority pulls the average score above REJECT_CONFIDENCE_THRESHOLD even
   // when one sentence is entirely invented).
-  const sentenceScore = minSentenceGroundingScore(card.body, sourceContent);
+  const sentenceScore = minSentenceGroundingScore(card.body, inSource);
   if (sentenceScore !== null && sentenceScore < SENTENCE_REJECT_THRESHOLD) {
     reasons.push(`body contains a sentence with near-zero grounding in source text (min sentence overlap=${sentenceScore.toFixed(2)})`);
   }
@@ -157,8 +179,9 @@ export function verifyCards(cards: KnowledgeCard[], sourceContent: string): {
   const rejected: Array<{ card: KnowledgeCard; result: CardVerificationResult }> = [];
   const results: CardVerificationResult[] = [];
 
+  const inSource = sourceLookup(sourceContent);
   for (const card of cards) {
-    const result = verifyCard(card, sourceContent);
+    const result = verifyCard(card, sourceContent, inSource);
     results.push(result);
     if (result.rejected) {
       rejected.push({ card, result });

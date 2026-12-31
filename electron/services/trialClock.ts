@@ -14,8 +14,9 @@
 //   2. Once the trial is over by the server's word (/v1/trial/status
 //      `expired`) or by this clock, it is marked ended and stays ended.
 //
-// What it costs an honest user: a computer clock that ran ahead during the
-// trial ends it early by that much (it did before too). No process.platform:
+// A computer whose clock runs ahead of the server's when the trial starts gets
+// the trial's times moved onto its own clock (onThisClock). What is left: a clock
+// put forward DURING the trial ends it early by that much. No process.platform:
 // performance.now() is monotonic on macOS and Windows alike.
 
 export const SAVE_EVERY_MS = 30_000;
@@ -79,6 +80,26 @@ export function createTrialClock(
       if (Number.isFinite(serverNowMs)) advance(serverNowMs);
     },
   };
+}
+
+/** Ahead by less than this is the way of the answer, not a wrong clock. */
+const CLOCK_AHEAD_MS = 60_000;
+
+/**
+ * A /v1/trial/start answer with its times on this computer's clock.
+ * `serverDate` is the answer's Date header. A computer that is 30 minutes ahead
+ * or more (the wrong time zone with the time set by hand) found its only free
+ * trial over the moment it began. One that is behind needs nothing here: the
+ * trial clock starts at the server's time.
+ */
+export function onThisClock<T extends { started_at?: unknown; expires_at?: unknown }>(data: T, serverDate: string | null | undefined, wallNow = Date.now()): T {
+  const ahead = wallNow - Date.parse(serverDate ?? '');
+  if (!data || !(ahead > CLOCK_AHEAD_MS)) return data;
+  const moved = (iso: unknown) => {
+    const at = typeof iso === 'string' ? Date.parse(iso) : NaN;
+    return Number.isFinite(at) ? new Date(at + ahead).toISOString() : iso;
+  };
+  return { ...data, started_at: moved(data.started_at), expires_at: moved(data.expires_at) };
 }
 
 /** Is this trial over? No trial counts as over. */

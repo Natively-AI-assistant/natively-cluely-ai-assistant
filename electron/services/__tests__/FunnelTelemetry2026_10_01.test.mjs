@@ -35,7 +35,9 @@ const origFetch = globalThis.fetch;
 /** Load a fresh FunnelTelemetry against a fresh user-data directory. */
 function load({ packaged = true, settings, env = {}, state } = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'funnel-telemetry-'));
-  if (settings) fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
+  // A folder of that name: there, and not readable, on every system.
+  if (settings === 'unreadable') fs.mkdirSync(path.join(userData, 'settings.json'));
+  else if (settings) fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
   if (state) fs.writeFileSync(path.join(userData, 'funnel_state.json'), JSON.stringify(state));
   for (const k of ENV_KEYS) delete process.env[k];
   Object.assign(process.env, env);
@@ -152,6 +154,17 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     assert.equal(throughWebsite(tagged.url).searchParams.get('metadata_install_id'), h.installId(), 'the checkout link carries the install id whatever Usage statistics says');
     await h.ft.tick();
     assert.equal(h.posts.length, 0);
+  });
+
+  test('settings that cannot be read may say "off": nothing is counted or sent (2026-12-25)', async () => {
+    // Another program holds settings.json while the app starts: the app ran on its
+    // defaults, and for this one switch that is "on".
+    const h = load({ packaged: true, settings: 'unreadable' });
+    assert.equal(h.ft.isEnabled(), false);
+    assert.equal(h.ft.track('trial_expired'), 'disabled');
+    await h.ft.tick();
+    assert.equal(h.posts.length + h.registrations.length, 0);
+    assert.equal(h.state(), null);
   });
 
   test('telemetry explicitly on in settings is on', () => {
@@ -332,7 +345,8 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     // The hook's whole body: since 2026-12-02 the window-open handler and the
     // will-navigate guard both hand links to one sendLinkOutside below them.
     const block = src.slice(a, src.indexOf("app.on('browser-window-created'", a));
-    assert.match(block, /setWindowOpenHandler\(\(\{ url \}\) => \{\s*sendLinkOutside\(url, 'window\.open'\);\s*return \{ action: 'deny' \};/);
+    // Before it only the app's own small windows (2026-12-29): a one-time name, about:blank, never a link.
+    assert.match(block, /setWindowOpenHandler\(\(details\) => \{[\s\S]{0,400}if \(small\) return small;\s*sendLinkOutside\(details\.url, 'window\.open'\);\s*return \{ action: 'deny' \};/);
     assert.match(block, /event\.preventDefault\(\);\s*sendLinkOutside\(url, 'navigation'\);/);
     assert.match(block, /if \(shouldOpenExternally\(url\)\) \{/);
     assert.match(block, /funnelTelemetry\.openOutgoing\(url, 'other', open\)/);

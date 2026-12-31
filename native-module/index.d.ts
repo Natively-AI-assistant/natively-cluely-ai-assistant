@@ -99,6 +99,11 @@ export declare class SystemAudioCapture {
   getNativeSampleRate(): number
   start(callback: ((err: Error | null, arg: Buffer) => any), onSpeechEnded?: (((err: Error | null, arg: boolean) => any)) | undefined | null, onSpeechEdge?: (((err: Error | null, arg: SpeechEdgeEvent) => any)) | undefined | null): void
   stop(): void
+  /**
+   * stop(), with the wait on a worker thread: the promise settles when stop()
+   * would have returned. The run is told to stop before this returns.
+   */
+  stopInBackground(): Promise<void>
 }
 
 /**
@@ -227,6 +232,14 @@ export interface DisplayMirrorState {
   mirroredDisplays: number
 }
 
+/** One monitor's picture, in the monitor's own size. */
+export interface MonitorPicture {
+  width: number
+  height: number
+  /** Blue, green, red, 255; rows from the top. */
+  bgra: Buffer
+}
+
 export interface NativeCaptureLogLine {
   /** Wall-clock ms since the Unix epoch when the line was written. */
   atMs: number
@@ -348,6 +361,9 @@ export declare function getCalendarEvents(startMs: number, endMs: number): Promi
 
 export declare function getDisplayMirrorState(): DisplayMirrorState
 
+/** The monitor that starts at this place, in physical pixels. */
+export declare function grabMonitor(x: number, y: number, width: number, height: number): Promise<MonitorPicture | null>
+
 /**
  * Name of the current default input device (cpal), the id get_input_devices
  * uses for it. Empty string when there is none. JS polls it during a meeting
@@ -398,6 +414,20 @@ export declare function getInputDevices(): Array<AudioDeviceInfo>
 export declare function getMicUsers(): Array<MicUser> | null
 
 export declare function getOutputDevices(): Array<AudioDeviceInfo>
+/**
+ * get_input_devices / get_output_devices on a worker thread: on macOS a device
+ * that is slow to answer held the main thread for 10 to 12 s, and on Windows the
+ * first list after a start loads its audio system, 65-92 ms (2026-12-29).
+ */
+export declare function listDevices(outputs: boolean): Promise<Array<AudioDeviceInfo>>
+/**
+ * Where the main thread stands now, nearest first: names of functions and
+ * positions in program files, never a value. Asked from the freeze watch's
+ * thread; null on the main thread itself, or before noteMainThread.
+ */
+export declare function mainThreadStack(): Array<string> | null
+/** Tells mainThreadStack which thread to look at. Called once, on the main thread. */
+export declare function noteMainThread(): void
 
 /**
  * macOS: the "System Audio Recording" grant the Core Audio tap needs:

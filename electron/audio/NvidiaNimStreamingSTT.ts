@@ -1,8 +1,9 @@
 import { EventEmitter } from 'events';
 import { RECOGNITION_LANGUAGES } from '../config/languages';
-import { createNvcfStreamingRecognize } from './rivaProto';
+import { createNvcfStreamingRecognize, NVCF_GRPC_TARGET } from './rivaProto';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { SttReopenMark } from './sttReopen';
+import { ServerDoor } from './serverDoor';
 import {
   DEFAULT_NVIDIA_NIM_STT_MODEL,
   NVIDIA_NIM_STT_MODEL_CONFIG,
@@ -70,8 +71,11 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
   // Bumped on every connect(). Handlers capture their own generation so a dead
   // stream's late 'error'/'end' cannot null out its replacement.
   private generation = 0;
+  /** Counts meetings: a stream of an earlier one has nothing to say in this one (see stop()). */
+  private session = 0;
   /** Why the next stream opens, for the diagnostics (sttReopen.ts). */
   private readonly reopen = new SttReopenMark();
+  private readonly door = new ServerDoor(() => `https://${NVCF_GRPC_TARGET}`, () => this.dialNow());
 
   /**
    * The gRPC stream factory, injectable so the response handling — notably the
@@ -97,15 +101,24 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
     this.streamFactory = streamFactory;
   }
 
-  setSampleRate(rate: number) { this.sampleRate = rate; }
+  setSampleRate(rate: number) {
+    if (rate === this.sampleRate) return;
+    this.sampleRate = rate;
+    this.rotate();
+  }
   setAudioChannelCount(count: number) { this.channels = count; }
   setCredentials(_path: string) {}
   setRecognitionLanguage(key: string) {
+    const before = this.resolveLanguageCode();
+    this.language = this.languageFor(key);
+    if (this.resolveLanguageCode() !== before) this.rotate();
+  }
+  private languageFor(key: string): string | null {
     // 'auto' falls back to the model's own default, which for the multilingual
     // profiles is Riva's 'multi' auto-detect code — NOT an empty string, which
     // Riva rejects (language_code is documented Required).
-    if (key === 'auto') { this.language = null; return; }
-    this.language = RECOGNITION_LANGUAGES[key]?.bcp47 || RECOGNITION_LANGUAGES[key]?.iso639 || this.language;
+    if (key === 'auto') return null;
+    return RECOGNITION_LANGUAGES[key]?.bcp47 || RECOGNITION_LANGUAGES[key]?.iso639 || this.language;
   }
 
   /** The language_code actually sent; never empty. */
@@ -130,9 +143,14 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
     this.active = false;
     this.silenceTail.cancel();
     this.clearReconnectTimer();
+    this.door.leave();
     this.dropBuffer();
     try { this.stream?.end(); } catch {}
     this.stream = null;
+    // end() still brings the last final. main reconnects a channel with stop()
+    // and start() in one go, and there it belongs to the meeting; after a stop
+    // that lasts it would land in the next one.
+    queueMicrotask(() => { if (!this.active) this.session++; });
   }
 
   /**
@@ -165,7 +183,15 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
    *
    * stop() still ends the stream outright; that one really is end of session.
    */
-  finalize() {
+  finalize() { this.rotate(); }
+
+  /**
+   * As described above. Also when the language or the sample rate changes: a
+   * call gets its config once, so an open one kept the old language for the
+   * rest of the meeting (2026-12-24). Without an open call there is nothing to
+   * do: the next connect() reads the new values.
+   */
+  private rotate() {
     if (!this.active) return;
     const dying = this.stream;
     if (!dying) return;
@@ -220,6 +246,15 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
   }
 
+  /** The network is back (serverDoor.ts): open a stream now, not at the end of the wait. */
+  private dialNow() {
+    // One that is still connecting holds the audio written into it and goes on by itself.
+    if (!this.active || this.stream) return;
+    this.clearReconnectTimer();
+    this.reconnectAttempts = 0;
+    this.connect();
+  }
+
   /**
    * A gRPC stream that ends or errors mid-meeting is normal (idle timeouts,
    * network blips). Without this the class stayed `active` with a null stream
@@ -228,11 +263,13 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
    */
   private scheduleReconnect() {
     if (!this.active || this.reconnectTimer) return;
+    this.door.watch();
     // Clear anything left over from an earlier gap. Audio written DURING this
     // gap still buffers (bounded to MAX_BUFFERED_BYTES) and is flushed on
     // reconnect, so a short blip costs latency rather than the user's words.
     this.dropBuffer();
-    if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
+    // Not while the network is away: that is no reason to give up on NVIDIA.
+    if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS && !this.door.shut) {
       console.error('[NvidiaNimSTT] Max reconnect attempts reached — giving up');
       // terminal: this class never retries again, so main must show "failed"
       // rather than the "reconnecting" its one earlier error left up.
@@ -250,15 +287,17 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
 
   private connect() {
     const gen = ++this.generation;
+    const session = this.session;
     const startedAt = Date.now();
     try {
       const cfg = NVIDIA_NIM_STT_MODEL_CONFIG[this.model];
       this.stream = this.streamFactory(this.apiKey, cfg.functionId);
       let announced = false;
       this.stream.on('data', (response: any) => {
+        if (session !== this.session) return;
         // A response proves the session works; clear the backoff so a later
         // blip starts from 1s again instead of inheriting this session's count.
-        if (gen === this.generation) this.reconnectAttempts = 0;
+        if (gen === this.generation) { this.reconnectAttempts = 0; this.door.leave(); }
         // A gRPC stream has no "open": its first response is the proof. Main
         // maps it to awaiting-audio, which clears "Transcription Reconnecting"
         // after a reconnect (2026-11-09). Once per stream.

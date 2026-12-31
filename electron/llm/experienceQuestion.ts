@@ -1,3 +1,5 @@
+import { relatedToolNamed } from './relatedTools';
+
 /**
  * A heard question that asks whether the user has done, used or worked with something ("have you used Kafka?",
  * "what's your experience with Go?", "how comfortable are you with Spark?", "do you know MongoDB?").
@@ -398,7 +400,10 @@ const QUALIFIER_RE = /^(?:(?:a lot|a bit|a little|much|before|recently|lately|ye
 /** After "how is your <tool>": "How are your Python skills?", "How is your Python these days?". Used only for that form (NATIVELY_HOW_IS_YOUR_TOOL), so "Have you used Docker currently?" is read as before. */
 const HOW_IS_YOUR_QUALIFIER_RE = /^(?:(?:skills?|knowledge|level|these days|nowadays|lately|now|at the moment|currently|today|experience|before|at all|much|professionally|in production)(?:\s+|$))*$/i;
 /** The company in front of a product's name: "AWS Lambda" is Lambda, "Apache Spark" is Spark. */
-const VENDOR_WORDS = new Set(['aws', 'amazon', 'apache', 'google', 'azure', 'microsoft', 'gcp', 'oracle', 'ibm', 'hashicorp']);
+const VENDOR_WORDS = new Set(['aws', 'amazon', 'apache', 'google', 'azure', 'microsoft', 'ms', 'gcp', 'oracle', 'ibm', 'hashicorp', 'adobe', 'atlassian']);
+/** Words of a tool's name that any résumé has: "Data" in "Data Studio" says nothing about it. */
+const ORDINARY_NAME_PARTS = new Set(['data', 'web', 'cloud', 'server', 'service', 'services', 'studio', 'visual', 'team', 'teams', 'native',
+  'test', 'testing', 'code', 'design', 'power', 'analytics', 'manager', 'management', 'suite', 'tools', 'platform', 'database', 'project', 'business', 'marketing', 'sales', 'time', 'unit', 'open']);
 /** Two spellings of one tool, each side a name people say for the other. Kept to exact synonyms. */
 const TOOL_ALIASES: string[][] = [
   ['k8s', 'kubernetes'], ['js', 'javascript'], ['ts', 'typescript'], ['go', 'golang'], ['postgres', 'postgresql'],
@@ -417,6 +422,9 @@ function namedRe(name: string): RegExp {
   const short = name.replace(/[^\p{L}\p{N}]/gu, '').length < 4;
   return new RegExp(`(?:^|[^\\p{L}\\p{N}.+#-])${phraseRe(name)}(?![\\p{L}\\p{N}+#])(?!\\.[\\p{L}\\p{N}])${short ? '(?!-)' : ''}`, short ? 'u' : 'iu');
 }
+/** "Scalable" is no Scala and "excellent" no Excel: ordinary words that begin like a tool (2026-12-26). */
+const NO_TOOL_RE = /^(?:scalab|excell|reacti|reacted|swiftly|swiftness|springtime|springboard|express(?:ed|es|ing|ion|ly)|spark(?:ed|ing|le)|consult|slacke|linearly|flutter(?:ed|ing))/;
+
 /** The record has something close to the name without naming it: another case, a compound, a longer or shorter word. */
 function nearlyNamed(name: string, text: string): boolean {
   const lower = text.toLowerCase();
@@ -433,7 +441,7 @@ function nearlyNamed(name: string, text: string): boolean {
     // A short name inside a longer one is close enough to stop a "no": SQL in PostgreSQL and SQLite, Git in GitHub,
     // CSS in TailwindCSS. Someone who lists those has used it.
     if (n.length < 4) return t !== n && (t.startsWith(n) || t.endsWith(n));
-    return t.length >= 4 && t !== n && (t.startsWith(n) || n.startsWith(t));
+    return t.length >= 4 && t !== n && ((t.startsWith(n) && !NO_TOOL_RE.test(t)) || n.startsWith(t));
   });
 }
 
@@ -621,6 +629,8 @@ export function toolRecordVerdict(question: string, record: string, wholeRecord 
     if (namedRe(prefix.join(' ')).test(text)) return null;
   }
   if (!wholeRecord || names.some((n) => nearlyNamed(n, text))) return null;
+  const ordinary = (w: string) => VENDOR_WORDS.has(w) || GENERIC_WORK_WORDS.has(w) || NOT_A_TOOL.has(w) || ORDINARY_NAME_PARTS.has(w);
+  if (names.some((n) => relatedToolNamed(n, text, ordinary))) return null;
   return { thing: full, verdict: 'absent', where: [] };
 }
 

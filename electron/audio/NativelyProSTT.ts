@@ -9,6 +9,8 @@ import { streamingStttWsOptions } from './dnsHelpers';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { nextVoiceEpoch, voiceIdFromLabel } from './sttDiarization';
 import { SttReopenMark, type SttReopen } from './sttReopen';
+import { GAP_DEFAULTS, pcmRms, SpeechLevel } from './sttGapRecovery';
+import { ServerDoor } from './serverDoor';
 
 /**
  * Real-time silence guaranteed after the local VAD says speech ended.
@@ -153,14 +155,17 @@ export class NativelyProSTT extends EventEmitter {
         format: () => ({ sampleRate: this.sampleRate, channels: this.audioChannels }),
         sink: (pcm) => this.sendLive(pcm),
     });
+    // Audio waiting for a connection. As much of it as the server itself keeps for
+    // a replay, 30 s (2.9 MB at 48 kHz): what is dropped here is lost for good, since
+    // this provider cannot be asked again afterwards (sttGapRecovery.ts), and 10 s
+    // were too few for a network that is away for 15 (2026-12-25). Above it pauses go,
+    // then the oldest. We emit an event so the UI can surface the loss; we log a single
+    // rate-limited warning per session so operators can correlate with reconnect storms.
     private buffer: Buffer[] = [];
-    // Soft cap: at 48 kHz stereo / 20 ms frames a chunk is ~3.8 KB, so 500 chunks
-    // ≈ 10 s of audio. Above this, the disconnect window has clearly exceeded
-    // what live transcription can usefully recover, and continuing to grow risks
-    // unbounded memory under a long network outage. We emit an event so the UI
-    // can surface the loss; we log a single rate-limited warning per session so
-    // operators can correlate with reconnect storms.
-    private readonly BUFFER_MAX_CHUNKS = 500;
+    private bufferedBytes = 0;
+    private static readonly BUFFER_MAX_MS = 30_000;
+    /** Audio buffered since the pauses were last taken out. */
+    private bytesSincePauses = Infinity;
     private bufferOverflowReported = false;
     private bufferDroppedChunks = 0;
 
@@ -239,6 +244,7 @@ export class NativelyProSTT extends EventEmitter {
     private livenessTimer: NodeJS.Timeout | null = null;
     /** Why the next connection opens, for the diagnostics (sttReopen.ts). */
     private readonly reopen = new SttReopenMark();
+    private readonly door = new ServerDoor(() => this.connectUrl(), () => this.dialNow());
     private static readonly LIVENESS_STALE_MS = 75_000;
     private static readonly LIVENESS_CHECK_MS = 15_000;
     // Server verdicts about the CREDENTIAL, not the network. Reconnecting cannot
@@ -377,7 +383,7 @@ export class NativelyProSTT extends EventEmitter {
             // Same 250ms gap pattern as setRecognitionLanguage to avoid the
             // server's concurrent_session_blocked race.
             if (this.pendingConnectTimer) clearTimeout(this.pendingConnectTimer);
-            this.reopen.because('planned');
+            this.reopen.replaced();
             this.pendingConnectTimer = setTimeout(() => {
                 this.pendingConnectTimer = null;
                 if (this.isActive) this.connect();
@@ -401,7 +407,7 @@ export class NativelyProSTT extends EventEmitter {
             this.intentionalClose  = true;
             this.closeUpstream();
             if (this.pendingConnectTimer) clearTimeout(this.pendingConnectTimer);
-            this.reopen.because('planned');
+            this.reopen.replaced();
             this.pendingConnectTimer = setTimeout(() => {
                 this.pendingConnectTimer = null;
                 if (this.isActive) this.connect();
@@ -444,10 +450,13 @@ export class NativelyProSTT extends EventEmitter {
         // Reconnect with new language if already running.
         // Set intentionalClose=true so the ws.on('close') handler does NOT
         // also schedule a reconnect — we call connect() ourselves below.
-        // Same gating as setSampleRate: only reconnect when the handshake has
-        // committed (isConnected). If we're still mid-connect, the upcoming
-        // 'open' handler will use the just-updated language fields.
-        if (this.isActive && this.isConnected) {
+        // Same gating as setSampleRate: the auth frame carries the language and
+        // goes out in 'open', so before that the frame picks the new one up, and
+        // after that only a new socket does. `isConnected` came a round trip too
+        // late: a change in between was ignored for the whole meeting (2026-12-24).
+        const socket = this.ws;
+        const preHandshake = !socket || socket.readyState === WebSocket.CONNECTING;
+        if (this.isActive && !preHandshake) {
             console.log('[NativelyProSTT] Language changed while active — reconnecting');
             this.reconnectAttempts = 0;  // reset counter so the new session starts fresh
             this.intentionalClose  = true;
@@ -455,7 +464,7 @@ export class NativelyProSTT extends EventEmitter {
             // Small delay so the server processes the old socket's close event before
             // the new connection arrives — prevents concurrent_session_blocked race.
             if (this.pendingConnectTimer) clearTimeout(this.pendingConnectTimer);
-            this.reopen.because('planned');
+            this.reopen.replaced();
             this.pendingConnectTimer = setTimeout(() => {
                 this.pendingConnectTimer = null;
                 if (this.isActive) this.connect();
@@ -566,6 +575,8 @@ export class NativelyProSTT extends EventEmitter {
         }
         this.closeUpstream();
         this.buffer = [];
+        this.bufferedBytes = 0;
+        this.bytesSincePauses = Infinity;
         // Reset overflow counters so the next session's logs reflect its own
         // outage state, not stale numbers from the prior session — otherwise a
         // brand-new reconnect prints e.g. "47 chunks dropped during outage"
@@ -585,17 +596,25 @@ export class NativelyProSTT extends EventEmitter {
 
     private _chunksSent = 0;
 
+    /** False: what is written now waits for the next connection (sttGapRecovery.ts, forMicConnection). */
+    public isLineOpen(): boolean {
+        return this.isConnected && this.ws?.readyState === WebSocket.OPEN;
+    }
+
     public write(chunk: Buffer): void {
         if (!this.isActive) return;
         this.silenceTail.observe(chunk);
 
-        if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        if (!this.ws || !this.isLineOpen()) {
             this.buffer.push(chunk);
-            // Cap buffer to prevent unbounded memory growth. Beyond BUFFER_MAX_CHUNKS
-            // we drop the oldest chunk — speech earlier than ~10 s back is not useful
-            // for live transcription anyway, but the loss must NOT be silent.
-            if (this.buffer.length > this.BUFFER_MAX_CHUNKS) {
-                this.buffer.shift();
+            this.bufferedBytes += chunk.length;
+            this.bytesSincePauses += chunk.length;
+            // Cap buffer to prevent unbounded memory growth. Beyond BUFFER_MAX_MS
+            // the oldest audio goes, but the loss must NOT be silent.
+            const maxBytes = this.sampleRate * this.audioChannels * 2 * NativelyProSTT.BUFFER_MAX_MS / 1000;
+            if (this.bufferedBytes > maxBytes) this.dropPauses();
+            while (this.bufferedBytes > maxBytes && this.buffer.length > 1) {
+                this.bufferedBytes -= this.buffer.shift()!.length;
                 this.bufferDroppedChunks++;
                 if (!this.bufferOverflowReported) {
                     this.bufferOverflowReported = true;
@@ -604,7 +623,8 @@ export class NativelyProSTT extends EventEmitter {
                 }
             }
             // Log first few buffered chunks so we can tell if audio is arriving before connect
-            if (this.buffer.length <= 3 || this.buffer.length % 100 === 0) {
+            // (a full buffer stays at one length: that was a line for every chunk of a long outage).
+            if (this.buffer.length <= 3 || (this.buffer.length % 100 === 0 && !this.bufferOverflowReported)) {
                 const wsState = this.ws ? ['CONNECTING','OPEN','CLOSING','CLOSED'][this.ws.readyState] || this.ws.readyState : 'null';
                 console.log(`[NativelyProSTT:${this.channel}] Buffering chunk (buffer=${this.buffer.length}, isConnected=${this.isConnected}, ws=${wsState})`);
             }
@@ -616,6 +636,27 @@ export class NativelyProSTT extends EventEmitter {
             console.log(`[NativelyProSTT:${this.channel}] Sent chunk #${this._chunksSent} (${chunk.length}B) to server`);
         }
         this.ws.send(chunk);
+    }
+
+    /**
+     * The buffer is full: silence goes before words. On each channel about half of a
+     * conversation is silence, and after 45 s without a network 15 s of what was said
+     * were gone while as much of nothing was sent (2026-12-25).
+     */
+    private dropPauses(): void {
+        const bytesPerMs = this.sampleRate * this.audioChannels * 2 / 1000;
+        // Nothing new to find before another second of audio is in.
+        if (this.bytesSincePauses < 1_000 * bytesPerMs) return;
+        this.bytesSincePauses = 0;
+        // A quiet voice is not a pause.
+        const level = new SpeechLevel();
+        const rms = this.buffer.map((chunk) => { const r = pcmRms(chunk); level.hear(r, chunk.length / bytesPerMs); return r; });
+        let quiet = 0;
+        this.buffer = this.buffer.filter((chunk, i) => {
+            quiet = rms[i] < level.rms ? quiet + chunk.length : 0;
+            return quiet <= GAP_DEFAULTS.keptPauseMs * bytesPerMs;
+        });
+        this.bufferedBytes = this.buffer.reduce((sum, chunk) => sum + chunk.length, 0);
     }
 
     /** Injected silence goes straight to an OPEN socket and is never buffered:
@@ -657,6 +698,7 @@ export class NativelyProSTT extends EventEmitter {
 
         this.isConnecting = true;
         this.isConnected  = false;
+        this.door.watch();
 
         // Pick the URL for THIS attempt: the current fallback-chain target when
         // the relay flag resolved one, else the hardcoded Railway URL (flag-off
@@ -696,6 +738,7 @@ export class NativelyProSTT extends EventEmitter {
         };
 
         ws.on('open', () => guard(() => {
+            this.door.leave();
             if (!this.isActive) { ws.close(); return; }
 
             // Build the auth + config handshake for THIS url. buildAuthFrame
@@ -949,8 +992,18 @@ export class NativelyProSTT extends EventEmitter {
         }));
     }
 
+    /** The network is back (serverDoor.ts): dial now, not at the end of the wait. */
+    private dialNow(): void {
+        if (!this.isActive || this.ws?.readyState === WebSocket.OPEN) return;
+        // The wait, and a dial made while packets vanished: it would hang on until its own limit.
+        this.closeUpstream();
+        this.reconnectAttempts = 0;
+        this.connect();
+    }
+
     private scheduleReconnect(): void {
         if (!this.isActive || this.reconnectTimer) return;
+        this.door.watch();
         this._chunksSent = 0;  // Reset per-session counter so chunk #N logs reflect the new session
         // Connection dropped before stability window — cancel the backoff reset
         if (this.stabilityTimer) { clearTimeout(this.stabilityTimer); this.stabilityTimer = null; }
@@ -1003,6 +1056,8 @@ export class NativelyProSTT extends EventEmitter {
         // a single tight loop instead of 500 array reallocations.
         const pending = this.buffer;
         this.buffer = [];
+        this.bufferedBytes = 0;
+        this.bytesSincePauses = Infinity;
         if (this.bufferDroppedChunks > 0) {
             console.warn(`[NativelyProSTT:${this.channel}] Reconnected — flushing ${pending.length} buffered chunks; ${this.bufferDroppedChunks} were dropped during outage`);
         }
@@ -1350,6 +1405,7 @@ export class NativelyProSTT extends EventEmitter {
         this.serverFinishes = false;
         this.finishUntil = 0;
         this.stopLivenessWatch();
+        this.door.leave();
 
         // Clear every owned timer here, not just at stop()/start() boundaries.
         // Any path that tears down the upstream connection (intentional close,

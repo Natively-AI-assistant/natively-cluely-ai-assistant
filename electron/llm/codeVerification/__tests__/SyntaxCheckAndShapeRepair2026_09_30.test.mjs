@@ -158,7 +158,12 @@ describe('coding repairs follow the turn shape', () => {
   });
 
   test('chat + hotkey verification pass the shape to the correction', () => {
-    assert.match(SRC('electron/ipcHandlers.ts'), /answer: verifyTarget,\s*question: message,\s*codingShape: manualCodingShape,/);
+    // One check for both chat paths since 2026-12-25: each call names the shape, and the check hands it on.
+    const chat = SRC('electron/ipcHandlers.ts');
+    const calls = [...chat.matchAll(/void checkShownCode\(\{([\s\S]*?)\}\);/g)].map((m) => m[1]);
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every((c) => /codingShape: (?:manualCodingShape|\(require\('\.\/llm\/codingShape'\)[^\n]*detectCodingShape\(v3Question\)),/.test(c)), calls.join('\n---\n'));
+    assert.match(chat, /verifyCodingAnswer\(\{[\s\S]{0,160}codingShape: turn\.codingShape,/);
     const engine = SRC('electron/IntelligenceEngine.ts');
     assert.match(engine, /verificationCancellationToken\.signal,[\s\S]{0,300}detectCodingShape\(answerPlan\.question\),\s*\)/);
     assert.match(engine, /screenText,\s*codingShape,/);

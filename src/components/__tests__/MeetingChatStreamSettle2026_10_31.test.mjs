@@ -17,9 +17,10 @@ const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../Meeti
 test('after the query returns, the chat waits for the stream to settle before tearing down', () => {
     assert.match(src, /const STREAM_SETTLE_MS = 3000;/);
     assert.match(src, /const result = await window\.electronAPI\?\.ragQueryMeeting\(meetingId, question\);\s*if \(result\?\.success && !result\?\.fallback\) await awaitSettled\(\);/);
-    assert.match(src, /\{ skipSystemPrompt: true \}\s*\);\s*await awaitSettled\(\);/);
-    // Every done and error handler settles (two streams: RAG and the context-window fallback).
-    assert.equal((src.match(/settle\(\);/g) ?? []).length, 4);
+    // Every stream is waited for, and every done and error handler settles: RAG, and the
+    // context-window chat with a meeting id (missed until 2026-12-24) and without one.
+    assert.equal((src.match(/\{ skipSystemPrompt: true \}\s*\);\s*await awaitSettled\(\);/g) ?? []).length, 2);
+    assert.equal((src.match(/settle\(\);/g) ?? []).length, 6);
 });
 
 test('text that streamed in but never got its done event is kept, not dropped', () => {

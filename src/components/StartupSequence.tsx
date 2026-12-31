@@ -3,8 +3,9 @@ import { useIsPresent } from 'framer-motion';
 import appIcon from './icon.png';
 import { prepareSplash, renderSplash, type SplashScene } from './startup/splashRenderer';
 import {
-    LIFT, LOGO_OUT, SPLASH_DISMISS_MS, SPLASH_HARD_CAP_MS, SPLASH_SETTLE_MS,
+    INTRO_BUSY_CAP_MS, INTRO_CALM_MS, INTRO_CAP_MS, LIFT, LOGO_OUT, LOGO_READY, SPLASH_DISMISS_MS, SPLASH_HARD_CAP_MS, SPLASH_SETTLE_MS, introStart,
 } from './startup/splashTimeline';
+import { whenDrawn } from '../lib/whenDrawn';
 
 interface StartupSequenceProps {
     onComplete: () => void;
@@ -16,6 +17,9 @@ const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion:
 // pixels: a maximised launcher on a 5K display would otherwise ask for a 50 MP
 // canvas to draw a few thousand small characters.
 const MAX_CANVAS_PIXELS = 8_000_000;
+
+// Drawn unseen before the intro starts, by turns: the field, and the logo pulling into focus.
+const PREPARE_FRAMES_MS = [700, 1300];
 
 const StartupSequence: React.FC<StartupSequenceProps> = ({ onComplete }) => {
     // Keep the latest onComplete in a ref so the timer effect can depend on []
@@ -29,14 +33,27 @@ const StartupSequence: React.FC<StartupSequenceProps> = ({ onComplete }) => {
     const onCompleteRef = React.useRef(onComplete);
     onCompleteRef.current = onComplete;
 
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    // When the intro's clock started; null while its frames are only being prepared.
+    const startedAtRef = useRef<number | null>(null);
+
+    // The intro, once it can be drawn smoothly (lib/whenDrawn.ts).
     useEffect(() => {
-        // Primary dismiss: the moment the logo has formed. The launcher is mounted
-        // behind the splash from here, and the exit uncovers it. These are timers on purpose —
+        const mountedAt = performance.now(), reduced = prefersReducedMotion();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        // Primary dismiss: the moment nothing on the splash moves any more. The launcher is
+        // mounted behind it from here, and the exit uncovers it. These are timers on purpose —
         // Chromium stops requestAnimationFrame for a covered window, and the
         // splash must still hand over to the launcher there.
-        const timer = setTimeout(() => {
-            onCompleteRef.current();
-        }, SPLASH_DISMISS_MS);
+        const begin = () => {
+            startedAtRef.current = introStart(mountedAt, performance.now());
+            timer = setTimeout(() => {
+                const logo = boxRef.current?.firstElementChild as HTMLElement | null | undefined;
+                if (logo && !reduced) Object.assign(logo.style, { transform: `scale(${LOGO_READY.scale})`, opacity: `${LOGO_READY.opacity}` });
+                onCompleteRef.current();
+            }, startedAtRef.current + SPLASH_DISMISS_MS - performance.now());
+        };
+        const cancel = reduced || !canvasRef.current ? (begin(), undefined) : whenDrawn(begin, INTRO_CAP_MS, { busyCapMs: INTRO_BUSY_CAP_MS, calmMs: INTRO_CALM_MS });
         // Hard-cap safety net: no matter what, the splash must never persist past
         // 5s. If the primary timer's onComplete is ever prevented from advancing
         // the app (e.g. a throw upstream, a dropped state update), this guarantees
@@ -47,6 +64,7 @@ const StartupSequence: React.FC<StartupSequenceProps> = ({ onComplete }) => {
             try { onCompleteRef.current(); } catch { /* never let the splash trap the user */ }
         }, SPLASH_HARD_CAP_MS);
         return () => {
+            cancel?.();
             clearTimeout(timer);
             clearTimeout(hardCap);
         };
@@ -55,7 +73,6 @@ const StartupSequence: React.FC<StartupSequenceProps> = ({ onComplete }) => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const canvasRef = useRef<HTMLCanvasElement>(null);
     // If the canvas cannot be set up, the splash is the plain logo: it must
     // never be the reason the app shows a blank window.
     const [plain, setPlain] = useState(false);
@@ -81,8 +98,8 @@ const StartupSequence: React.FC<StartupSequenceProps> = ({ onComplete }) => {
         // launcher underneath. The canvas is a finished frame by now, so this is
         // transform and opacity only: it runs on the compositor and stays smooth
         // while the launcher mounts on the main thread.
-        logo.animate([{ transform: 'scale(1)' }, { transform: `scale(${LOGO_OUT.scale})` }], { duration: LOGO_OUT.moveMs, easing: LOGO_OUT.moveEase, fill: 'forwards' });
-        logo.animate([{ opacity: 1 }, { opacity: 0 }], { duration: LOGO_OUT.fadeMs, easing: LOGO_OUT.fadeEase, fill: 'forwards' });
+        logo.animate([{ transform: `scale(${LOGO_READY.scale})` }, { transform: `scale(${LOGO_OUT.scale})` }], { duration: LOGO_OUT.moveMs, easing: LOGO_OUT.moveEase, fill: 'forwards' });
+        logo.animate([{ opacity: LOGO_READY.opacity }, { opacity: 0 }], { duration: LOGO_OUT.fadeMs, easing: LOGO_OUT.fadeEase, fill: 'forwards' });
         box.animate([{ opacity: 1 }, { opacity: 0 }], { delay: LIFT.at, duration: LIFT.ms, easing: LIFT.ease, fill: 'forwards' });
     }, [isPresent]);
 
@@ -94,15 +111,27 @@ const StartupSequence: React.FC<StartupSequenceProps> = ({ onComplete }) => {
             return;
         }
         const reduced = prefersReducedMotion();
-        const startedAt = performance.now();
         let scene: SplashScene | null = null;
-        let raf = 0;
+        let raf = 0, prepared = 0, unseen = false;
 
         const draw = () => {
             raf = 0;
             if (!scene) return;
+            const startedAt = startedAtRef.current;
+            if (!reduced && startedAt === null) {
+                // a quarter of one step out of 255: drawn, and not to be seen on the black
+                unseen = true;
+                canvas.style.opacity = '0.001';
+                renderSplash(ctx, scene, PREPARE_FRAMES_MS[prepared++ % PREPARE_FRAMES_MS.length]);
+                raf = requestAnimationFrame(draw);
+                return;
+            }
+            if (unseen) {
+                unseen = false;
+                canvas.style.opacity = '';
+            }
             // reduced motion: the settled frame, once
-            const t = reduced ? SPLASH_SETTLE_MS : performance.now() - startedAt;
+            const t = reduced ? SPLASH_SETTLE_MS : performance.now() - (startedAt ?? 0);
             renderSplash(ctx, scene, t);
             // from the settle on the frame no longer changes, so stop asking for frames
             if (t < SPLASH_SETTLE_MS) raf = requestAnimationFrame(draw);

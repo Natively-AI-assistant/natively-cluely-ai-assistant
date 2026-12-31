@@ -29,7 +29,8 @@ const auth = (apiKey?: string): Record<string, string> =>
  * Models this endpoint can embed with.
  *
  * Prefers LM Studio's native `GET /api/v1/models`, which reports
- * `type: 'llm' | 'embedding'` — actual capability data rather than a name guess
+ * `type: 'llm' | 'embedding'` (and the model's name as `key`; `id` belongs to a
+ * loaded instance) — actual capability data rather than a name guess
  * (`qwen3-8b` and `text-embedding-nomic-v2` are indistinguishable by name only
  * if you are lucky; plenty of embedders are named neither way).
  *
@@ -55,7 +56,8 @@ export async function listCustomEmbeddingModels(baseUrl: string, apiKey?: string
         const rows = Array.isArray(data?.models) ? data.models : null;
         if (rows) {
           return rows
-            .filter((m: any) => m?.type === 'embedding' && typeof m?.id === 'string')
+            .map((m: any) => ({ type: m?.type, id: m?.key ?? m?.id }))
+            .filter((m: any) => m.type === 'embedding' && typeof m.id === 'string')
             .map((m: any) => ({ id: m.id, capabilityKnown: true }));
         }
       }

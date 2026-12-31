@@ -18,17 +18,21 @@ import {
   easeLauncherResize,
   interpolateBounds,
 } from './utils/launcherResizeAnimation';
-import { attachNoActivate, isNoActivateManaged, restoreFocusableOffTaskbar } from './utils/windowsFocusPolicy';
+import { attachNoActivate, deliverClicksUnactivated, isNoActivateManaged, restoreFocusableOffTaskbar } from './utils/windowsFocusPolicy';
 import { raiseAboveOverlay } from './utils/overlayStackOrder';
 import { HOVER_PROBE_INTERVAL_MS, hoverProbePoint, shouldProbeHover } from './utils/overlayHoverProbe';
 import { setVisibleOnAllWorkspacesKeepingDock } from './utils/macDockPolicy';
 import { clearStaleHover } from './utils/overlayAuxHover';
+import { onRendererGone, revivePages } from './utils/rendererLiveness';
+import { OverlayPageLoads } from './utils/overlayPageLoads';
 import { resizeEnvelopeFor, OVERLAY_PANEL_INSET } from '../src/lib/overlayCustomSize.mjs';
 import { decideLauncherClose } from '../src/lib/launcherCloseDecision.mjs';
 import { SettingsManager } from './services/SettingsManager';
 import { probeAccelerator } from './services/acceleratorValidation';
 import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
+import { SmallWindowProcess, aroundPage } from './utils/smallWindowProcess';
+import { HiddenPageMemory } from './utils/hiddenPageMemory';
 
 /**
  * The window diagnostics (telemetry/settingsWindowsShortcuts.ts): overlay_visibility,
@@ -75,6 +79,18 @@ function traceOverlayResize(event: string, data: Record<string, unknown>): void 
 const startUrl = isDev
   ? DEV_SERVER_URL
   : `file://${path.join(__dirname, '../../dist/index.html')}`;
+
+// The window behind an open menu (createPopoverCatcher).
+const CATCHER_WEB_PREFERENCES: Electron.WebPreferences = {
+  nodeIntegration: false,
+  contextIsolation: true,
+  preload: path.join(__dirname, 'preload.js'),
+};
+const CATCHER_STYLE = 'margin:0;width:100vw;height:100vh;background:transparent';
+const CATCHER_LINE =
+  'window.addEventListener("mousedown",function(){' +
+  'window.electronAPI&&window.electronAPI.dismissOverlayPopovers&&window.electronAPI.dismissOverlayPopovers()' +
+  '},true)';
 
 export class WindowHelper {
   private launcherWindow: BrowserWindow | null = null;
@@ -124,6 +140,13 @@ export class WindowHelper {
   // its own instead of forcing the main window to keep a gutter).
   private pillWindow: BrowserWindow | null = null;
   private toggleWindow: BrowserWindow | null = null;
+  /** Toggle, quick settings, model picker and cropper run in the pill's page process. */
+  public readonly smallWindows = new SmallWindowProcess(() => this.pillWindow, { quitting: () => this.appState.isQuitting() });
+  // The start window whenever it is hidden; the meeting's own windows only once
+  // the meeting is over: hidden in a running one, their next answer must come as
+  // fast as ever. The pill's page stands for all the small ones, they share it.
+  private readonly hiddenPages = new HiddenPageMemory(() =>
+    this.appState.getIsMeetingActive() ? [this.launcherWindow] : [this.launcherWindow, this.overlayWindow, this.pillWindow]);
   // Pill content size as reported by its renderer (w-fit). Fallback covers
   // the first frames before the first report.
   private pillSize: { width: number; height: number } = { width: 200, height: 44 };
@@ -556,7 +579,12 @@ export class WindowHelper {
   // src/lib/overlayCustomSize.mjs for why the invariant is per-animation
   // rather than per-lifetime.
 
-  public createWindow(): void {
+  /** `forMeeting`: a meeting is starting and shows its own window (switchToOverlay); the launcher loads behind it. */
+  /** There was a launcher, and it was closed (not: there is none yet, at the start). */
+  private launcherWasClosed = false;
+
+  /** `inactive`: its first show leaves the focus where it is. */
+  public createWindow(opts?: { forMeeting?: boolean; inactive?: boolean }): void {
     if (this.launcherWindow !== null) return; // Already created
 
     const primaryDisplay = screen.getPrimaryDisplay();
@@ -564,14 +592,19 @@ export class WindowHelper {
 
     // The launcher is freely resizable but SHAPE-LOCKED to 3:2 (see
     // electron/utils/launcherAspect.ts). 1200x800 is that ratio.
-    const width = LAUNCHER_DEFAULT_WIDTH;
-    const height = LAUNCHER_DEFAULT_HEIGHT;
+    // On a screen it does not fit (1920x1080 at 150 %, 1366x768) it opens as large
+    // as fits, the size the move handler and Cmd/Ctrl+B have allowed there since
+    // October: 1200x800 put its lower edge, or its title row, off the screen.
+    const { width, height } = clampSizeToAspectRatio(
+      Math.min(LAUNCHER_DEFAULT_WIDTH, workArea.width),
+      Math.min(LAUNCHER_DEFAULT_HEIGHT, workArea.height),
+    );
 
     // Calculate centered X, and top-centered Y (5% from top)
     const x = Math.round(workArea.x + (workArea.width - width) / 2);
     // Ensure y is at least workArea.y (don't go offscreen top)
     const topMargin = Math.round(workArea.height * 0.05);
-    const y = Math.round(workArea.y + topMargin);
+    const y = Math.min(Math.round(workArea.y + topMargin), workArea.y + workArea.height - height);
 
     // --- 1. Create Launcher Window ---
     const isMac = process.platform === 'darwin';
@@ -583,8 +616,8 @@ export class WindowHelper {
       y: y,
       // Min size is 3:2 as well (600x400). A non-3:2 minimum would fight the
       // aspect lock at the smallest corner drag.
-      minWidth: LAUNCHER_MIN_WIDTH,
-      minHeight: LAUNCHER_MIN_HEIGHT,
+      minWidth: Math.min(LAUNCHER_MIN_WIDTH, width),
+      minHeight: Math.min(LAUNCHER_MIN_HEIGHT, height),
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,
@@ -612,6 +645,11 @@ export class WindowHelper {
         // 'visible' while it is hidden. See the usage-tick gate in
         // src/components/Launcher.tsx, which had to stop relying on it.
         backgroundThrottling: false,
+        // drawElementImage: the launcher draws a picture of a popup card nobody has
+        // seen yet, so that its first open pours out like every later one
+        // (src/components/onboarding/cardPicture.ts). Without it only the card's
+        // outline is bent, so a Chromium that drops the name costs no more than that.
+        enableBlinkFeatures: 'CanvasDrawElement',
       },
       show: false, // DEBUG: Force show -> Fixed white screen, now relies on ready-to-show
       // Platform-specific frame settings
@@ -1010,8 +1048,15 @@ export class WindowHelper {
       this.overlayWindow.setAlwaysOnTop(true, 'screen-saver');
     }
 
-    this.overlayWindow.loadURL(`${startUrl}?window=overlay`).catch((e) => {
-      console.error('[WindowHelper] Failed to load Overlay URL:', e);
+    // Not before the launcher stands (utils/overlayPageLoads.ts).
+    this.overlayPages?.dispose();
+    this.overlayPages = new OverlayPageLoads();
+    const overlay = this.overlayWindow;
+    this.loadOverlayPage(() => {
+      if (overlay.isDestroyed()) return;
+      overlay.loadURL(`${startUrl}?window=overlay`).catch((e) => {
+        console.error('[WindowHelper] Failed to load Overlay URL:', e);
+      });
     });
 
     this.attachRendererDiagnostics(this.overlayWindow, 'overlay');
@@ -1020,10 +1065,12 @@ export class WindowHelper {
 
     // --- 2b. Overlay auxiliary windows (pill + resize toggle) ---
     this.createOverlayAuxWindows(startUrl);
+    if (opts?.forMeeting) this.overlayPages.now();
 
     // --- 3. Startup Sequence ---
     this.launcherWindow.once('ready-to-show', () => {
-      this.switchToLauncher();
+      if (opts?.forMeeting) return;
+      this.switchToLauncher(opts?.inactive);
       this.setWindowVisible(true);
     });
 
@@ -1164,6 +1211,10 @@ export class WindowHelper {
         this.showContextMenu(this.launcherWindow!, point);
       }
     });
+
+    // Fully covered by another window: macOS counts it as hidden, and Electron tells it here only.
+    this.launcherWindow.on('hide', () => this.hiddenPages.windowsChanged());
+    this.launcherWindow.on('show', () => this.hiddenPages.windowsChanged());
 
     this.launcherWindow.on('move', () => {
       if (this.launcherAnimating) return;
@@ -1322,6 +1373,8 @@ export class WindowHelper {
       }
       this.overlayWindow = null;
       this.setWindowVisible(false);
+      // Last: closing the overlay above asks for the launcher, and that is no wish for a new one.
+      this.launcherWasClosed = true;
     });
 
     // Listen for overlay close (e.g. Cmd+W). Never truly destroy it — either
@@ -1441,6 +1494,8 @@ export class WindowHelper {
   }
 
   private setWindowVisible(visible: boolean): void {
+    // Every show and hide comes through here, also when the flag stays as it was.
+    this.hiddenPages.windowsChanged();
     if (this.isWindowVisible === visible) return;
     this.isWindowVisible = visible;
     this.notifyVisibilityListener();
@@ -1728,6 +1783,9 @@ export class WindowHelper {
   public dismissOverlayPopovers(opts?: { settings?: boolean; model?: boolean }): void {
     const closeSettings = opts?.settings !== false;
     const closeModel = opts?.model !== false;
+    // One still loading is not visible yet, but was asked for: that ends too.
+    if (closeSettings) this.appState.settingsWindowHelper?.cancelPendingOpen?.();
+    if (closeModel) this.appState.modelSelectorWindowHelper?.cancelPendingOpen?.();
     if (closeSettings) {
       const w = this.appState.settingsWindowHelper?.getSettingsWindow();
       if (w && !w.isDestroyed() && w.isVisible()) this.appState.settingsWindowHelper.closeWindow();
@@ -1754,11 +1812,21 @@ export class WindowHelper {
       return;
     }
 
-    if (!this.popoverCatcher || this.popoverCatcher.isDestroyed()) {
-      this.createPopoverCatcher();
-    }
     const catcher = this.popoverCatcher;
-    if (!catcher || catcher.isDestroyed()) return;
+    if (!catcher || catcher.isDestroyed()) {
+      // In the pill's page process (utils/smallWindowProcess.ts), so some
+      // milliseconds later; it then comes through here again.
+      this.smallWindows.open({
+        name: 'popover-catcher',
+        webPreferences: CATCHER_WEB_PREFERENCES,
+        needed: () => !this.popoverCatcher || this.popoverCatcher.isDestroyed(),
+        build: (page) => {
+          this.createPopoverCatcher(page);
+          this.syncPopoverCatcher();
+        },
+      });
+      return;
+    }
 
     // Cover the FULL bounds of the display the overlay sits on (not just the
     // work area — a click on the Dock strip should also dismiss).
@@ -1785,9 +1853,9 @@ export class WindowHelper {
     }
   }
 
-  private createPopoverCatcher(): void {
+  private createPopoverCatcher(given?: Electron.WebContents): void {
     const isMac = process.platform === 'darwin';
-    this.popoverCatcher = new BrowserWindow({
+    const catcher = new BrowserWindow(aroundPage({
       width: 100,
       height: 100,
       show: false,
@@ -1802,34 +1870,44 @@ export class WindowHelper {
       movable: false,
       skipTaskbar: true,
       hasShadow: false,
-      webPreferences: {
-        nodeIntegration: false,
-        contextIsolation: true,
-        preload: path.join(__dirname, 'preload.js'),
-      },
+      webPreferences: CATCHER_WEB_PREFERENCES,
       ...(isMac ? { type: 'panel' as const } : {}),
-    });
-    this.popoverCatcher.setContentProtection(this.contentProtection);
+    }, given));
+    this.popoverCatcher = catcher;
+    catcher.setContentProtection(this.contentProtection);
+    // Without it Windows takes the click away before the page sees it: the open
+    // menu stayed, and nothing behind this window could be clicked.
+    deliverClicksUnactivated(catcher);
     if (isMac) {
-      setVisibleOnAllWorkspacesKeepingDock(this.popoverCatcher, true, true);
-      this.popoverCatcher.setHiddenInMissionControl(true);
+      setVisibleOnAllWorkspacesKeepingDock(catcher, true, true);
+      catcher.setHiddenInMissionControl(true);
       // relativeLevel -1: below the other 'floating' Natively windows, above
       // normal app windows — clicks on Natively still hit Natively; clicks
       // anywhere else hit the catcher.
-      this.popoverCatcher.setAlwaysOnTop(true, 'floating', -1);
+      catcher.setAlwaysOnTop(true, 'floating', -1);
     }
-    // Minimal self-contained page: one capture-phase mousedown → dismiss IPC.
-    // The app preload runs on data: URLs, so window.electronAPI is available.
-    const page =
-      '<!doctype html><html><body style="margin:0;width:100vw;height:100vh;background:transparent">' +
-      '<script>window.addEventListener("mousedown",function(){' +
-      'window.electronAPI&&window.electronAPI.dismissOverlayPopovers&&window.electronAPI.dismissOverlayPopovers()' +
-      '},true)</script></body></html>';
-    this.popoverCatcher
-      .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page))
-      .catch((e) => console.error('[WindowHelper] popover catcher load failed:', e));
-    this.popoverCatcher.on('closed', () => {
-      this.popoverCatcher = null;
+    const remove = () => {
+      if (!catcher.isDestroyed()) catcher.destroy();
+    };
+    // Without a page it would swallow clicks and close nothing. The next menu
+    // builds a new one.
+    onRendererGone(catcher, remove);
+    // One capture-phase mousedown → dismiss IPC; the app preload runs on
+    // about:blank and data: pages too, so window.electronAPI is there. The page
+    // from the pill's process is blank and loaded: it only needs the line.
+    if (given) {
+      given.executeJavaScript(`document.body.style.cssText = '${CATCHER_STYLE}'; ${CATCHER_LINE}; 1`).catch((e) => {
+        console.error('[WindowHelper] popover catcher script failed:', e);
+        remove();
+      });
+    } else {
+      const page = `<!doctype html><html><body style="${CATCHER_STYLE}"><script>${CATCHER_LINE}</script></body></html>`;
+      catcher
+        .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page))
+        .catch((e) => console.error('[WindowHelper] popover catcher load failed:', e));
+    }
+    catcher.on('closed', () => {
+      if (this.popoverCatcher === catcher) this.popoverCatcher = null;
     });
   }
 
@@ -1875,25 +1953,12 @@ export class WindowHelper {
       ...(isMac ? { type: 'panel' as const } : {}),
     });
 
-    this.pillWindow = new BrowserWindow(auxSettings(true));
-    this.toggleWindow = new BrowserWindow(auxSettings(false));
-    // Same Windows no-activate treatment as the overlay body: the pill's
-    // buttons (end meeting, expand, width toggle) must not steal foreground
-    // focus from the meeting app on click. Mac parity comes from
-    // type:'panel' + applyStealthToWindow below. No-op on macOS/Linux.
-    attachNoActivate(this.pillWindow);
-    attachNoActivate(this.toggleWindow);
-
     // Weld the group via real AppKit child windows (macOS only) — see the
     // overlayGroupWelded field comment for the measured semantics. Applied
-    // here, at creation, while all three are still hidden: verified to take
-    // effect on first show and to survive later hide/show cycles.
+    // at creation, while each is still hidden: verified to take effect on first
+    // show and to survive later hide/show cycles.
     this.overlayGroupWelded = isMac && process.env.NATIVELY_OVERLAY_WINDOW_GROUP !== '0';
-    if (this.overlayGroupWelded) {
-      this.pillWindow.setParentWindow(this.overlayWindow);
-      this.toggleWindow.setParentWindow(this.overlayWindow);
-      console.log('[WindowHelper] Overlay group welded (pill/toggle are child windows)');
-    }
+    if (this.overlayGroupWelded) console.log('[WindowHelper] Overlay group welded (pill/toggle are child windows)');
     // Managed drag is wanted on BOTH desktop platforms (see the field comment).
     // On macOS it is implied by welding — a welded pill MUST drag its parent —
     // so it cannot be switched off independently there without tearing the
@@ -1905,11 +1970,13 @@ export class WindowHelper {
       `[WindowHelper] Overlay group drag: managed=${this.overlayGroupDragManaged} welded=${this.overlayGroupWelded}`,
     );
 
-    const auxPairs: Array<[BrowserWindow, string]> = [
-      [this.pillWindow, 'overlay-pill'],
-      [this.toggleWindow, 'overlay-toggle'],
-    ];
-    for (const [win, name] of auxPairs) {
+    const setUp = (win: BrowserWindow, name: string): void => {
+      // Same Windows no-activate treatment as the overlay body: the pill's
+      // buttons (end meeting, expand, width toggle) must not steal foreground
+      // focus from the meeting app on click. Mac parity comes from
+      // type:'panel' + applyStealthToWindow below. No-op on macOS/Linux.
+      attachNoActivate(win);
+      if (this.overlayGroupWelded) win.setParentWindow(this.overlayWindow);
       // Follows undetectable mode, like the overlay body (see
       // applyContentProtection).
       win.setContentProtection(this.contentProtection);
@@ -1933,8 +2000,11 @@ export class WindowHelper {
       } else if (process.platform === 'win32') {
         win.setAlwaysOnTop(true, 'screen-saver');
       }
-      win.loadURL(`${startUrl}?window=${name}`).catch((e) => {
-        console.error(`[WindowHelper] Failed to load ${name} URL:`, e);
+      this.loadOverlayPage(() => {
+        if (win.isDestroyed()) return;
+        win.loadURL(`${startUrl}?window=${name}`).catch((e) => {
+          console.error(`[WindowHelper] Failed to load ${name} URL:`, e);
+        });
       });
       this.attachRendererDiagnostics(win, name);
       // No replay of the last UI-state broadcast on (re)load: the aux renderer
@@ -1944,7 +2014,25 @@ export class WindowHelper {
         if (this.pillWindow === win) this.pillWindow = null;
         if (this.toggleWindow === win) this.toggleWindow = null;
       });
-    }
+    };
+    const pill = new BrowserWindow(auxSettings(true));
+    this.pillWindow = pill;
+    setUp(pill, 'overlay-pill');
+    // The toggle comes up in the pill's page process (utils/smallWindowProcess.ts),
+    // so only once the pill has a page. Loaded or not: without one it gets a
+    // process of its own.
+    pill.webContents.once('did-stop-loading', () => this.smallWindows.open({
+      name: 'overlay-toggle',
+      webPreferences: auxSettings(false).webPreferences!,
+      needed: () => !this.toggleWindow && this.pillWindow === pill && !pill.isDestroyed(),
+      build: (page) => {
+        this.toggleWindow = new BrowserWindow(aroundPage(auxSettings(false), page));
+        setUp(this.toggleWindow, 'overlay-toggle');
+        // What the group was told while the toggle was not there yet.
+        this.syncOverlayInteractionPolicy(true);
+        this.syncOverlayAuxVisibility();
+      },
+    }));
 
     // Group sync — see the coordination model comment above.
     this.overlayWindow.on('move', () => {
@@ -2575,7 +2663,14 @@ export class WindowHelper {
     this.launcherOpacityPreviewActive = active;
   }
 
+  /** The user opens or shows the app: pages ended from outside are loaded again (utils/rendererLiveness.ts). */
+  public reviveDeadPages(): void {
+    const revived = revivePages([this.launcherWindow, this.overlayWindow, this.pillWindow, this.toggleWindow]);
+    if (revived) console.warn(`[WindowHelper] ${revived} window(s) had lost their page, loading them again`);
+  }
+
   public showMainWindow(inactive?: boolean): void {
+    this.reviveDeadPages();
     // Show the window corresponding to the current mode
     if (this.currentWindowMode === 'overlay') {
       this.switchToOverlay(inactive);
@@ -2704,6 +2799,7 @@ export class WindowHelper {
   }
 
   public centerAndShowWindow(): void {
+    this.reviveDeadPages();
     // If a meeting is active (overlay mode), bring the overlay up instead of the
     // launcher — switching to the launcher during a meeting would expose it in the
     // taskbar/dock and break stealth.
@@ -2713,8 +2809,22 @@ export class WindowHelper {
       this.switchToOverlay(stealthShow ? true : undefined);
     } else {
       this.switchToLauncher(stealthShow ? true : undefined);
-      this.launcherWindow?.center();
+      this.centerLauncher();
     }
+  }
+
+  /** In the middle of its screen, and no larger than it (the scaling or the screen may have changed since). */
+  private centerLauncher(): void {
+    const win = this.launcherWindow;
+    if (!win || win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    const { workArea } = screen.getDisplayMatching(bounds);
+    if (bounds.width <= workArea.width && bounds.height <= workArea.height) {
+      win.center();
+      return;
+    }
+    this.refreshLauncherMinimum(workArea);
+    win.setBounds(shortcutRestoreBounds(bounds, workArea, true, { launcher: !this.launcherFilled }), false);
   }
 
   // --- Swapping Logic ---
@@ -2725,14 +2835,41 @@ export class WindowHelper {
    * the state Cmd/Ctrl+B's hide leaves (hideMainWindow), so the same shortcut
    * shows it later through this path.
    */
+  private overlayPages: OverlayPageLoads | null = null;
+  private loadOverlayPage(load: () => void): void {
+    if (this.overlayPages) this.overlayPages.add(load);
+    else load();
+  }
+  /** The launcher's entrance is over: the pages that kept out of its way load now. */
+  public launcherRevealed(): void {
+    this.overlayPages?.release();
+  }
+
+  /** The overlay's page has mounted and hears what it is sent. */
+  public overlayPageListens(): void {
+    this.overlayPages?.listens();
+  }
+  /** A meeting starts: its overlay loads now if it has not yet, and is waited for (1.5 s at most). */
+  public async overlayListens(): Promise<void> {
+    await this.overlayPages?.ready();
+  }
+
   public switchToOverlay(inactive?: boolean, opts?: { hidden?: boolean }): void {
     console.log(`[WindowHelper] Switching to OVERLAY (inactive: ${!!inactive}${opts?.hidden ? ', hidden' : ''})`);
     this.currentWindowMode = 'overlay';
     // A hidden switch holds the overlay down against its own renderer's show
     // requests (isOverlayHeldHidden); any real show releases it.
     this.overlayHeldHidden = !!opts?.hidden;
+    // A question can be asked here without a meeting too: its first one paid for the whole answer
+    // path being compiled. Once per process, in small steps, as at the start of a meeting.
+    if (!opts?.hidden) {
+      try {
+        (require('./llm/answerPathWarmup') as typeof import('./llm/answerPathWarmup')).scheduleAnswerPathWarmup();
+      } catch { /* the first answer just runs cold */ }
+    }
     this.launcherShowOwed = false;
     KeybindManager.getInstance().setMode('overlay'); // Adapted from public PR #123 — verify premium interaction
+    this.overlayPages?.now();
 
     // Show Overlay FIRST
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
@@ -2810,7 +2947,6 @@ export class WindowHelper {
       if (opts?.hidden) {
         this.applyOverlayAuxVisibility(false);
         if (this.overlayWindow.isVisible()) this.overlayWindow.hide();
-        this.setWindowVisible(false);
       } else
       // Restore opacity before showing (it may have been zeroed by hideMainWindow).
       // The opacity shield only matters when the overlay is actually going to be
@@ -2892,7 +3028,9 @@ export class WindowHelper {
         // Only grab focus for explicit user-initiated shows (not shortcut/ghost shows)
         if (!inactive) this.overlayWindow.focus();
       }
-      this.setWindowVisible(true);
+      // Hidden: Toggle Visibility brings the overlay up at the first press, and
+      // a screenshot does not put it on screen afterwards.
+      this.setWindowVisible(!opts?.hidden);
       // The notepad meeting's hidden switch, told after its block (its window calls stay as they were).
       if (opts?.hidden) windowTelemetry()?.tellOverlayHidden?.();
     }
@@ -2902,6 +3040,9 @@ export class WindowHelper {
       this.launcherWindow.hide();
       this.lastLauncherShowInactive = null;
     }
+
+    // The windows a meeting needs, created now rather than at launch.
+    this.appState.overlayCompanions?.overlayComingUp({ hidden: !!opts?.hidden });
   }
 
   /**
@@ -3013,6 +3154,13 @@ export class WindowHelper {
       }
       this.lastLauncherShowInactive = requestedInactive;
       this.setWindowVisible(true);
+    } else if (!this.launcherWindow && this.launcherWasClosed) {
+      // Closed with the red button (macOS, where the app goes on without a window).
+      // Cmd+B and the menu bar's "Show Natively" did nothing from then on. The new
+      // window comes back here when it is painted.
+      this.launcherShowOwed = false;
+      if (!this.appState.isQuitting()) this.createWindow({ inactive });
+      return;
     }
 
     // Hide Overlay SECOND

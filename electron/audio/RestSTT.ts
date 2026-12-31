@@ -14,7 +14,7 @@
 
 import { EventEmitter } from 'events';
 import axios from 'axios';
-import { restAccountVerdict } from './sttErrorClassifier.mjs';
+import { MAIN_GIVES_UP_AFTER_ERRORS, restAccountVerdict, restRetryDelayMs, restUploadMayPassLater } from './sttErrorClassifier.mjs';
 import FormData from 'form-data';
 import { RECOGNITION_LANGUAGES } from '../config/languages';
 import { isValidSttRegion } from '../utils/curlUtils';
@@ -111,16 +111,20 @@ const PROVIDER_CONFIGS: Record<RestSttProvider, ProviderConfigFactory> = {
             model: '',
             authHeader: { Authorization: `Basic ${Buffer.from(`apikey:${apiKey}`).toString('base64')}` },
             uploadType: 'binary',
-            extractTranscript: (data: any) => {
-                try {
-                    return data?.results?.[0]?.alternatives?.[0]?.transcript ?? '';
-                } catch {
-                    return '';
-                }
-            },
+            extractTranscript: watsonTranscript,
         };
     },
 };
+
+/**
+ * Watson answers with one result per phrase: a pause inside the clip starts a
+ * new one. Only the first was read, so the rest of the clip was lost (2026-12-24).
+ */
+function watsonTranscript(data: any): string {
+    const results: any[] = Array.isArray(data?.results) ? data.results : [];
+    const phrases = results.map((r) => String(r?.alternatives?.[0]?.transcript ?? ''));
+    return phrases.length === 1 ? phrases[0] : phrases.map((p) => p.trim()).filter(Boolean).join(' ');
+}
 
 // Minimum buffer size before sending (avoid sending tiny fragments)
 // 16kHz * 2 bytes/sample * 1 channel * 0.125 seconds = 4000 bytes
@@ -269,7 +273,14 @@ export class RestSTT extends EventEmitter {
     private frameCarry: Buffer = Buffer.alloc(0);
     /** After a 429: keep buffering, upload nothing, until this time. */
     private rateLimitedUntil = 0;
+    /** Audio of a failed upload is back in the buffer and goes up again when this fires. */
     private rateLimitRetryTimer: NodeJS.Timeout | null = null;
+    /** That audio passed the silence check once; the silence after it must not make it fail now. */
+    private hasFailedAudio = false;
+    /** Errors since the last line of text: main's own count, which start() does not reset either. */
+    private errorsSinceFinal = 0;
+    /** Counts meetings: an upload that outlives its own has no say in the next one. */
+    private session = 0;
     /** When the last upload went out (minBilledMs providers pace on it). */
     private lastUploadAt = 0;
     /** A speech end held back by minBilledMs: uploads when the wait is over. */
@@ -359,6 +370,7 @@ export class RestSTT extends EventEmitter {
 
         console.log(`[RestSTT] Starting (${this.provider})...`);
         this.isActive = true;
+        this.hasFailedAudio = false;
         this.accountRefused = null;
         this.chunks = [];
         this.totalBufferedBytes = 0;
@@ -377,6 +389,12 @@ export class RestSTT extends EventEmitter {
      *  quiet frame before the timer would cut mid-word. */
     private safetyNetMs(): number {
         return Math.max(SAFETY_NET_INTERVAL_MS, this.chunkMaxMs() + 1_000);
+    }
+
+    private clearRetryTimer(): void {
+        if (!this.rateLimitRetryTimer) return;
+        clearTimeout(this.rateLimitRetryTimer);
+        this.rateLimitRetryTimer = null;
     }
 
     private clearHeldSpeechEnd(): void {
@@ -415,15 +433,22 @@ export class RestSTT extends EventEmitter {
             clearInterval(this.safetyNetTimer);
             this.safetyNetTimer = null;
         }
-        if (this.rateLimitRetryTimer) {
-            clearTimeout(this.rateLimitRetryTimer);
-            this.rateLimitRetryTimer = null;
-        }
+        this.clearRetryTimer();
         this.clearHeldSpeechEnd();
         this.rateLimitedUntil = 0;
 
         // Flush remaining audio
         this.flushAndUpload();
+
+        // An upload still on its way used to reach the next meeting (2026-12-24).
+        // Not when start() follows at once: main reconnects the channel like that,
+        // and the words belong to the same meeting.
+        queueMicrotask(() => {
+            if (this.isActive) return;
+            this.session++;
+            this.isUploading = false;
+            this.flushPending = false;
+        });
     }
 
     /**
@@ -469,6 +494,8 @@ export class RestSTT extends EventEmitter {
 
     /** After every write: end the chunk at a short pause, or cut it at the cap. */
     private maybeEndChunk(): void {
+        // Audio of a failed upload waits its turn: a long clip would go up again on every write.
+        if (this.rateLimitRetryTimer) return;
         const frames = this.frameRms.length;
         if (frames * FRAME_MS < this.chunkMinMs()) return;
         const sorted = [...this.frameRms].sort((a, b) => a - b);
@@ -540,15 +567,15 @@ export class RestSTT extends EventEmitter {
     }
 
     /**
-     * An upload is on its way, queued behind one, held by a rate limit, or a
-     * held speech end: a transcript may still come. Dictation's last-words
+     * An upload is on its way, queued behind one, held by a rate limit or to
+     * be tried again, or a held speech end: a transcript may still come. Dictation's last-words
      * wait reads it (services/dictation/dictationSession.ts), and so does the
      * meeting end (main.ts endMeeting).
      */
     public hasPendingWork(): boolean {
         if (!this.isActive) return false;
         return this.isUploading || this.flushPending
-            || (this.heldSpeechEndTimer !== null && this.totalBufferedBytes > 0)
+            || ((this.heldSpeechEndTimer !== null || this.rateLimitRetryTimer !== null) && this.totalBufferedBytes > 0)
             || (Date.now() < this.rateLimitedUntil && this.totalBufferedBytes > 0);
     }
 
@@ -606,6 +633,9 @@ export class RestSTT extends EventEmitter {
             }, this.safetyNetMs());
         }
         this.clearHeldSpeechEnd();
+        this.clearRetryTimer(); // this upload carries that audio
+        const again = this.hasFailedAudio;
+        this.hasFailedAudio = false;
 
         // Grab current buffer and reset — or, for a cut, the audio before the cut.
         let currentChunks: Buffer[];
@@ -633,7 +663,7 @@ export class RestSTT extends EventEmitter {
 
         // Check for silence (skip upload if audio is too quiet)
         const rms = this.rmsOf(rawPcm);
-        if (rms < SILENCE_RMS_THRESHOLD) {
+        if (rms < SILENCE_RMS_THRESHOLD && !again) {
             if (logEverySilentSkip() || Math.random() < 0.1) {
                 console.log(`${this.logTag} Skipping silent buffer (${rawPcm.length} bytes)`,
                     { audioMs, rms: Math.round(rms), threshold: SILENCE_RMS_THRESHOLD, trigger });
@@ -653,15 +683,18 @@ export class RestSTT extends EventEmitter {
         const wavBuffer = this.addWavHeader(pcm16k, TARGET_RATE);
 
         this.isUploading = true;
+        const session = this.session;
         const previousUploadAt = this.lastUploadAt;
         this.lastUploadAt = Date.now();
 
         try {
             this.lastEmptyReason = '';
             const transcript = await this.uploadAudio(wavBuffer);
+            if (session !== this.session) return; // another meeting by now
 
             if (transcript && transcript.trim().length > 0) {
                 console.log(`${this.logTag} Transcript received`, { length: transcript.trim().length, audioMs, trigger });
+                this.errorsSinceFinal = 0;
                 this.emit('transcript', {
                     text: transcript.trim(),
                     isFinal: true,
@@ -675,6 +708,7 @@ export class RestSTT extends EventEmitter {
             }
         } catch (err) {
             console.error(`[RestSTT] Upload error:`, err);
+            if (session !== this.session) return;
             const response = (err as { response?: { status?: number; headers?: Record<string, unknown> } })?.response;
             const verdict = restAccountVerdict(err);
             if (verdict) {
@@ -686,18 +720,22 @@ export class RestSTT extends EventEmitter {
                 this.emit('error', Object.assign(err instanceof Error ? err : new Error(String(err)), { terminal: true }));
                 return;
             }
+            this.errorsSinceFinal++;
             if (response?.status === 429 && this.isActive) {
                 this.holdForRateLimit(currentChunks, currentBytes, retryAfterMs(response.headers?.['retry-after']));
             } else {
                 // Nothing was transcribed (or billed): the next speech end need not wait for it.
                 this.lastUploadAt = previousUploadAt;
+                if (this.isActive && restUploadMayPassLater(err) && this.errorsSinceFinal < MAIN_GIVES_UP_AFTER_ERRORS) {
+                    this.holdForRetry(currentChunks, currentBytes);
+                }
             }
             this.emit('error', err instanceof Error ? err : new Error(String(err)));
         } finally {
-            this.isUploading = false;
+            if (session === this.session) this.isUploading = false;
 
             // Bug #2 fix: if a flush was requested while we were uploading, process it now
-            if (this.flushPending) {
+            if (session === this.session && this.flushPending) {
                 this.flushPending = false;
                 this.flushAndUpload('queued');
             }
@@ -710,6 +748,40 @@ export class RestSTT extends EventEmitter {
      * retry-after has passed — then flush it all as one request.
      */
     private holdForRateLimit(refused: Buffer[], refusedBytes: number, waitMs: number | null): void {
+        this.putBack(refused, refusedBytes);
+
+        const wait = waitMs ?? RATE_LIMIT_DEFAULT_WAIT_MS;
+        this.rateLimitedUntil = Date.now() + wait;
+        console.warn(`[RestSTT] ${this.provider} rate limited — holding ${this.totalBufferedBytes} bytes, retrying in ${wait} ms`);
+        this.clearRetryTimer();
+        this.rateLimitRetryTimer = setTimeout(() => {
+            this.rateLimitRetryTimer = null;
+            this.rateLimitedUntil = 0;
+            this.flushAndUpload('rate-limit retry');
+        }, wait);
+    }
+
+    /**
+     * No answer, or a server error: the clip used to be dropped, up to ~10 s of
+     * speech (2026-12-24). It goes up again, with what arrived meanwhile, after
+     * a short wait or with the next speech end. Not from the fifth error on:
+     * then a stand-in may have the channel, and gap recovery (sttGapRecovery.ts)
+     * the audio since the first error, and the words would come twice.
+     */
+    private holdForRetry(failed: Buffer[], failedBytes: number): void {
+        this.putBack(failed, failedBytes);
+        const wait = restRetryDelayMs(this.errorsSinceFinal);
+        console.warn(`[RestSTT] ${this.provider} upload failed — keeping ${this.totalBufferedBytes} bytes, trying again in ${wait} ms`);
+        this.clearRetryTimer();
+        this.rateLimitRetryTimer = setTimeout(() => {
+            this.rateLimitRetryTimer = null;
+            this.flushAndUpload('retry');
+        }, wait);
+    }
+
+    /** Audio that did not go through, in front of what arrived since (newest RATE_LIMIT_MAX_BUFFER_MS kept). */
+    private putBack(refused: Buffer[], refusedBytes: number): void {
+        this.hasFailedAudio = true;
         this.chunks = refused.concat(this.chunks);
         this.totalBufferedBytes += refusedBytes;
         const maxBytes = Math.round(this.bytesPerSecond() * RATE_LIMIT_MAX_BUFFER_MS / 1000);
@@ -717,16 +789,6 @@ export class RestSTT extends EventEmitter {
             this.totalBufferedBytes -= this.chunks.shift()!.length;
         }
         this.rebuildFrames();
-
-        const wait = waitMs ?? RATE_LIMIT_DEFAULT_WAIT_MS;
-        this.rateLimitedUntil = Date.now() + wait;
-        console.warn(`[RestSTT] ${this.provider} rate limited — holding ${this.totalBufferedBytes} bytes, retrying in ${wait} ms`);
-        if (this.rateLimitRetryTimer) clearTimeout(this.rateLimitRetryTimer);
-        this.rateLimitRetryTimer = setTimeout(() => {
-            this.rateLimitRetryTimer = null;
-            this.rateLimitedUntil = 0;
-            this.flushAndUpload('rate-limit retry');
-        }, wait);
     }
 
     /**

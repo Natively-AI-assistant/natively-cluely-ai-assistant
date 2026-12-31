@@ -1,6 +1,7 @@
 // electron/rag/providers/localEmbeddingWorker.ts
 //
-// Worker-thread host for LocalEmbeddingProvider. Supports:
+// The model of LocalEmbeddingProvider, in a process of its own or in a worker
+// thread (utils/modelWorkerHost.ts). Supports:
 // 1. ONNX models via @huggingface/transformers
 // 2. GGUF models via node-llama-cpp (llama.cpp)
 //
@@ -8,15 +9,20 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
-import { parentPort } from 'worker_threads';
+import { parentPort as threadPort } from 'worker_threads';
 import { getBoundedOnnxSessionOptions } from '../../utils/onnxThreadConfig';
+import { announceToHost, endOnUncaughtError, hostPortFor } from '../../utils/workerHostPort';
 import { classifyWorkerFailure } from '../../utils/workerStatus';
+import { collectGarbageHere, collectWhenQuiet } from '../../utils/workerMemory';
 import { finalizeGgufVector } from './ggufEmbeddingVector';
 import { sliceEmbeddingTensor } from './embeddingTensorSlice';
 import { BUNDLED_LOCAL_EMBEDDING } from '../bundledLocalEmbedding';
+import { llamaCppOptions } from '../llamaCppOptions';
 import { BUNDLED_CATALOG_ID } from '../embeddingModelCatalog';
 
-if (!parentPort) throw new Error('localEmbeddingWorker must be run as a Worker thread');
+const parentPort = hostPortFor(threadPort, process as { parentPort?: any });
+endOnUncaughtError(parentPort);
+if (!parentPort) throw new Error('localEmbeddingWorker must be run as a Worker thread or a utility process');
 
 let runtime: 'onnx' | 'gguf' = 'onnx';
 let currentModelId = BUNDLED_CATALOG_ID;
@@ -36,6 +42,11 @@ let lastConfig: any = null;
 let idleTimer: NodeJS.Timeout | null = null;
 const IDLE_UNLOAD_TIMEOUT_MS = 15 * 60 * 1000; // 15m idle timeout to free RAM/VRAM
 
+/** Texts after which a file's leftovers are worth collecting; a question is one text. */
+const TEXTS_WORTH_COLLECTING = 16;
+const leftovers = collectWhenQuiet();
+let textsSinceCollected = 0;
+
 function resetIdleTimer(): void {
   if (idleTimer) {
     clearTimeout(idleTimer);
@@ -43,6 +54,8 @@ function resetIdleTimer(): void {
   idleTimer = setTimeout(async () => {
     console.log('[LocalEmbeddingWorker] Idle for 15 minutes. Unloading weights to free system memory.');
     await disposeAll();
+    // The tokenizer went with the model, but only a collection gives its memory back.
+    await collectGarbageHere();
   }, IDLE_UNLOAD_TIMEOUT_MS);
   if (idleTimer && typeof (idleTimer as any).unref === 'function') {
     (idleTimer as any).unref();
@@ -118,7 +131,7 @@ async function ensureLoaded(msg: any): Promise<void> {
     if (runtime === 'gguf') {
       console.log(`[LocalEmbeddingWorker] Loading GGUF embedding model (${currentModelId}) from ${msg.modelPath}...`);
       const { getLlama } = await loadLlamaCpp();
-      llama = await getLlama({ build: 'never', logLevel: 'error' });
+      llama = await getLlama(llamaCppOptions());
       ggufModel = await llama.loadModel({ modelPath: msg.modelPath });
       ggufContext = await ggufModel.createEmbeddingContext({
         contextSize: GGUF_CONTEXT_SIZE,
@@ -189,6 +202,9 @@ async function ensureLoaded(msg: any): Promise<void> {
   }
 }
 
+/** Groups of documents, one after the other: taking turns they would all end late, each past the deadline of its request. */
+let groups: Promise<unknown> = Promise.resolve();
+
 parentPort.on('message', async (msg: any) => {
   if (msg?.type === 'shutdown') {
     // Cooperative stop — see electron/utils/onnxWorkerShutdown.ts. The host
@@ -201,8 +217,10 @@ parentPort.on('message', async (msg: any) => {
   }
   try {
     if (msg.type === 'init') {
+      leftovers.busy();
       await ensureLoaded(msg);
       resetIdleTimer();
+      leftovers.idle(runtime === 'onnx');
       parentPort!.postMessage({ type: 'ready', requestId: msg.requestId });
       return;
     }
@@ -215,8 +233,10 @@ parentPort.on('message', async (msg: any) => {
     }
 
     if (msg.type === 'embed') {
+      leftovers.busy();
       if ((runtime === 'onnx' && !pipe) || (runtime === 'gguf' && !ggufContext)) {
         await ensureLoaded(msg.modelPath ? msg : lastConfig);
+        textsSinceCollected = TEXTS_WORTH_COLLECTING;
       }
       resetIdleTimer();
 
@@ -237,29 +257,34 @@ parentPort.on('message', async (msg: any) => {
       // left padding, which the Qwen3 tokenizer config declares and
       // transformers.js reads.
       const onnxPooling = currentPooling === 'last' ? 'last_token' : currentPooling;
-      // Last-token (decoder, Qwen3-Embedding) models are embedded ONE TEXT PER
-      // RUN. Measured 2026-09-22 on the q8 ONNX: a mixed-length batch gives each
-      // text a different vector from the same text embedded alone (cosine
-      // 0.934-0.957; identical-length texts: 1.00000), even for the unpadded
-      // longest item, so it is not only pad positions. Indexing batches and
-      // queries embed singly, so batching would put documents and queries in
-      // inconsistent spaces. Enforced here so no caller's batch size can undo it.
-      let vectors: number[][];
-      if (onnxPooling === 'last_token' && texts.length > 1) {
-        vectors = [];
-        for (const text of texts) {
-          const one = await pipe([text], { pooling: onnxPooling, normalize: true });
-          vectors.push(sliceEmbeddingTensor(one, 1, currentDimensions, currentModelId)[0]);
-        }
-      } else {
-        const output = await pipe(texts, { pooling: onnxPooling, normalize: true });
+      // ONE TEXT PER RUN, for every model. Last-token (decoder, Qwen3-Embedding) models always were: measured 2026-09-22
+      // on the q8 ONNX, a mixed-length batch gives each text a different vector from the same text embedded alone
+      // (cosine 0.934-0.957), and queries embed singly, so documents and queries would lie in inconsistent spaces. The
+      // others differ less (0.997) but gain more: a group of 16 full pages held a question back for 5.5 s, past its limit
+      // of three, and one by one is not slower, nothing is padded
+      // (2026-12-27). Enforced here so no caller's batch size can undo it.
+      const vectors: number[][] = [];
+      let endOfGroup = () => {};
+      if (texts.length > 1) {
+        const before = groups;
+        groups = new Promise<void>((resolve) => { endOfGroup = resolve; });
+        await before;
+      }
+      try { for (const text of texts) {
+        // A question asked meanwhile comes first.
+        if (vectors.length > 0) await new Promise((resolve) => setImmediate(resolve));
+        const one = await pipe([text], { pooling: onnxPooling, normalize: true });
         // Width from the tensor, and batch x width ASSERTED (embeddingTensorSlice).
         // A hardcoded width once handed every 768-d vector the bytes of another
         // batch item; item 0 still looked perfect, so a first-vector check could
         // not see it.
-        vectors = sliceEmbeddingTensor(output, texts.length, currentDimensions, currentModelId);
-      }
+        vectors.push(sliceEmbeddingTensor(one, 1, currentDimensions, currentModelId)[0]);
+      } } finally { endOfGroup(); }
       parentPort!.postMessage({ type: 'result', requestId: msg.requestId, vectors, dimensions: vectors[0]?.length });
+      textsSinceCollected += texts.length;
+      const many = textsSinceCollected >= TEXTS_WORTH_COLLECTING;
+      if (many) textsSinceCollected = 0;
+      leftovers.idle(many);
       return;
     }
 
@@ -269,6 +294,7 @@ parentPort.on('message', async (msg: any) => {
       error: `Unknown message type: ${msg.type}`,
     });
   } catch (e: any) {
+    leftovers.idle(false);
     parentPort!.postMessage({
       type: 'error',
       requestId: msg.requestId,
@@ -276,3 +302,6 @@ parentPort.on('message', async (msg: any) => {
     });
   }
 });
+
+// Last: every listener is attached by now.
+announceToHost(parentPort);

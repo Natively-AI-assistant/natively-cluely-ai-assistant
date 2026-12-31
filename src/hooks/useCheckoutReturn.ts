@@ -34,10 +34,19 @@ export function useCheckoutReturn<S>({ slot, opened, decide, show, minAwayMs }: 
   decide: (geo: Geo | null, checkout: OpenedCheckout | null) => S | null | Promise<S | null>;
   show: (what: S) => void;
   minAwayMs?: number;
-}): { closed: () => void } {
+}): { closed: () => void; showNow: (what: S) => void } {
   const latest = useRef({ opened, decide, show });
   latest.current = { opened, decide, show };
   const focusBefore = useRef<HTMLElement | null>(null);
+
+  /** The card, over what is on screen: at once when the user asks for it, or after a checkout. */
+  const showNow = useCallback((what: S) => {
+    getOrchestrator().claimExternalCard(slot, { force: true });
+    // The button that led here still has the keyboard: Enter would press it again (a second checkout).
+    focusBefore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    focusBefore.current?.blur();
+    latest.current.show(what);
+  }, [slot]);
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -52,14 +61,7 @@ export function useCheckoutReturn<S>({ slot, opened, decide, show, minAwayMs }: 
     const t = createCheckoutReturn<Geo, S>({
       askGeo,
       decide: (geo) => latest.current.decide(geo, checkout),
-      show: (what) => {
-        if (!live) return;
-        getOrchestrator().claimExternalCard(slot, { force: true });
-        // The buy button still has the keyboard: Enter would open a second checkout.
-        focusBefore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        focusBefore.current?.blur();
-        latest.current.show(what);
-      },
+      show: (what) => { if (live) showNow(what); },
       // Not over a meeting, nor over a card that came up since: kept for a later return to this window.
       canShow: () => {
         const card = cardOnScreen();
@@ -86,12 +88,12 @@ export function useCheckoutReturn<S>({ slot, opened, decide, show, minAwayMs }: 
       window.removeEventListener('focus', onFocus);
       getOrchestrator().releaseExternalCard(slot);
     };
-  }, [slot, minAwayMs]);
+  }, [slot, minAwayMs, showNow]);
 
   /** The card is gone: the slot is free, and the keyboard goes back to where it was. */
   const closed = useCallback(() => {
     getOrchestrator().releaseExternalCard(slot);
     focusBefore.current?.focus({ preventScroll: true });
   }, [slot]);
-  return { closed };
+  return { closed, showNow };
 }

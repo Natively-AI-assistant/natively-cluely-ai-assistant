@@ -141,11 +141,15 @@ try {
             <AuxRoot route={windowParam as import('./AuxRoot').AuxRoute} />
           </React.StrictMode>
         ))
-      : Promise.all([import('./App'), import('./i18n')]).then(
-          ([{ default: App }, { LanguageProvider }]) => (
+      : Promise.all([
+          // The overlay needs the markdown surface, but nothing of the launcher (OverlayRoot.tsx).
+          windowParam === 'overlay' ? import('./OverlayRoot') : import('./App'),
+          import('./i18n').then(async (words) => { await words.loadStoredLanguage(); return words; }),
+        ]).then(
+          ([{ default: Root }, { LanguageProvider }]) => (
             <React.StrictMode>
               <LanguageProvider>
-                <App />
+                <Root />
               </LanguageProvider>
             </React.StrictMode>
           ),

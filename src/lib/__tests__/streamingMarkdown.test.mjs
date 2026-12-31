@@ -484,3 +484,31 @@ describe('text after an empty nested blockquote is kept', () => {
   }
 });
 
+
+describe('dollar amounts beside formatting (2026-12-26)', () => {
+  const words = (html) => html.replace(/<[^>]+>/g, '');
+  for (const answer of [
+    'With the discount the subtotal goes from $45,000 to **$40,000**. That is right at the line.',
+    "It fell from $45-ish to '$40' in a week.",
+    'Two plans: $10/month|$8/month.',
+    'Basic|$10/month|Pro|$20/month',
+    'S|$10/mo|XL|$20/mo',
+    'Basic|$10/month |Pro|$20/month',
+    'It would add about $1,700 on top of the **base plan**, so the all-in number is **higher**.',
+    'It is $10/month (~$8/month a year), **billed yearly**.',
+    'From **$100** to **$200**.',
+    'I am looking for $120,000-$140,000 **depending** on the package.',
+  ]) {
+    test(answer, () => {
+      assert.doesNotMatch(renderStreamingMarkdown(answer), /katex/);
+      const unfinished = [...answer.matchAll(/ /g)].map((m) => answer.slice(0, m.index));
+      for (const piece of [...unfinished, answer]) {
+        const plain = renderStreamingMarkdown(piece.replaceAll('$', 'S'));
+        assert.equal(words(renderStreamingMarkdown(piece)).replaceAll('$', 'S').replace(/\u200b/g, ''), words(plain), piece);
+      }
+    });
+  }
+  for (const formula of ['$2 + 2 = 4$', '$1/|V|$', '$1/|D_{train}|$', '$1/|N_{out}|$', '$1/|docs|$', '$3+2|x|$', '$0=2|x|$', '$2|a|+3|b|$', '$2^n|A|$', '$1=|a||b|$', '$2+|\\det A|$', '$2|x| + |y|$', "$0=f'$", "$1 = f'(x)$", '$5$', '$x^*$', '$|x|$', '$3x + 1$', '$2^n$', '$H^+$', '$2H^+$', '$4e^-$', '$0^+$', '$3V^*$', '$2H_2O \\rightarrow 4H^+ + O_2 + 4e^-$']) {
+    test(`${formula} is a formula`, () => assert.match(renderStreamingMarkdown(`So ${formula} here.`), /katex/));
+  }
+});

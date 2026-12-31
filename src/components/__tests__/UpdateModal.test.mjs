@@ -105,7 +105,7 @@ test('every phrase the card shows is translated in es, ja, zh and ru', () => {
     es: read('../../i18n.es.generated.ts'),
     ja: read('../../i18n.ja.generated.ts'),
     zh: read('../../i18n.zh.generated.ts'),
-    ru: read('../../i18n.ru.generated.ts') + read('../../i18n.ru.generated2.ts') + read('../../i18n.tsx'),
+    ru: read('../../i18n.ru.generated.ts') + read('../../i18n.ru.generated2.ts') + read('../../i18n.tables.ts'),
   };
   for (const [lang, text] of Object.entries(dicts)) {
     const missing = [...keys].filter(k =>

@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import type { CrmService, EnrichmentService, NotionParentInfo, SlackWebhookInfo } from '../../../src/types/meetingOutputs';
-import { writeFileAtomicSync } from './atomicFile';
+import { readTextFileSync, writeFileAtomicSync } from './atomicFile';
 
 export const CONNECTIONS_FILE = 'connections.enc';
 
@@ -124,8 +124,21 @@ function sanitize(raw: any): ConnectionSecrets {
     return out;
 }
 
+/** A file that could not be read is left alone this long: each try may wait out a lock on the main process. */
+const READ_AGAIN_MS = 3_000;
+
+/**
+ * Why the saved file gave nothing: `locked`, it cannot be read right now (a
+ * Windows scanner holds it, the Keychain is closed); `damaged`, it was read but
+ * does not decrypt (another Keychain key, a broken file).
+ */
+type Unread = 'locked' | 'damaged';
+
 export class ConnectionsStore {
     private cache: ConnectionSecrets | null = null;
+    private unread: { why: Unread; at: number } | null = null;
+    /** Something was changed while the file was locked: this session's connections stay in memory and never replace it. */
+    private sessionOnly = false;
 
     constructor(private readonly deps: ConnectionsStoreDeps) {}
 
@@ -133,30 +146,59 @@ export class ConnectionsStore {
         return path.join(this.deps.userDataDir, CONNECTIONS_FILE);
     }
 
-    /** True when secrets survive a restart (OS encryption is available). */
-    isPersistent(): boolean {
+    private canEncrypt(): boolean {
         try { return this.deps.safeStorage.isEncryptionAvailable(); } catch { return false; }
     }
 
-    read(): ConnectionSecrets {
-        if (this.cache) return this.cache;
-        let loaded = empty();
-        try {
-            if (this.isPersistent() && fs.existsSync(this.file)) {
-                loaded = sanitize(JSON.parse(this.deps.safeStorage.decryptString(fs.readFileSync(this.file))));
-            }
-        } catch {
-            // Unreadable (a different keychain key, a damaged file): start empty rather
-            // than fail every output. The file is left alone; a save replaces it.
-            console.warn('[Connections] Saved connections could not be read; starting empty.');
-        }
-        this.cache = loaded;
-        return loaded;
+    /** True when secrets survive a restart (OS encryption is available, and the saved file could be read). */
+    isPersistent(): boolean {
+        return this.canEncrypt() && !this.sessionOnly;
     }
 
-    /** Applies a change and saves. Returns false when it is kept for this session only. */
+    /**
+     * The saved connections, or why they could not be read. A failure is asked
+     * again later, never kept: until 2026-12-24 it was kept as "no connections",
+     * and opening Settings › Connectors then saved that over every connection.
+     */
+    private load(): ConnectionSecrets | Unread {
+        if (this.cache) return this.cache;
+        if (this.unread && Math.abs(Date.now() - this.unread.at) < READ_AGAIN_MS) return this.unread.why;
+        let why: Unread = 'locked';
+        try {
+            // Binary file: read as base64 text so atomicFile's lock retries apply.
+            const saved = readTextFileSync(this.file, { readText: (f) => fs.readFileSync(f).toString('base64') });
+            if (saved.state === 'missing') return (this.cache = empty());
+            if (this.canEncrypt()) {
+                why = 'damaged';
+                return (this.cache = sanitize(JSON.parse(this.deps.safeStorage.decryptString(Buffer.from(saved.text, 'base64')))));
+            }
+        } catch { /* said below */ }
+        console.warn(`[Connections] Saved connections could not be read (${why}); the file is left as it is.`);
+        this.unread = { why, at: Date.now() };
+        return why;
+    }
+
+    /** The connections; none while the saved file cannot be read, rather than fail every output. */
+    read(): ConnectionSecrets {
+        const loaded = this.load();
+        return typeof loaded === 'string' ? empty() : loaded;
+    }
+
+    /** False while the saved file is there but cannot be read: "none" is then not known, only shown. */
+    isLoaded(): boolean {
+        return typeof this.load() !== 'string';
+    }
+
+    /**
+     * Applies a change the user made and saves. Returns false when it is kept for
+     * this session only. A file that no longer decrypts is replaced; a locked one
+     * is not, it still holds the user's connections.
+     */
     update(change: (s: ConnectionSecrets) => void): boolean {
-        const next = sanitize(JSON.parse(JSON.stringify(this.read())));
+        this.unread = null;
+        const loaded = this.load();
+        if (loaded === 'locked') this.sessionOnly = true;
+        const next = sanitize(JSON.parse(JSON.stringify(typeof loaded === 'string' ? empty() : loaded)));
         change(next);
         this.cache = sanitize(next);
         if (!this.isPersistent()) return false;

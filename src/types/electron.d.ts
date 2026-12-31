@@ -239,8 +239,10 @@ export interface ElectronAPI {
     micModelId: string
     systemModelId: string
     globalModelId: string
-    /** Cohere Transcribe: one loaded copy of the model for both channels. */
-    cohereShared?: boolean
+    /** Cohere Transcribe: one loaded copy of the model for both channels; null while nobody chose. */
+    cohereShared?: boolean | null
+    /** The models that share one copy while `cohereShared` is null. */
+    cohereSharedByDefault?: string[]
     /** The environment variable decides `cohereShared`; the switch cannot change it. */
     cohereSharedForced?: boolean
   }>
@@ -297,6 +299,8 @@ export interface ElectronAPI {
   showWindow: (inactive?: boolean) => Promise<void>
   hideWindow: () => Promise<void>
   showOverlay: () => Promise<void>
+  /** The user is about to ask: compile the answer path now, once per process. */
+  prepareFirstAnswer: () => Promise<void>
   hideOverlay: () => Promise<void>
   getMeetingActive: () => Promise<boolean>
   onMeetingStateChanged: (callback: (data: { isActive: boolean }) => void) => () => void
@@ -482,7 +486,7 @@ export interface ElectronAPI {
   onTrialAutoStart: (cb: (data: { state: 'pending' | 'settled' } | { state: 'failed'; reason: 'unreachable' | 'rate_limited' }) => void) => () => void
 
   // STT Provider Management
-  setSttProvider: (provider: 'none' | 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'soniox' | 'qwen' | 'nvidia_nim' | 'natively' | 'local-whisper' | 'apple-speech') => Promise<{ success: boolean; error?: string }>
+  setSttProvider: (provider: 'none' | 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'soniox' | 'qwen' | 'nvidia_nim' | 'natively' | 'local-whisper' | 'apple-speech') => Promise<{ success: boolean; error?: string; message?: string }>
   getSttProvider: () => Promise<string>
   getAppleSpeechLocales: () => Promise<{ available: boolean; supported: string[]; installed: string[]; reserved: string[]; maxReserved: number }>
   installAppleSpeechLocale: (locale: string) => Promise<{ ok: boolean; error?: string }>
@@ -567,7 +571,13 @@ export interface ElectronAPI {
     usedImageInput?: boolean;
     /** #647 Problem A: the screenshot answer was an assessment refusal that was retried with the capture cropped to the browser's page area. */
     refusalRetry?: { cropped: boolean; improved: boolean };
+    /** No answer because another one took its place, or the user stopped it. */
+    replaced?: boolean;
+    /** The later press was being answered when this one got to it: it never ran. */
+    gaveWay?: boolean;
   }>
+  /** The Stop key: the answer of a button or of Auto Answer being written ends. `stoppedThrough`: the newest engine run that is over. */
+  stopLiveAnswer?: () => Promise<{ stoppedThrough: number }>
   startDirectAssist: (request: DirectAssistRequest) => Promise<{
     accepted: boolean
     requestId: string
@@ -907,7 +917,7 @@ export interface ElectronAPI {
   installExtensionFromRegistry: (id: string) => Promise<{ success: boolean; id?: string; error?: string; errors?: string[]; warnings?: string[] }>
   onExtensionModelProgress: (callback: (p: { id: string; modelKey: string; fraction: number }) => void) => () => void
 
-  testReranker: (choice?: { model?: string }) => Promise<{
+  testReranker: (choice?: { model?: string; provider?: string; endpoint?: string; apiKey?: string }) => Promise<{
     success: boolean
     model?: string
     /** Round trip INCLUDING network. Not model inference time. */
@@ -962,10 +972,10 @@ export interface ElectronAPI {
   onIntelligenceAssistUpdate: (callback: (data: { insight: string }) => void) => () => void
   onIntelligenceSuggestedAnswerToken: (callback: (data: { token: string; question: string; confidence: number }) => void) => () => void
   onIntelligenceSuggestedAnswer: (callback: (data: { answer: string; question: string; confidence: number; generationId?: number; sourceLabel?: string; emittedAt?: number; stopReason?: string }) => void) => () => void
-  onIntelligenceSuggestedAnswerDiscard: (callback: (data: { reason: string; generationId?: number }) => void) => () => void
+  onIntelligenceSuggestedAnswerDiscard: (callback: (data: { reason: string; generationId?: number; byAutoAnswer?: boolean }) => void) => () => void
   // Verified code execution (background): ✓ badge + corrected message.
-  onIntelligenceCodeVerified: (callback: (data: { question: string; passed: number; total: number; language: string }) => void) => () => void
-  onIntelligenceCodeCorrection: (callback: (data: { question: string; answer: string; note: string; reVerified: boolean }) => void) => () => void
+  onIntelligenceCodeVerified: (callback: (data: { question: string; passed: number; total: number; language: string; generationId?: number; clientRequestId?: string }) => void) => () => void
+  onIntelligenceCodeCorrection: (callback: (data: { question: string; answer: string; note: string; reVerified: boolean; generationId?: number; clientRequestId?: string }) => void) => () => void
   // Sprint 7: dedicated negotiation-coaching channel.
   onIntelligenceNegotiationCoaching: (callback: (data: { payload: any }) => void) => () => void
   // Sprint 9: time-batched IPC token channel.
@@ -1031,7 +1041,7 @@ export interface ElectronAPI {
   toggleSettingsWindow: (coords?: { x: number; y: number }) => Promise<void>;
 
   // Groq Fast Text Mode
-  getGroqFastTextMode: () => Promise<{ enabled: boolean }>;
+  getGroqFastTextMode: () => Promise<{ enabled: boolean; saved?: boolean | null }>;
   setGroqFastTextMode: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
   getCodexCliConfig: () => Promise<{ enabled: boolean; path: string; model: string; timeoutMs: number; sandboxMode: string; serviceTier?: string; modelReasoningEffort?: string }>;
   setCodexCliConfig: (config: { enabled: boolean; path: string; model: string; timeoutMs: number; sandboxMode?: string; serviceTier?: string; modelReasoningEffort?: string }) => Promise<{ success: boolean; error?: string; config?: { enabled: boolean; path: string; model: string; timeoutMs: number; sandboxMode: string; serviceTier?: string; modelReasoningEffort?: string } }>;
@@ -1092,6 +1102,8 @@ export interface ElectronAPI {
   flushDatabase: () => Promise<{ success: boolean }>;
 
   onUndetectableChanged: (callback: (state: boolean) => void) => () => void;
+  /** Settings > General > Usage statistics was switched, in whichever window. */
+  onUsageStatisticsChanged: (callback: (on: boolean) => void) => () => void;
   onGroqFastTextChanged: (callback: (enabled: boolean) => void) => () => void;
   onModelChanged: (callback: (modelId: string) => void) => () => void;
   onModelSelectorShown: (callback: () => void) => () => void;
@@ -1242,7 +1254,8 @@ export interface ElectronAPI {
 
   // RAG (Retrieval-Augmented Generation) API
   ragQueryMeeting: (meetingId: string, query: string) => Promise<{ success?: boolean; fallback?: boolean; error?: string }>
-  ragQueryLive: (query: string) => Promise<{ success?: boolean; fallback?: boolean; error?: string }>
+  /** Its answer arrives as a chat answer's does (onGeminiStream…), tied to the card named here. */
+  ragQueryLive: (query: string, clientRequestId?: string) => Promise<{ success?: boolean; fallback?: boolean; error?: string }>
   ragQueryGlobal: (query: string, scope?: { folderId?: string }) => Promise<{ success?: boolean; fallback?: boolean; error?: string }>
   ragCancelQuery: (options: { meetingId?: string; global?: boolean }) => Promise<{ success: boolean }>
   ragIsMeetingProcessed: (meetingId: string) => Promise<boolean>
@@ -1444,6 +1457,7 @@ export interface ElectronAPI {
   setAnswerLength: (value: 'shorter' | 'smart' | 'longer') => Promise<{ success: boolean; error?: string; message?: string }>;
   cropperPickDisplay: () => void;
   cropperDrag: (active: boolean) => void;
+  cropperReady: () => void;
   getScreenUnderstandingMode: () => Promise<'vision_first' | 'vision_only' | 'private_vision'>;
   setScreenUnderstandingMode: (mode: 'vision_first' | 'vision_only' | 'private_vision') => Promise<{ success: boolean; error?: string }>;
   onScreenUnderstandingModeChanged: (callback: (mode: 'vision_first' | 'vision_only' | 'private_vision') => void) => () => void;
@@ -1491,6 +1505,8 @@ export interface ElectronAPI {
   /** Launcher only: the boot reveal animation has fully landed, so main can
    *  restore this window's background throttling. */
   notifyLauncherRevealComplete: () => void;
+  /** Overlay only: its listeners are there. */
+  notifyOverlayListens: () => void;
   onResetCropper: (callback: (data: { hudPosition: { x: number; y: number } }) => void) => () => void;
 
   // Platform

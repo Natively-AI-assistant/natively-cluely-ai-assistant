@@ -12,7 +12,8 @@
 // No electron import at run time: the windows and the screen come in as
 // arguments, so the tests can bundle this file.
 
-import type { BrowserWindow, Screen } from 'electron';
+import type { BrowserWindow, Screen, WebContents } from 'electron';
+import { secondsSince } from '../../diagnostics/crashReportsCore.mjs';
 import { telemetryService } from './TelemetryService';
 import { settingChange, type SettingChangedBy, type SettingName } from './settingsDiffCore.mjs';
 import {
@@ -211,10 +212,41 @@ export function forgetHang(tag: string): void {
   signals.rendererReset(tag);
 }
 
-/** A renderer died (app 'render-process-gone'). Only the `?window=` name of its address is read. */
-export function tellRendererGone(url: unknown, details: unknown): void {
+/** The process each page last loaded in: once it has died, Electron no longer says. */
+const pageProcess = new WeakMap<object, number>();
+/** Since when a page has its present process, and whether it finished loading in it. */
+const pageLife = new WeakMap<object, { since: number; loaded: boolean }>();
+let lastGone = { pid: 0, at: 0 };
+/** Its windows are told one after the other; later the system may give the number to another process. */
+const SAME_DEATH_MS = 5_000;
+
+/** From a page's creation on. */
+export function watchRendererProcess(contents: Pick<WebContents, 'on' | 'getOSProcessId'>): void {
   try {
-    signals.rendererGone(rendererWindowName(url), details);
+    pageLife.set(contents, { since: Date.now(), loaded: false });
+    contents.on('did-finish-load', () => {
+      const life = pageLife.get(contents);
+      if (life) life.loaded = true;
+      try { pageProcess.set(contents, contents.getOSProcessId()); } catch { /* then each window is told */ }
+    });
+  } catch { /* never into the window's creation */ }
+}
+
+/**
+ * A renderer died (app 'render-process-gone'). Only the `?window=` name of its address is read. The small windows
+ * share a process (utils/smallWindowProcess.ts) and Electron tells each of them: that is one crash, told once.
+ */
+export function tellRendererGone(url: unknown, details: unknown, contents?: object | null): void {
+  try {
+    const pid = (contents && pageProcess.get(contents)) || 0, now = Date.now();
+    const life = contents ? pageLife.get(contents) : undefined;
+    // Loaded again, it lives in a new process.
+    if (contents) pageLife.set(contents, { since: now, loaded: false });
+    if (pid && pid === lastGone.pid && now - lastGone.at < SAME_DEATH_MS) return;
+    lastGone = { pid, at: now };
+    signals.rendererGone(rendererWindowName(url), details, {
+      lived_sec: secondsSince(life?.since, now), loaded: life?.loaded, run_sec: secondsSince(now - process.uptime() * 1000, now),
+    });
   } catch { /* never into crash recovery */ }
 }
 

@@ -57,6 +57,8 @@
 import { EventEmitter } from 'events';
 import path from 'path';
 import { Worker } from 'worker_threads';
+import { holdModelLibraries } from './onnxWorkerShutdown';
+import { MODEL_UNUSED_MS } from './workerMemory';
 
 /** 'thread' keeps every local model in a worker thread; 'process' asks for a utility process. */
 export const MODEL_WORKER_ENV = 'NATIVELY_MODEL_WORKER';
@@ -70,6 +72,16 @@ export interface ModelWorkerService {
 
 /** The local speech-to-text worker (audio/whisper/whisperWorker.ts). */
 export const SPEECH_WORKER: ModelWorkerService = Object.freeze({ serviceName: 'Natively Speech', logTag: 'speech' });
+
+/** The bundled search model and the reranker (rag/providers/localEmbeddingWorker.ts, rag/localRerankerWorker.ts), a process each. */
+export const SEARCH_WORKER: ModelWorkerService = Object.freeze({ serviceName: 'Natively Search', logTag: 'search' });
+
+const helperStarts = new Map<string, number>();
+
+/** When the last helper process of this name was started, for the report of its crash (child_gone lived_sec). */
+export function helperStartedAt(serviceName: unknown): number | undefined {
+    return typeof serviceName === 'string' ? helperStarts.get(serviceName) : undefined;
+}
 
 const STDERR_TAIL_CHARS = 8 * 1024;
 const MAX_PARTIAL_LINE_CHARS = 64 * 1024;
@@ -122,6 +134,10 @@ export type ModelWorkerHostKind = 'process' | 'thread';
 interface HostState {
     /** Why utility processes were given up for this run; null while they work. */
     processBroken: string | null;
+    /** Whether a meeting runs now (ModelRest). */
+    meetingRuns?: () => boolean;
+    /** What brings back each model that rests. */
+    resting?: Set<() => void>;
 }
 
 /** On globalThis: the build gives several bundles their own copy of this module. */
@@ -176,7 +192,10 @@ function defaultFork(): ForkFn | null {
     }
 }
 
-const defaultThread: ThreadFn = (script, env) => (env ? new Worker(script, { env }) : new Worker(script));
+const defaultThread: ThreadFn = (script, env) => {
+    holdModelLibraries();
+    return env ? new Worker(script, { env }) : new Worker(script);
+};
 
 const defaultLog: LogFn = (level, line) => {
     if (level === 'warn') console.warn(line);
@@ -269,6 +288,7 @@ export class ProcessWorker extends EventEmitter {
         super();
         this.out = lineSink('log', opts.logTag, opts.log);
         this.err = lineSink('warn', opts.logTag, opts.log);
+        helperStarts.set(opts.serviceName, Date.now());
         const child = opts.fork(script, {
             serviceName: opts.serviceName,
             stdio: 'pipe',
@@ -439,6 +459,102 @@ export function spawnModelWorker(script: string, opts: ModelWorkerOptions): Work
     } catch (e) {
         markProcessBroken(`process could not be started (${asError(e).message})`, opts, log);
         return thread(script, opts.env) as unknown as Worker;
+    }
+}
+
+/** Lets a model that nobody uses ask whether a meeting runs: it then stays for longer. */
+export function setMeetingProbe(meetingRuns: () => boolean): void {
+    hostState().meetingRuns = meetingRuns;
+}
+
+/** A meeting starts: the models that rest come back now, so that its first question does not wait for them. */
+export function wakeRestingModels(): void {
+    for (const wake of [...(hostState().resting ?? [])]) wake();
+}
+
+/** How long a model stays when nobody asks; during a meeting MODEL_UNUSED_MS. */
+export const MODEL_RESTS_AFTER_MS = 5 * 60_000;
+
+/** So many times in a row it may fail to come back and still counts as loaded. */
+const MAX_FAILED_RETURNS = 3;
+
+export interface RestingModel {
+    /** Its worker while the model is loaded, else null. */
+    worker(): unknown;
+    /** An answer is still owed. */
+    busy(): boolean;
+    /** End this worker. The model goes on counting as loaded: the next request starts it again. */
+    end(worker: any): void;
+    /** Load it again, for a meeting that starts. */
+    wake(): void;
+}
+
+/**
+ * Ends the process of a model that nobody uses, which gives all of its memory
+ * back. Only a process: a thread keeps most of what the engine took, so there
+ * the worker unloads the model itself, after MODEL_UNUSED_MS.
+ *
+ * 2026-12-29, macOS, the bundled search model: 129 MB in the main program
+ * before it was loaded in a thread there, 377 with it, 230 after the thread had
+ * gone, 267 after the second time. In a process: 118 to 134 all along, and the
+ * next question has the model again in 0.4 s.
+ */
+export class ModelRest {
+    private timer: ReturnType<typeof setTimeout> | null = null;
+    private lastUsed = 0;
+    private isResting = false;
+    private failedReturns = 0;
+    private readonly bringBack = () => this.model.wake();
+
+    constructor(private readonly model: RestingModel) {}
+
+    /** Its process was ended because nobody asked. */
+    get resting(): boolean {
+        return this.isResting;
+    }
+
+    /** The model is loaded and was asked now: the wait starts over. */
+    used(): void {
+        this.stop();
+        this.lastUsed = Date.now();
+        this.watch();
+    }
+
+    /** It was replaced, did not come back three times, or the app is quitting. */
+    stop(): void {
+        if (this.timer) clearTimeout(this.timer);
+        this.timer = null;
+        this.isResting = false;
+        this.failedReturns = 0;
+        hostState().resting?.delete(this.bringBack);
+    }
+
+    /**
+     * It could not be loaded. True when that was on its way back and it still counts as loaded, so that the next
+     * question tries again: with a no, meaning-based search was off until something was indexed. Not after the
+     * third time in a row, and not when its files are the reason (`forGood`): then the search goes on by words.
+     */
+    failed(forGood: boolean): boolean {
+        if (this.isResting && !forGood && ++this.failedReturns < MAX_FAILED_RETURNS) return true;
+        this.stop();
+        return false;
+    }
+
+    private watch(): void {
+        const timer = setTimeout(() => {
+            if (this.timer !== timer) return;
+            this.timer = null;
+            let meeting = false;
+            try { meeting = hostState().meetingRuns?.() === true; } catch { /* then it is not known: the shorter wait */ }
+            if (this.model.busy() || Date.now() - this.lastUsed < (meeting ? MODEL_UNUSED_MS : MODEL_RESTS_AFTER_MS)) { this.watch(); return; }
+            const worker = this.model.worker() as { host?: ModelWorkerHostKind } | null;
+            if (worker?.host !== 'process') return;
+            this.isResting = true;
+            (hostState().resting ??= new Set()).add(this.bringBack);
+            this.model.end(worker);
+        }, MODEL_RESTS_AFTER_MS);
+        timer.unref?.();
+        this.timer = timer;
     }
 }
 

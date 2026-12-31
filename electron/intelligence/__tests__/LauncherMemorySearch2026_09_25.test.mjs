@@ -14,9 +14,14 @@
 // Run under Electron's Node (better-sqlite3 needs its ABI):
 //   ELECTRON_RUN_AS_NODE=1 npx electron --test electron/intelligence/__tests__/LauncherMemorySearch2026_09_25.test.mjs
 
-import { test, describe } from 'node:test';
+import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createRequire } from 'node:module';
+
+process.env.NATIVELY_TEST_USERDATA ??= fs.mkdtempSync(path.join(os.tmpdir(), 'memory-search-'));
 
 const { HindsightClientAdapter } = await import('../../../dist-electron/electron/intelligence/memory/HindsightClientAdapter.js');
 const { LongTermMemoryService } = await import('../../../dist-electron/electron/intelligence/memory/LongTermMemoryService.js');
@@ -30,6 +35,12 @@ const RESULTS = [
 const fakeClient = () => ({ retain: async () => ({}), recall: async () => ({ results: RESULTS }) });
 
 describe('recall provenance is opt-in', () => {
+  // A memory is used only while its meeting is here (DeletedMeetingLeavesTheMemoryServer2026_12_25).
+  before(async () => {
+    const { DatabaseManager } = await import('../../../dist-electron/electron/db/DatabaseManager.js');
+    DatabaseManager.getInstance().saveMeeting({ id: MEETING, title: 'Budget review', date: '2026-09-20T10:00:00.000Z', duration: '1:00', summary: '', detailedSummary: { actionItems: [], keyPoints: [] }, transcript: [], usage: [] }, 0, 60_000);
+  });
+
   test('without includeProvenance a recalled memory carries no tags or date (the answer path)', async () => {
     const svc = new LongTermMemoryService(new HindsightClientAdapter({ baseUrl: 'http://x' }, fakeClient()));
     const out = await svc.recallRelevantMemory('budget', { userId: 'local' }, { timeoutMs: 500, maxResults: 3 });

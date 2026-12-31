@@ -98,7 +98,7 @@ describe('past meetings get their transcript back in search', () => {
     rag.embeddingPipeline.getActiveSpaceKey = () => 'test:space:16';
     // A lazily-loaded provider (the bundled model): not ready until asked to load.
     rag.embeddingPipeline.ensureProviderLoaded = async () => { loads++; if (loadable) ready = true; return ready; };
-    rag.embeddingPipeline.isRunningOnUnpinnedFallback = () => standIn;
+    rag.embeddingPipeline.isRunningOnStandIn = () => standIn;
     rag.liveIndexer = { isRunning: () => live, start: () => {}, stop: async () => {} };
     rag._meetingLive = false;
     rag._meetingActiveProbe = null;
@@ -174,6 +174,30 @@ describe('past meetings get their transcript back in search', () => {
     assert.equal(cursor(), 'done');
     assert.equal(rearm(), undefined, 'the request is used up');
     assert.equal(state(CHUNK_BACKFILL_KEYS.floorKey), undefined, 'and so is the stopping point');
+  });
+
+  // 2026-12-24: a meeting cut off by a crash or a quit never had a Stop, which is
+  // what indexes a transcript. Recovery asks for it here (main.ts wires the two).
+  test('a recovered meeting asks for its transcript to be indexed, and gets it', async () => {
+    if (!dbMgr.isAvailable()) return;
+    save('older', spoken(8));
+    await quiet(() => rag.backfillMeetingChunks());
+    assert.equal(cursor(), 'done');
+    save('recovered', spoken(8));
+
+    rag.indexRecoveredMeeting('recovered');
+    assert.ok(rag._chunkBackfillTimer, 'a walk is scheduled in this launch');
+    rag.cancelPendingReindex();
+    globalThis.__nativelyChunkBackfillInFlightV1__ = false;
+    const loaded = watchLoads();
+    assert.equal(await quiet(() => rag.backfillMeetingChunks()), 1);
+    assert.deepEqual(loaded, ['recovered'], 'and only it is opened');
+    assert.equal(pendingOf('recovered'), chunksOf('recovered'));
+
+    rag.indexRecoveredMeeting('deleted-meanwhile');
+    assert.equal(rag._chunkBackfillTimer, null, 'a meeting that is gone asks for nothing');
+    const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+    assert.match(main, /setMeetingRecoveredListener\?\.\(\(meetingId: string\) => this\.ragManager\?\.indexRecoveredMeeting\(meetingId\)\)/);
   });
 
   test('without the request a finished walk stays finished', async () => {
@@ -621,7 +645,7 @@ describe('past meetings get their transcript back in search', () => {
 
   test('it is armed wherever the embedding provider is resolved, and cancelled on teardown', () => {
     const src = fs.readFileSync(path.join(root, 'electron/rag/RAGManager.ts'), 'utf8');
-    assert.equal((src.match(/this\.scheduleChunkBackfill\(\);/g) || []).length, 4, 'constructor init, initializeEmbeddings, its synchronous path, and after a walk that a request arrived during');
+    assert.equal((src.match(/this\.scheduleChunkBackfill\(\);/g) || []).length, 6, 'constructor init, initializeEmbeddings, its synchronous path, when a stand-in ends, after a walk that a request arrived during, and for a recovered meeting');
     const cancel = src.slice(src.indexOf('cancelPendingReindex(): void {'));
     assert.match(cancel.slice(0, 500), /_chunkBackfillTimer/);
     // processMeeting, not reprocessMeeting: the latter deletes the summary and

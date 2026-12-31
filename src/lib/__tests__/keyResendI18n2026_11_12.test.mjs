@@ -36,6 +36,6 @@ test('every string has a row in every language, and no row is left over', () => 
 });
 
 test('the tables are part of the app dictionary', () => {
-  const dict = fs.readFileSync(path.join(SRC, 'i18n.tsx'), 'utf8');
+  const dict = fs.readFileSync(path.join(SRC, 'i18n.tables.ts'), 'utf8');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.ok(dict.includes(`...KEY_RESEND_${lang},`), lang);
 });

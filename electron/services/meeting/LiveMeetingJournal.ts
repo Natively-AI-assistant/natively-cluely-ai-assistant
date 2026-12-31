@@ -37,6 +37,8 @@ export interface MeetingRecoveryMeta {
     callSelfName?: string;
     /** What others shared on screen, described (meeting/ScreenShareContext.ts). */
     sharedScreens?: import('./ScreenShareContext').SharedScreenEntry[];
+    /** Pictures the user attached to the notes, described. */
+    attachedImages?: import('./meetingResume').AttachedPicture[];
     /** The mode that was active, so the notes use its sections. */
     mode?: { id: string; name: string; templateType: string } | null;
     /** True start of the meeting and how long it ran (ms). */

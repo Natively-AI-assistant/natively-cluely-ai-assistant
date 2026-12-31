@@ -332,6 +332,22 @@ describe('DFA', () => {
     assert.equal(checkDiagramSource(src).ok, true, 'the compiled source passes the same policy as any diagram');
   });
 
+  // Dropped from the labels, "<" left an empty one, which Mermaid refuses, and
+  // "<=" was drawn as "=" (2026-12-25). What the renderer makes of these codes is
+  // checked in tests/diagram/mermaid-render.check.mjs.
+  test('the symbols of a lexer keep their meaning in the drawing', () => {
+    const r = validateAutomaton({
+      type: 'nfa', alphabet: ['<', '>', '='], states: ['q0', 'lt', '<=', '<>'], start: 'q0', accepting: ['lt', '<=', '<>'],
+      transitions: [{ from: 'q0', symbol: '<', to: 'lt' }, { from: 'lt', symbol: '=', to: '<=' }, { from: 'lt', symbol: '>', to: '<>' }],
+    });
+    const src = automatonToMermaid(r.model);
+    assert.match(src, /s0 -->\|"#lt;"\| s1/);
+    assert.match(src, /s1 -->\|"#gt;"\| s3/);
+    assert.match(src, /s2\(\(\("#lt;="\)\)\)/);
+    assert.match(src, /s3\(\(\("#lt;#gt;"\)\)\)/);
+    assert.equal(checkDiagramSource(src).ok, true);
+  });
+
   test('more than one target for a state and symbol is not a DFA', () => {
     const r = validateAutomaton({ ...ENDS_IN_AB, transitions: [...ENDS_IN_AB.transitions, { from: 'q0', symbol: 'a', to: 'q2' }] });
     assert.equal(r.ok, false);

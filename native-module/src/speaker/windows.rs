@@ -1,5 +1,6 @@
 // Ported logic
 use super::loopback_target::{loopback_targets, LoopbackRole};
+use super::packets::read_waiting_packets;
 use super::stop_signal::StopSignal;
 use crate::audio_config::RING_BUFFER_SAMPLES;
 use anyhow::Result;
@@ -276,7 +277,9 @@ impl SpeakerInput {
                 if let Ok(mut state) = waker_state.lock() {
                     state.shutdown = true;
                 }
-                let _ = capture_thread.join();
+                // Not joined: a thread stuck in a driver call would hold this one with it,
+                // and the error below would never reach JS. When the call does return it
+                // reads `shutdown`, drops what it opened and ends.
                 return Err(anyhow::anyhow!(
                     "WASAPI init timed out after 5s (no default render device, or device busy in exclusive mode)"
                 ));
@@ -468,9 +471,14 @@ impl SpeakerInput {
                     let mut temp_queue = VecDeque::new();
                     // bytes_per_frame for 32-bit float mono = 4 bytes
                     let bytes_per_frame: usize = 4; // 32-bit float, 1 channel
-                    if let Err(e) =
-                        render_client.read_from_device_to_deque(bytes_per_frame, &mut temp_queue)
-                    {
+                    if let Err(e) = read_waiting_packets(
+                        || render_client.get_next_nbr_frames(),
+                        || {
+                            render_client
+                                .read_from_device_to_deque(bytes_per_frame, &mut temp_queue)
+                                .map(|_| ())
+                        },
+                    ) {
                         error!("Failed to read audio data: {}", e);
                         consecutive_read_failures += 1;
                         if consecutive_read_failures >= MAX_CONSECUTIVE_READ_FAILURES {

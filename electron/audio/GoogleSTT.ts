@@ -1,10 +1,29 @@
-import { SpeechClient } from '@google-cloud/speech';
+import type { SpeechClient } from '@google-cloud/speech';
 import { EventEmitter } from 'events';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { RECOGNITION_LANGUAGES, EnglishVariant } from '../config/languages';
 import { getSttContextTerms, googleSpeechContexts } from './sttContextTerms';
+
+/**
+ * The Google client, loaded when the first GoogleSTT is constructed. main.ts
+ * imports this file for every user, so a static import loaded
+ * @google-cloud/speech (with google-gax and grpc) at every launch, whichever
+ * speech provider is used. Without it and @tavily/core in main.js, loading
+ * main.js takes 30 MB less memory and about 55 ms less (2026-12-24).
+ */
+function createSpeechClient(keyFilename: string | undefined): SpeechClient {
+    const speech = require('@google-cloud/speech') as typeof import('@google-cloud/speech');
+    return new speech.SpeechClient({
+        keyFilename,
+        // While Google cannot be reached, the gRPC channel waits longer and
+        // longer before it connects again, up to two minutes, and every new
+        // stream fails at once until then: 45 s without a network kept the live
+        // text away for 21 s more, 150 s for 41 s more (2026-12-25).
+        'grpc.max_reconnect_backoff_ms': 2_000,
+    });
+}
 
 /**
  * GoogleSTT
@@ -146,17 +165,13 @@ export class GoogleSTT extends EventEmitter {
             console.log(`[GoogleSTT/${this.label}] Using credentials from: ${credentialsPath}`);
         }
 
-        this.client = new SpeechClient({
-            keyFilename: credentialsPath
-        });
+        this.client = createSpeechClient(credentialsPath);
     }
 
     public setCredentials(keyFilePath: string): void {
         console.log(`[GoogleSTT/${this.label}] Updating credentials to: ${keyFilePath}`);
         process.env.GOOGLE_APPLICATION_CREDENTIALS = keyFilePath;
-        this.client = new SpeechClient({
-            keyFilename: keyFilePath
-        });
+        this.client = createSpeechClient(keyFilePath);
         // New credentials — the prior auth-fatal verdict no longer holds; let the
         // next start() attempt a stream again.
         if (this.isAuthFatal) {
@@ -180,18 +195,30 @@ export class GoogleSTT extends EventEmitter {
         this.sampleRateHertz = rate;
         if (this.isStreaming || this.isActive) {
             console.warn(`[GoogleSTT/${this.label}] Config changed while active. Restarting stream...`);
-            this.stop();
-            this.start();
+            this.replaceStream();
         }
     }
 
     /**
-     * No-op for GoogleSTT — Google handles VAD server-side.
-     * This method exists for interface consistency with RestSTT so that
-     * main.ts can call notifySpeechEnded() without type-casting to `any`.
+     * Google STT detects speech boundaries server-side. Only a renewal that is
+     * due (see PROACTIVE_RESTART_MS) waits for this pause, to cut no word in two.
      */
     public notifySpeechEnded(): void {
-        // Intentionally empty. Google STT detects speech boundaries server-side.
+        if (this.renewalDue) this.renewStream();
+    }
+
+    private openSentenceTimer: NodeJS.Timeout | undefined;
+    private static readonly OPEN_SENTENCE_MS = 1_500;
+
+    /**
+     * Google ends a sentence when it hears enough of a pause, and it hears half a second of
+     * it: the zeros the capture sends after that are not passed on (write()). One still open
+     * 1.5 s after the last sound is asked for, as "Answer now" does. It used to wait for the
+     * next sound, or was lost when Google closed the stream after 10 s without (2026-12-25).
+     */
+    private endSentenceAfterPause(): void {
+        clearTimeout(this.openSentenceTimer);
+        this.openSentenceTimer = setTimeout(() => { if (this.openSentence) this.finalize(); }, GoogleSTT.OPEN_SENTENCE_MS);
     }
 
     public setAudioChannelCount(count: number): void {
@@ -200,66 +227,80 @@ export class GoogleSTT extends EventEmitter {
         this.audioChannelCount = count;
         if (this.isStreaming || this.isActive) {
             console.warn(`[GoogleSTT/${this.label}] Config changed while active. Restarting stream...`);
-            this.stop();
-            this.start();
+            this.replaceStream();
         }
     }
 
     private pendingLanguageChange?: NodeJS.Timeout;
+    /** The language asked for last, until it is applied. */
+    private wantedLanguage: string | null = null;
 
     public setRecognitionLanguage(key: string): void {
+        this.wantedLanguage = key;
         // Debounce to prevent rapid restarts (e.g. scrolling through list)
         if (this.pendingLanguageChange) {
             clearTimeout(this.pendingLanguageChange);
         }
 
         this.pendingLanguageChange = setTimeout(() => {
-            if (key === 'auto') {
-                // Google STT v1 supports up to 3 alternativeLanguageCodes.
-                // Use en-US as primary with the most common languages as alternates.
-                this.languageCode = 'en-US';
-                this.alternativeLanguageCodes = ['fr-FR', 'es-ES', 'de-DE'];
-                console.log(`[GoogleSTT/${this.label}] Language set to auto-detect (en-US + fr/es/de alternates)`);
-            } else {
-                const config = RECOGNITION_LANGUAGES[key];
-                if (!config) {
-                    console.warn(`[GoogleSTT/${this.label}] Unknown language key: ${key}`);
-                    return;
-                }
-
-                this.languageCode = GoogleSTT.V1_LANGUAGE_CODE_OVERRIDES[config.bcp47] ?? config.bcp47;
-                console.log(`[GoogleSTT/${this.label}] Updating recognition language to: ${key} (${this.languageCode})`);
-
-                if ('alternates' in config) {
-                    this.alternativeLanguageCodes = (config as EnglishVariant).alternates;
-                } else {
-                    this.alternativeLanguageCodes = [];
-                }
-
-                console.log(`[GoogleSTT/${this.label}] Primary:`, this.languageCode);
-                if (this.alternativeLanguageCodes.length > 0) {
-                    console.log(`[GoogleSTT/${this.label}] Alternates:`, this.alternativeLanguageCodes.join(', '));
-                }
-            }
-
-            // A downgrade is a fact about the OLD language+model pair, so the new
-            // language gets its own latest_long attempt. (start() resets this too,
-            // but only the active path reaches start().)
-            this.modelDowngraded = false;
-
-            // Restart if active
-            if (this.isStreaming || this.isActive) {
-                console.log(`[GoogleSTT/${this.label}] Language changed while active. Restarting stream...`);
-                this.stop();
-                this.start();
-            }
-
             this.pendingLanguageChange = undefined;
+            // Restart if active
+            if (this.applyLanguage() && (this.isStreaming || this.isActive)) {
+                console.log(`[GoogleSTT/${this.label}] Language changed while active. Restarting stream...`);
+                this.replaceStream();
+            }
         }, 250);
+    }
+
+    /** Takes over the language asked for last. False when the next stream would be opened as the last one was. */
+    private applyLanguage(): boolean {
+        const key = this.wantedLanguage;
+        this.wantedLanguage = null;
+        if (key === null) return false;
+        const before = [this.languageCode, ...this.alternativeLanguageCodes].join();
+        if (key === 'auto') {
+            // Google STT v1 supports up to 3 alternativeLanguageCodes.
+            // Use en-US as primary with the most common languages as alternates.
+            this.languageCode = 'en-US';
+            this.alternativeLanguageCodes = ['fr-FR', 'es-ES', 'de-DE'];
+            console.log(`[GoogleSTT/${this.label}] Language set to auto-detect (en-US + fr/es/de alternates)`);
+        } else {
+            const config = RECOGNITION_LANGUAGES[key];
+            if (!config) {
+                console.warn(`[GoogleSTT/${this.label}] Unknown language key: ${key}`);
+                return false;
+            }
+
+            this.languageCode = GoogleSTT.V1_LANGUAGE_CODE_OVERRIDES[config.bcp47] ?? config.bcp47;
+            console.log(`[GoogleSTT/${this.label}] Updating recognition language to: ${key} (${this.languageCode})`);
+
+            if ('alternates' in config) {
+                this.alternativeLanguageCodes = (config as EnglishVariant).alternates;
+            } else {
+                this.alternativeLanguageCodes = [];
+            }
+
+            console.log(`[GoogleSTT/${this.label}] Primary:`, this.languageCode);
+            if (this.alternativeLanguageCodes.length > 0) {
+                console.log(`[GoogleSTT/${this.label}] Alternates:`, this.alternativeLanguageCodes.join(', '));
+            }
+        }
+
+        if (before === [this.languageCode, ...this.alternativeLanguageCodes].join()) return this.isFatalError;
+        // A downgrade is a fact about the OLD language+model pair, so the new
+        // language gets its own latest_long attempt. (start() resets this too,
+        // but only the active path reaches start().)
+        this.modelDowngraded = false;
+        return true;
     }
 
     public start(): void {
         if (this.isActive) return;
+        // A new provider is given its language and started at once: for this stream, not for one
+        // that takes its place a quarter of a second into the first word (2026-12-25).
+        if (this.pendingLanguageChange) clearTimeout(this.pendingLanguageChange);
+        this.pendingLanguageChange = undefined;
+        this.applyLanguage();
         this.isActive = true;
         // isAuthFatal is sticky: a known-broken credential stays broken across a
         // re-start() (only setCredentials() clears it), so don't reopen a stream
@@ -328,21 +369,16 @@ export class GoogleSTT extends EventEmitter {
         console.log(`[GoogleSTT/${this.label}] Stopping stream (wrote ${this.writeCount} chunks total)...`);
         this.isActive = false;
         this.isStreaming = false;
+        clearTimeout(this.openSentenceTimer);
 
         if (this.proactiveRestartTimer) {
             clearTimeout(this.proactiveRestartTimer);
             this.proactiveRestartTimer = null;
         }
 
-        // Clear any in-flight 250ms language-change debounce. Without this,
-        // a user who changes language right before clicking Stop would have
-        // the debounce body fire ~250ms after endMeeting() — the body would
-        // see isStreaming=false and isActive=false (so it skips the
-        // stop()+start() restart), BUT the timer's libuv slot survives, and
-        // more importantly the closed-over `key` lock could leak the
-        // language alternates into a NEXT session if start() runs before the
-        // timer fires. Cancelling here keeps the next meeting's language
-        // state clean.
+        // Clear any in-flight 250ms language-change debounce: nothing may fire
+        // after endMeeting(). The language itself is kept (wantedLanguage) and
+        // is the next meeting's.
         if (this.pendingLanguageChange) {
             clearTimeout(this.pendingLanguageChange);
             this.pendingLanguageChange = undefined;
@@ -353,6 +389,9 @@ export class GoogleSTT extends EventEmitter {
             this.stream.destroy();
             this.stream = null;
         }
+        // Their last words would land in the next meeting.
+        for (const stream of this.finishingStreams.keys()) stream.destroy();
+        this.finishingStreams.clear();
 
         this.closeDumpStream();
     }
@@ -360,13 +399,45 @@ export class GoogleSTT extends EventEmitter {
     public finalize(): void {
         if (!this.isActive || !this.stream) return;
         console.log(`[GoogleSTT/${this.label}] Finalize — ending gRPC stream to flush final transcript`);
-        try {
-            this.stream.end();
-        } catch (err) {
-            console.error(`[GoogleSTT/${this.label}] Finalize end() failed:`, err);
+        this.letStreamFinish();
+    }
+
+    /** The audio of this stream is over; its last words still come, as a final. */
+    private letStreamFinish(): void {
+        const stream = this.stream;
+        if (stream) {
+            this.finishingStreams.set(stream, this.openSentence);
+            try {
+                stream.end();
+            } catch (err) {
+                console.error(`[GoogleSTT/${this.label}] end() failed:`, err);
+            }
+            setTimeout(() => this.giveUpOn(stream), GoogleSTT.LAST_WORDS_MS);
         }
         this.isStreaming = false;
         this.stream = null;
+        this.openSentence = '';
+    }
+
+    /** Streams let go by letStreamFinish(), until they have ended, and the sentence each still owes. */
+    private finishingStreams = new Map<any, string>();
+    private static readonly LAST_WORDS_MS = 5_000;
+
+    /**
+     * A stream that was let go and did not end, or broke off first: its connection is dead. What
+     * was heard of the sentence is kept, and what followed is heard again (sttGapRecovery.ts);
+     * both used to vanish (2026-12-25).
+     */
+    private giveUpOn(stream: any): void {
+        const owed = this.finishingStreams.get(stream);
+        if (owed === undefined) return;
+        console.warn(`[GoogleSTT/${this.label}] A stream did not end, its connection is lost`);
+        this.finishingStreams.delete(stream);
+        stream.destroy();
+        if (owed) this.emit('transcript', { text: owed, isFinal: true, confidence: 1, cut: true });
+        // A sentence on the next stream would be taken for the one that was lost. (Not 'connected':
+        // the diagnostics take the time from the start to the first one for that of a connection.)
+        if (!this.openSentence) this.emit('stream-lost');
     }
 
     private buffer: Buffer[] = [];
@@ -376,8 +447,13 @@ export class GoogleSTT extends EventEmitter {
     // Google's streamingRecognize hard-kills any stream after 305 seconds.
     // We proactively restart at 4:30 (270s) to prevent the forced close from
     // causing a 1-second gap in transcription during long interviews.
+    // In the middle of a sentence it waits for the next pause, up to 4:55.
     private proactiveRestartTimer: NodeJS.Timeout | null = null;
     private static readonly PROACTIVE_RESTART_MS = 270_000; // 4 min 30 sec
+    private static readonly PROACTIVE_RESTART_LATEST_MS = 295_000; // 4 min 55 sec
+    private renewalDue = false;
+    /** The newest text while it is not final yet: somebody is in the middle of a sentence. */
+    private openSentence = '';
 
     /**
      * True only if every byte of the chunk is zero (a Rust-DSP keepalive frame).
@@ -421,6 +497,7 @@ export class GoogleSTT extends EventEmitter {
         // bit-exactly zero (noise floor/dither), so an all-zero chunk is
         // unambiguously a keepalive.
         if (this.isAllZeroChunk(audioData)) return;
+        this.endSentenceAfterPause();
 
         // Diagnostic: capture the exact non-keepalive bytes handed to Google.
         if (this.dumpStream) {
@@ -625,6 +702,7 @@ export class GoogleSTT extends EventEmitter {
                 interimResults: true,
             })
             .on('error', (err: Error) => {
+                if (this.finishingStreams.get(stream)) this.giveUpOn(stream);
                 if (stream !== this.stream) return; // F-203 stale-stream guard
                 this.isConnecting = false;
                 this.isStreaming = false;
@@ -722,6 +800,7 @@ export class GoogleSTT extends EventEmitter {
                 );
             })
             .on('end', () => {
+                this.finishingStreams.delete(stream);
                 if (stream !== this.stream) return; // F-203 stale-stream guard
                 console.log(`[GoogleSTT/${this.label}] Stream ended server-side (idle timeout)`);
                 this.isConnecting = false;
@@ -729,6 +808,7 @@ export class GoogleSTT extends EventEmitter {
                 this.stream = null;
             })
             .on('close', () => {
+                this.finishingStreams.delete(stream);
                 if (stream !== this.stream) return; // F-203 stale-stream guard
                 console.log(`[GoogleSTT/${this.label}] Stream closed server-side`);
                 this.isConnecting = false;
@@ -744,6 +824,11 @@ export class GoogleSTT extends EventEmitter {
 
                     if (transcript) {
                         console.log(`[GoogleSTT/${this.label}] Transcript received`, { final: isFinal, length: transcript.length });
+                        const open = isFinal ? '' : transcript;
+                        if (stream === this.stream) {
+                            this.openSentence = open;
+                            if (open) this.endSentenceAfterPause();
+                        } else if (this.finishingStreams.has(stream)) this.finishingStreams.set(stream, open);
                         this.emit('transcript', {
                             text: transcript,
                             isFinal,
@@ -770,17 +855,38 @@ export class GoogleSTT extends EventEmitter {
         // Without this, the server closes the stream at 305s causing up to 1s of
         // lost audio until the lazy reconnect in write() fires.
         if (this.proactiveRestartTimer) clearTimeout(this.proactiveRestartTimer);
+        this.renewalDue = false;
+        this.openSentence = '';
         this.proactiveRestartTimer = setTimeout(() => {
-            this.proactiveRestartTimer = null;
-            if (!this.isActive) return;
-            console.log(`[GoogleSTT/${this.label}] Proactive stream restart at 4:30 to preempt Google's 305s limit`);
-            if (this.stream) {
-                this.stream.end();
-                this.stream.destroy();
-                this.stream = null;
-            }
-            this.isStreaming = false;
-            this.startStream();
+            if (!this.openSentence) { this.renewStream(); return; }
+            this.renewalDue = true;
+            this.proactiveRestartTimer = setTimeout(
+                () => this.renewStream(),
+                GoogleSTT.PROACTIVE_RESTART_LATEST_MS - GoogleSTT.PROACTIVE_RESTART_MS,
+            );
         }, GoogleSTT.PROACTIVE_RESTART_MS);
+    }
+
+    /**
+     * A new setting needs a new stream. The one that is open still owes the sentence it is
+     * hearing (2026-12-25), and stop() destroys it; without one, a fresh start clears what
+     * the old setting ran into (a language the model refused).
+     */
+    private replaceStream(): void {
+        if (this.isActive && this.stream && !this.isFatalError) { this.renewStream(); return; }
+        this.stop();
+        this.start();
+    }
+
+    /**
+     * The next stream takes over before Google's 305 s limit ends this one. This
+     * one still owes the final of what it has heard: destroying it here lost
+     * the sentence being spoken, every 4.5 minutes (2026-12-24).
+     */
+    private renewStream(): void {
+        if (!this.isActive || this.isFatalError) return;
+        console.log(`[GoogleSTT/${this.label}] The next stream takes over`);
+        this.letStreamFinish();
+        this.startStream();
     }
 }

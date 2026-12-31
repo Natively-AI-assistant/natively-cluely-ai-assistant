@@ -1,5 +1,6 @@
 import os from 'os';
 import path from 'path';
+import { timeCall } from '../diagnostics/freezeWatch';
 
 export interface AudioDeviceInfo {
   id: string;
@@ -16,6 +17,10 @@ export interface NativeModule {
   deactivateDodoKey?: (licenseKey: string, instanceId: string) => Promise<string>;
   getInputDevices(): Array<AudioDeviceInfo>;
   getOutputDevices(): Array<AudioDeviceInfo>;
+  /** Either list, made on a worker thread. */
+  listDevices?: (outputs: boolean) => Promise<Array<AudioDeviceInfo>>;
+  /** Which thread mainThreadStack looks at: called once, on the main thread (diagnostics/freezeWatch.ts). */
+  noteMainThread?: () => void;
   // Default-output device id for the system default route. Optional because
   // existing shipped binaries don't have it — main.ts checks `typeof` before
   // calling. Requires a binary rebuild (cargo build --release).
@@ -70,6 +75,12 @@ export interface NativeModule {
   // CGDisplayIsInMirrorSet, Windows QueryDisplayConfig clone paths. Optional:
   // a binary without it means the windows are never hidden for a mirror.
   getDisplayMirrorState?: () => { mirrored: boolean; wireless: boolean; mirroredDisplays: number };
+  // Screenshots on Windows (native-module/src/screen_grab.rs): one monitor's
+  // picture as BGRA, on a worker thread. The rectangle is physical pixels and
+  // must be exactly one monitor. Null when it is not, when the copy fails or is
+  // black, and always on macOS. Optional: a binary without it means
+  // desktopCapturer, as before.
+  grabMonitor?: (x: number, y: number, width: number, height: number) => Promise<{ width: number; height: number; bgra: Buffer } | null>;
   // Who speaks in a desktop call (native-module/src/call_tree.rs): the app's
   // windows as flattened accessibility trees, read on a worker thread. macOS
   // AX (needs Accessibility; `trusted: false` without it, never a prompt),
@@ -112,6 +123,8 @@ export interface NativeModule {
     getSampleRate(): number;
     start(callback: (...args: any[]) => any, onSpeechEnded?: (...args: any[]) => any): void;
     stop(): void;
+    // The wait of stop() on a worker thread (SystemAudioCapture.ts, stopNative). Optional: an older binary has only stop().
+    stopInBackground?(): Promise<void>;
   };
   MicrophoneCapture: new (deviceId?: string | null) => {
     getSampleRate(): number;
@@ -254,6 +267,55 @@ export function describeLoadFailure(filePath: string, message: string, home: str
 
 // undefined = not yet attempted, null = attempted but failed, object = loaded
 let cached: NativeModule | null | undefined = undefined;
+let loadedFrom: string | null = null;
+
+/** The file the native module was loaded from, for a worker thread that opens it too; null before that, or without one. */
+export function nativeModuleFile(): string | null {
+    return loadedFrom;
+}
+
+const NAMED = Symbol.for('natively.nativeCallsNamed');
+
+/**
+ * Gives every call into the native module a name for the freeze report
+ * (diagnostics/freezeWatch.ts timeCall). They run on the main thread, and one that
+ * asks the system for a device can wait for it: opening a microphone on a starved
+ * Mac, or while a dock is being plugged in. In place and once, so whoever already
+ * holds the module has the names too; what refuses the change stays as it is.
+ */
+export function nameNativeCalls<T extends object>(mod: T): T {
+    const m = mod as Record<string | symbol, any>;
+    if (m[NAMED]) return mod;
+    try { Object.defineProperty(m, NAMED, { value: true }); } catch { return mod; }
+    for (const name of Object.keys(m)) {
+        const fn = m[name];
+        if (typeof fn !== 'function') continue;
+        try {
+            const methods = Object.getOwnPropertyNames(fn.prototype ?? {}).filter((k) => k !== 'constructor');
+            if (methods.length === 0) {
+                m[name] = function (this: unknown, ...args: unknown[]) {
+                    return timeCall(`native:${name}`, () => fn.apply(this, args));
+                };
+                continue;
+            }
+            // A class. What it answers per audio chunk (its sample rate) is no wait and stays untouched.
+            for (const method of ['start', 'stop']) {
+                const own = Object.getOwnPropertyDescriptor(fn.prototype, method);
+                if (typeof own?.value !== 'function') continue;
+                Object.defineProperty(fn.prototype, method, {
+                    ...own,
+                    value: function (this: unknown, ...args: unknown[]) {
+                        return timeCall(`native:${name}.${method}`, () => own.value.apply(this, args));
+                    },
+                });
+            }
+            m[name] = new Proxy(fn, {
+                construct: (target, args) => timeCall(`native:${name}.new`, () => Reflect.construct(target, args)),
+            });
+        } catch { /* its freezes stay unnamed */ }
+    }
+    return mod;
+}
 
 /**
  * Loads the Rust native module directly from the .node binary file.
@@ -332,7 +394,8 @@ export function loadNativeModule(): NativeModule | null {
         try {
             const mod = require(filePath);
             validateNativeModule(mod);
-            cached = mod;
+            cached = nameNativeCalls(mod);
+            loadedFrom = filePath;
             if (verboseLogging) {
                 console.log(`[nativeModuleLoader] Loaded ${binary} from: ${filePath}`);
             }

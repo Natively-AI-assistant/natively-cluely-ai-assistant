@@ -10,6 +10,9 @@
 // the key left empty. A working key is then printed there, as in the email.
 // A card in the hand, so it is the same in the light and the dark theme.
 //
+// "I have a key" on the Trial ended card opens it too: that card has no close
+// and covers Settings, so a key that came later had no place to go (2026-12-26).
+//
 // Not for a purchase that lands on the key already saved here (src/lib/keyArrival.mjs),
 // and not where the checkout is refused: CheckoutHelpPrompt asks there instead.
 // The two share useCheckoutReturn.
@@ -21,7 +24,7 @@ import { useCheckoutReturn } from '../hooks/useCheckoutReturn';
 import { useLanguage, useT } from '../i18n';
 import { NativelyWordmark } from './NativelyWordmark';
 import { blockedCheckoutHere } from '../lib/checkoutRegion.mjs';
-import { KEY_ARRIVAL_MIN_AWAY_MS, keyCardOf, keyIsComing, savePastedKey } from '../lib/keyArrival.mjs';
+import { KEY_ARRIVAL_MIN_AWAY_MS, keyCardOf, keyIsComing, onKeyAsked, savePastedKey } from '../lib/keyArrival.mjs';
 import type { KeyScene } from '../lib/keyArrival.mjs';
 import standard from '../assets/cards/key/standard.webp';
 import pro from '../assets/cards/key/pro.webp';
@@ -53,6 +56,8 @@ export const KeyArrivalPrompt: React.FC = () => {
   const isLight = useResolvedTheme() === 'light';
   const [card, setCard] = useState(() => keyCardOf(null));
   const [shown, setShown] = useState(false);
+  /** They said they have a key, rather than came back from a checkout. */
+  const [asked, setAsked] = useState(false);
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>('ask');
   const [pasted, setPasted] = useState('');
@@ -64,7 +69,7 @@ export const KeyArrivalPrompt: React.FC = () => {
 
   // What was saved as the checkout opened, to tell a key added since.
   const before = useRef<ReturnType<typeof savedKeys>>(Promise.resolve(null));
-  const { closed } = useCheckoutReturn<ReturnType<typeof keyCardOf>>({
+  const { closed, showNow } = useCheckoutReturn<{ card: ReturnType<typeof keyCardOf>; asked: boolean }>({
     slot: 'key_arrival',
     minAwayMs: KEY_ARRIVAL_MIN_AWAY_MS,
     opened: () => { before.current = savedKeys(); },
@@ -74,10 +79,11 @@ export const KeyArrivalPrompt: React.FC = () => {
       if (!keyIsComing(checkout, then, now)) return null;
       const theirs = keyCardOf(checkout?.product);
       await ready(theirs.scene);
-      return theirs;
+      return { card: theirs, asked: false };
     },
-    show: (theirs) => {
-      setCard(theirs);
+    show: (what) => {
+      setCard(what.card);
+      setAsked(what.asked);
       setPhase('ask');
       setPasted('');
       setError(null);
@@ -85,6 +91,14 @@ export const KeyArrivalPrompt: React.FC = () => {
       setOpen(true);
     },
   });
+
+  useEffect(() => onKeyAsked(async () => {
+    // The plan whose checkout they last opened, for the scene of the email they look for.
+    const last = await window.electronAPI?.funnelLastCheckout?.().catch(() => null);
+    const theirs = keyCardOf(last?.product);
+    await ready(theirs.scene);
+    showNow({ card: theirs, asked: true });
+  }), [showNow]);
 
   useEffect(() => {
     if (!open) return;
@@ -201,7 +215,7 @@ export const KeyArrivalPrompt: React.FC = () => {
           {error
             ? <span id="key-arrival-note" role="alert">{error}</span>
             : <span id="key-arrival-note">{done ? '' : t('Not there yet? Check Spam or Promotions.')}</span>}
-          <button type="button" onClick={() => setOpen(false)}>{done ? t('Close') : t("I haven't paid")}</button>
+          <button type="button" onClick={() => setOpen(false)}>{done || asked ? t('Close') : t("I haven't paid")}</button>
         </div>
       </div>
     </GenieModal>

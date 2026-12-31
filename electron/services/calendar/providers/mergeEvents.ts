@@ -6,8 +6,8 @@
  * Two events from DIFFERENT sources are the same meeting when they start at
  * the same minute and either share an iCalendar UID or join the same meeting
  * (a shared meeting key). Within one source nothing is merged: each source
- * already de-duplicates itself (Google across its own calendars), and two
- * events there are two events.
+ * already de-duplicates itself (Google and Apple across their own calendars),
+ * and two events there are two events.
  *
  * The first source in `order` keeps its copy (Google, then Outlook, then
  * Apple, then the link: the richer APIs first); the copy dropped still lends

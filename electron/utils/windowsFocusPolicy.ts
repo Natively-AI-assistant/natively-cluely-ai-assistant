@@ -80,6 +80,21 @@ export function setNoActivateClickDelivery(fn: (win: NoActivateWindowLike) => vo
 const managed = new WeakSet<object>();
 
 /**
+ * For a window that can never be focused by the way it was made (win32 only):
+ * its clicks arrive all the same.
+ */
+export function deliverClicksUnactivated(win: NoActivateWindowLike, platform: NodeJS.Platform = process.platform): void {
+  if (!isClickActivatingPlatform(platform)) return;
+  try {
+    clickDelivery(win);
+  } catch (e) {
+    // Clicks still work while a window of ours is the thread's active window;
+    // log so a "notes window ignores clicks" report can be traced to this.
+    console.warn('[windowsFocusPolicy] click delivery not applied:', (e as Error)?.message ?? e);
+  }
+}
+
+/**
  * Put a window under the no-activate policy (win32 only; no-op elsewhere).
  * Call once, right after construction, while the window is still hidden so
  * WS_EX_NOACTIVATE is in place before the first show. The window is never
@@ -98,13 +113,7 @@ export function attachNoActivate(
   if (!win || win.isDestroyed()) return false;
   managed.add(win);
   win.setFocusable(false);
-  try {
-    clickDelivery(win);
-  } catch (e) {
-    // Clicks still work while a window of ours is the thread's active window;
-    // log so a "notes window ignores clicks" report can be traced to this.
-    console.warn('[windowsFocusPolicy] click delivery not applied:', (e as Error)?.message ?? e);
-  }
+  deliverClicksUnactivated(win, platform);
   // Defensive re-assert: if anything ever flips focusable on (a stray focus(),
   // an Electron internal), losing focus or hiding restores the non-activating
   // state, so the next meeting click can never steal foreground focus.

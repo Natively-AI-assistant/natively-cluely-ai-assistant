@@ -1,7 +1,8 @@
 // electron/audio/__tests__/CohereSharedWorker2026_12_16.test.mjs
 //
 // Cohere Transcribe with one loaded model for both audio channels
-// (whisper/cohere/sharedWorker.ts), against the default of one worker each.
+// (whisper/cohere/sharedWorker.ts), against one worker each. Nano shares unless
+// told otherwise (Evin, 2026-12-29); the 2B model has one copy per channel.
 //
 // EXECUTED, not grepped: two real LocalWhisperSTT instances (microphone and
 // system audio) go through their real start(), the real shared-worker
@@ -133,10 +134,17 @@ function controlledTime(t) {
 
 // ── The switch ──────────────────────────────────────────────────────────────
 
-test('the switch: off unless asked for, and read from the environment it is given', () => {
-  assert.equal(shared.cohereChannelsShareWorker({}), false, 'default: one worker per channel, as before the option existed');
-  for (const on of ['1', 'true', 'TRUE', ' on ']) assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: on }), true, on);
-  for (const off of ['0', 'false', 'off', '', 'maybe']) assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: off }), false, off);
+test('the switch: Nano shares and the 2B model does not, unless the environment it is given says otherwise', () => {
+  assert.equal(shared.cohereChannelsShareWorker(NANO, {}), true, 'Nano: one copy, 0.6 GB instead of 1.2 (2026-12-29)');
+  assert.equal(shared.cohereChannelsShareWorker(BIG, {}), false, '2B: one worker per channel, not measured since the live passes got shorter');
+  for (const id of [NANO, BIG]) {
+    for (const on of ['1', 'true', 'TRUE', ' on ']) assert.equal(shared.cohereChannelsShareWorker(id, { [SWITCH]: on }), true, `${id} ${on}`);
+    for (const off of ['0', 'false', 'off']) assert.equal(shared.cohereChannelsShareWorker(id, { [SWITCH]: off }), false, `${id} ${off}`);
+  }
+  for (const nothing of ['', 'maybe']) {
+    assert.equal(shared.cohereChannelsShareWorker(NANO, { [SWITCH]: nothing }), true, `Nano, "${nothing}" says nothing`);
+    assert.equal(shared.cohereChannelsShareWorker(BIG, { [SWITCH]: nothing }), false, `2B, "${nothing}" says nothing`);
+  }
 });
 
 test('each model id is its own family: the two Cohere models never share a worker with each other or with Nemotron', () => {
@@ -677,27 +685,68 @@ test('queue: without channelOf it is one channel, as Whisper uses it', async () 
 // sharedWorker.ts at launch and on every change; the environment variable
 // still overrides it.
 
-test('the setting: the user\'s choice decides when the environment variable is unset, and the variable wins when it is set', () => {
-  assert.equal(shared.cohereChannelsShareWorker({}, null), false, 'nothing chosen: one worker per channel');
-  assert.equal(shared.cohereChannelsShareWorker({}, true), true);
-  assert.equal(shared.cohereChannelsShareWorker({}, false), false);
-  assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: '0' }, true), false, 'the variable overrides a choice of on');
-  assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: '1' }, false), true, 'and a choice of off');
-  assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: 'maybe' }, true), true, 'a value that says nothing leaves the choice in charge');
+test('the setting: the user\'s choice decides for every Cohere model when the environment variable is unset, and the variable wins when it is set', () => {
+  assert.equal(shared.cohereChannelsShareWorker(NANO, {}, null), true, 'nothing chosen: Nano shares');
+  assert.equal(shared.cohereChannelsShareWorker(BIG, {}, null), false, 'nothing chosen: 2B has one worker per channel');
+  for (const id of [NANO, BIG]) {
+    assert.equal(shared.cohereChannelsShareWorker(id, {}, true), true);
+    assert.equal(shared.cohereChannelsShareWorker(id, {}, false), false, 'whoever switched it off keeps it off, Nano too');
+    assert.equal(shared.cohereChannelsShareWorker(id, { [SWITCH]: '0' }, true), false, 'the variable overrides a choice of on');
+    assert.equal(shared.cohereChannelsShareWorker(id, { [SWITCH]: '1' }, false), true, 'and a choice of off');
+    assert.equal(shared.cohereChannelsShareWorker(id, { [SWITCH]: 'maybe' }, true), true, 'a value that says nothing leaves the choice in charge');
+  }
   assert.equal(shared.cohereSharedWorkerEnvOverride({}), null);
   assert.equal(shared.cohereSharedWorkerEnvOverride({ [SWITCH]: 'on' }), true);
   assert.equal(shared.cohereSharedWorkerEnvOverride({ [SWITCH]: 'off' }), false);
 });
 
+test('the setting: what Settings is told is the decision for every model, or null while the model\'s own default applies', () => {
+  assert.equal(shared.cohereSharedWorkerDecision({}, null), null);
+  assert.equal(shared.cohereSharedWorkerDecision({}, false), false);
+  assert.equal(shared.cohereSharedWorkerDecision({ [SWITCH]: '1' }, false), true);
+  assert.deepEqual([...shared.COHERE_SHARED_BY_DEFAULT], [NANO]);
+});
+
 test('the setting: what is pushed in is what the default arguments read, and anything but a boolean forgets it', () => {
   delete process.env[SWITCH];
   shared.setCohereSharedWorkerChoice(true);
-  assert.equal(shared.cohereChannelsShareWorker(), true);
+  assert.equal(shared.cohereChannelsShareWorker(BIG), true);
   shared.setCohereSharedWorkerChoice(false);
-  assert.equal(shared.cohereChannelsShareWorker(), false);
+  assert.equal(shared.cohereChannelsShareWorker(NANO), false);
   shared.setCohereSharedWorkerChoice(true);
   shared.setCohereSharedWorkerChoice(undefined);
-  assert.equal(shared.cohereChannelsShareWorker(), false, 'a settings file without the key is the default, not the last value');
+  assert.equal(shared.cohereChannelsShareWorker(BIG), false, 'a settings file without the key is the default, not the last value');
+  assert.equal(shared.cohereChannelsShareWorker(NANO), true, 'and the default is the model\'s own');
+});
+
+test('nothing chosen, no environment variable: the two channels of a Nano meeting load one model between them', async () => {
+  delete process.env[SWITCH];
+  const { mic, system, w } = await bothReady(NANO);
+  assert.equal(FakeWorker.instances.length, 1);
+  assert.strictEqual(mic.lws['worker'], w);
+  assert.strictEqual(system.lws['worker'], w);
+  assert.deepEqual([...mic.errors, ...system.errors], []);
+});
+
+test('nothing chosen, no environment variable: each channel of a 2B meeting loads its own copy, as before', async () => {
+  delete process.env[SWITCH];
+  begin(BIG, 'mic');
+  begin(BIG, 'system');
+  await tick(60);
+  assert.equal(FakeWorker.instances.length, 2);
+  assert.equal(shared.isSharedCohereWorkerRunning(BIG), false);
+});
+
+test('nothing chosen, no environment variable: Nano warmed at launch is the copy the meeting then uses', async () => {
+  delete process.env[SWITCH];
+  modelPreloader.preload(NANO);
+  await tick();
+  assert.equal(FakeWorker.instances.length, 1);
+  FakeWorker.instances[0].emit('message', { type: 'ready', channelId: 'preload-warm' });
+  await tick();
+  const { mic, system } = await bothReady(NANO);
+  assert.equal(FakeWorker.instances.length, 1, 'no second copy beside the warm one');
+  assert.strictEqual(mic.lws['worker'], system.lws['worker']);
 });
 
 test('the setting on, no environment variable: the two channels of a meeting load one model between them', async () => {
@@ -734,14 +783,15 @@ test('the setting, wiring: saved, pushed to the running process, and part of wha
   const repoRoot = path.resolve(__dirname, '../../..');
   const ipc = fs.readFileSync(path.join(repoRoot, 'electron/ipcHandlers.ts'), 'utf8');
   const effective = ipc.slice(ipc.indexOf('const effectiveLocalSttModels'), ipc.indexOf('const applyLocalSttModelChange'));
-  assert.match(effective, /cohereChannelsShareWorker\(\) \? 'shared' : 'own'/, 'a flip alone changes the key, so the channels are rebuilt and the warm-up re-aimed');
+  assert.match(effective, /cohereChannelsShareWorker\(id\) \? 'shared' : 'own'/, 'a flip alone changes the key, so the channels are rebuilt and the warm-up re-aimed');
   const set = ipc.slice(ipc.indexOf("'local-whisper-set-channel-config'"), ipc.indexOf("safeHandle('local-whisper-delete-model'"));
   assert.match(set, /sm\.set\('localCohereSharedWorker', cfg\.cohereShared\)/);
   assert.match(set, /setCohereSharedWorkerChoice\(cfg\.cohereShared\)/);
   assert.ok(set.indexOf('setCohereSharedWorkerChoice(cfg.cohereShared)') < set.indexOf('applyLocalSttModelChange(before)'), 'pushed before the rebuild reads it');
   assert.ok(set.indexOf('const before = effectiveLocalSttModels()') < set.indexOf("sm.set('localCohereSharedWorker'"), 'the "before" key is taken before the choice changes');
   const get = ipc.slice(ipc.indexOf("safeHandle('local-whisper-get-channel-config'"), ipc.indexOf("'local-whisper-set-channel-config'"));
-  assert.match(get, /cohereShared: cohereChannelsShareWorker\(\)/, 'the panel shows what is in effect');
+  assert.match(get, /cohereShared: cohereSharedWorkerDecision\(\)/, 'the panel shows what is in effect');
+  assert.match(get, /cohereSharedByDefault: \[\.\.\.COHERE_SHARED_BY_DEFAULT\]/, 'and knows each model\'s own default while nothing is chosen');
   assert.match(get, /cohereSharedForced: cohereSharedWorkerEnvOverride\(\) !== null/);
 
   const main = fs.readFileSync(path.join(repoRoot, 'electron/main.ts'), 'utf8');
@@ -758,6 +808,7 @@ test('the setting, panel: the row is for both channels on one Cohere model, and 
   const panel = fs.readFileSync(path.join(repoRoot, 'src/components/LocalWhisperModelPanel.tsx'), 'utf8');
   assert.match(panel, /micModelInUse === systemModelInUse\s*\n?\s*&& \/cohere-transcribe\/i\.test\(micModelInUse\)/);
   assert.match(panel, /\{showCohereShared && \(/);
+  assert.match(panel, /checked=\{cohereSharedInEffect\(config, micModelInUse\)\}/, 'what the switch shows follows the model, also right after another one is picked');
   assert.match(panel, /disabled=\{config\.cohereSharedForced === true\}/, 'a choice the environment variable overrides is shown as unavailable');
   const autoSelect = panel.slice(panel.indexOf('if (needsUpdate) {'), panel.indexOf('} finally {'));
   assert.ok(!/localWhisperSetChannelConfig\?\.\(newCfg\)/.test(autoSelect), 'the whole config, with the arrangement in effect, is not sent back');

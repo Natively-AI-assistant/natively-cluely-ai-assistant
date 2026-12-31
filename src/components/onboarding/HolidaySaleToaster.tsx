@@ -26,6 +26,7 @@ import { CHECKOUT_URLS } from '../../config/urls';
 import { withUpgradeLink } from '../../lib/planChangeCopy.mjs';
 import { HOLIDAY_SALE_PLANS, saleCheckoutUrl, salePrice, type HolidaySale, type HolidaySalePlanId } from '../../lib/holidaySale.mjs';
 import { HOLIDAY_SALE_CODES } from '../../premium';
+import { useWindowFocused } from '../../hooks/useWindowFocused';
 import { HolidayScene } from './holiday/HolidayScene';
 
 const EASE_CSS = 'cubic-bezier(0.23, 1, 0.32, 1)';
@@ -74,6 +75,8 @@ export const HolidaySaleToaster: React.FC<Props> = ({ isOpen, sale, hasNativelyK
   const [openFailed, setOpenFailed] = useState(false);
   // The card has poured out: only then does the picture start to move.
   const [landed, setLanded] = useState(false);
+  // And only while this window has the focus: nobody watches a card behind another app.
+  const windowFocused = useWindowFocused(isOpen);
   const rowsRef = useRef<(HTMLButtonElement | null)[]>([]);
   const openingRef = useRef(false);
   const reduced = useReducedMotion() ?? false;
@@ -255,7 +258,7 @@ export const HolidaySaleToaster: React.FC<Props> = ({ isOpen, sale, hasNativelyK
 
         <div style={{ display: 'flex', padding: '8px 8px 8px 0' }}>
           <div style={{ position: 'relative', flex: 1, borderRadius: '14px', overflow: 'hidden', background: PANEL[sale] }}>
-            <HolidayScene sale={sale} running={visible && landed} reduced={reduced} />
+            <HolidayScene sale={sale} running={visible && landed && windowFocused} reduced={reduced} />
             <div aria-hidden style={{ position: 'absolute', inset: 0, borderRadius: '14px', boxShadow: LOOK.panelEdge, pointerEvents: 'none' }} />
             {/* Close on the picture, like the other cards': no disc behind it, a
                 soft dark shadow keeps the white X readable over a burst. */}

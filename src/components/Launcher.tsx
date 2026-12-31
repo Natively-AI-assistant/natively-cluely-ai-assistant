@@ -11,6 +11,7 @@ import { useToggleInit } from './settings/useToggleInit';
 import { noteUpcomingEvents, warmCalendarSnapshot } from '../lib/calendarSnapshot.mjs';
 import { plainMeetingTitle } from '../lib/codingAnswer.mjs';
 import MeetingDetails from './MeetingDetails';
+import { MeetingListPanel, MeetingPagePanel } from './MeetingPagePanel';
 import TopSearchPill from './TopSearchPill';
 import GlobalChatOverlay from './GlobalChatOverlay';
 import { motion, AnimatePresence, useReducedMotion, type TargetAndTransition, type Variants } from 'framer-motion';
@@ -420,8 +421,9 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
         if (b === 'Today') return 1;
         if (a === 'Yesterday') return -1;
         if (b === 'Yesterday') return 1;
-        // Approximation for others: parse date
-        return new Date(b).getTime() - new Date(a).getTime();
+        // Others by the day of their meetings. The label has no year: read back as a date, every
+        // group fell in one year, and in January last December stood above it (2026-12-24).
+        return new Date(groupedMeetings[b][0].date).getTime() - new Date(groupedMeetings[a][0].date).getTime();
     });
 
 
@@ -591,6 +593,10 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
     // layers below and takes the panel out of the hit-testing path on the way out.
     const panelVariants: Variants = {
         hidden: {},
+        // The first page after a start is drawn before it moves: MeetingPagePanel.
+        covered: {},
+        drawing: {},
+        arrived: {},
         shown: {},
         gone: { pointerEvents: 'none' },
     };
@@ -609,6 +615,10 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
         }
         : {
             hidden: { opacity: 0 },
+            covered: { opacity: 1, transition: { duration: 0.16, ease: 'easeOut' } },
+            // Not quite opaque: what an opaque layer covers is not drawn.
+            drawing: { opacity: 0.999, transition: { duration: 0 } },
+            arrived: { opacity: 1 },
             shown: { opacity: 1, transition: { duration: 0.16, ease: 'easeOut' } },
             // Lingers well past the text, then lifts. Leaving in the other order
             // would flash the list behind still-legible notes.
@@ -633,6 +643,17 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
         }
         : {
             hidden: { opacity: 0, transform: 'translateX(28px) scale(0.985)' },
+            covered: { opacity: 0, transform: 'translateX(28px) scale(0.985)' },
+            // Too faint to see, but drawn: in the layer it will move in, at the
+            // size it will arrive at, so that nothing is drawn again as it moves.
+            drawing: { opacity: 0.001, transform: 'translateX(0px) scale(1)', willChange: 'transform, opacity', transition: { duration: 0 } },
+            // As `shown`, without the wait for the surface: it has landed.
+            arrived: {
+                opacity: 1,
+                transform: ['translateX(28px) scale(0.985)', 'translateX(0px) scale(1)'],
+                transition: { opacity: { duration: 0.34, ease: 'easeOut' }, transform: SETTLE },
+                transitionEnd: { willChange: 'auto' },
+            },
             shown: {
                 opacity: 1,
                 transform: 'translateX(0px) scale(1)',
@@ -956,8 +977,9 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                     day, and an entrance animation there only makes it feel slower. */}
                 <AnimatePresence initial={false}>
                     {selectedMeeting ? (
-                        <motion.div
+                        <MeetingPagePanel
                             key="details"
+                            still={!!prefersReducedMotion}
                             data-page="details"
                             // z-20 is the cover/uncover order (above the list at
                             // z-10). While the meeting chat is open the page goes
@@ -967,9 +989,6 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                             // cover the whole window, header included.
                             className={`absolute inset-0 overflow-hidden ${meetingChatOpen ? 'z-[250]' : 'z-20'}`}
                             variants={panelVariants}
-                            initial="hidden"
-                            animate="shown"
-                            exit="gone"
                         >
                             {/* The grey, covering the list before any notes text
                                 is legible. Purely a surface — it holds no content,
@@ -977,7 +996,7 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                                 while it fades. */}
                             <motion.div
                                 data-layer="veil"
-                                className={`absolute inset-0 ${NOTES_SURFACE}`}
+                                className={`visible absolute inset-0 ${NOTES_SURFACE}`}
                                 variants={veilVariants}
                             />
                             {/* Settles onto the surface above. MeetingDetails paints
@@ -1013,15 +1032,15 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                                     onTitleSaved={fetchMeetings}
                                 />
                             </motion.div>
-                        </motion.div>
+                        </MeetingPagePanel>
                     ) : (
-                        <motion.div
+                        <MeetingListPanel
                             key="launcher"
                             data-page="launcher"
                             className="absolute inset-0 z-10 flex flex-col overflow-hidden"
-                            initial={listRecede}
-                            animate={listSettle}
-                            exit={listRecede}
+                            still={!!prefersReducedMotion}
+                            recede={listRecede}
+                            settle={listSettle}
                         >
 
                             {/* Main Area - Fixed Top, Scrollable Bottom */}
@@ -1373,7 +1392,7 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                                     </div>
                                 </section>
                             </main>
-                        </motion.div>
+                        </MeetingListPanel>
                     )}
                 </AnimatePresence>
             </div>

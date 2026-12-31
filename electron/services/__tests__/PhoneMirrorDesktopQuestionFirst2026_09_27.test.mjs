@@ -168,7 +168,11 @@ describe('the desktop chat path publishes in that order', () => {
     // is sent (emitV3Visible) is what the phone is sent.
     assert.match(v3, /const emitV3Visible = \(visible: string\) => \{[\s\S]*?publishToken\(String\(myStreamId\), visible\)/);
     assert.match(loop, /emitV3Visible\(v3PreambleGate \? v3PreambleGate\.push\(tok\) : tok\)/);
-    assert.match(loop, /superseded_by_newer_stream[\s\S]*publishError\(String\(myStreamId\)/, 'a superseded answer is closed on the phone too');
+    // 2026-12-24: a stopped or replaced answer is closed in the handler's `finally`
+    // (an aborted provider returns, so the loop's own exit was hardly ever reached).
+    // PhoneCardEndsWithItsAnswer2026_12_24 runs it.
+    const handler = ipc.slice(ipc.indexOf('const _geminiChatStreamHandler'), ipc.indexOf("safeHandle('gemini-chat-stream', _geminiChatStreamHandler)"));
+    assert.match(handler.slice(handler.lastIndexOf('} finally {')), /endIfOpen\(phoneCardId, /, 'a superseded answer is closed on the phone too');
     const end = v3.slice(v3.indexOf("event.sender.send('gemini-stream-done'"));
     assert.match(end, /if \(v3Truncated\) PhoneMirrorService\.getInstance\(\)\.publishError[\s\S]*else PhoneMirrorService\.getInstance\(\)\.publishDone\(String\(myStreamId\), finalText\)/);
   });

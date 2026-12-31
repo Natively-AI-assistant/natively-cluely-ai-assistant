@@ -35,6 +35,7 @@
  */
 
 import { parseVoiceId } from '../../audio/sttDiarization';
+import { spokenWords } from '../../utils/spokenWords';
 
 export interface RoomLineLike {
     speaker: string;
@@ -63,7 +64,8 @@ export const ROOM_MIN_SHARE = 0.15;
 export const ROOM_MIN_LINES = 3;
 
 const MIC = /^(user|me)$/i;
-const words = (t: string) => (t.match(/\S+/g) ?? []).length;
+// Not split at spaces: a Japanese or Thai line has none, and whoever said "yes" most often had the most words.
+const words = (t: string) => spokenWords(t).length;
 
 /** The next free "Speaker N" number, past every id in use. */
 export function nextSpeakerNumber(used: Set<string>, from = 2): number {

@@ -56,15 +56,19 @@ export function isCrashReason(reason) {
 
 /**
  * `renderer_gone`'s properties: the window name, Electron's reason and the exit
- * code. Nothing else from the details.
+ * code (nothing else from the details), and how far the page had come.
  * @param {string} window @param {unknown} details
+ * @param {{ lived_sec?: number, loaded?: boolean, run_sec?: number }} [life]
  */
-export function rendererGoneProps(window, details) {
+export function rendererGoneProps(window, details, life) {
   const d = details && typeof details === 'object' ? /** @type {{ reason?: unknown, exitCode?: unknown }} */ (details) : {}
   const reason = typeof d.reason === 'string' && RENDERER_GONE_REASONS.includes(d.reason) ? d.reason : 'unknown'
   /** @type {Record<string, unknown>} */
   const out = { window: RENDERER_WINDOW_VALUES.includes(window) ? window : 'other', reason }
   if (typeof d.exitCode === 'number' && Number.isInteger(d.exitCode)) out.exit_code = d.exitCode
+  if (typeof life?.lived_sec === 'number') out.lived_sec = life.lived_sec
+  if (typeof life?.loaded === 'boolean') out.loaded = life.loaded
+  if (typeof life?.run_sec === 'number') out.run_sec = life.run_sec
   return out
 }
 
@@ -176,11 +180,14 @@ export function createWindowSignals({ emit, now, setTimer, clearTimer, readDispl
     rendererReset(window) {
       safely(() => { hung.delete(window) })
     },
-    /** A renderer died: one event for each time it does. @param {string} window @param {unknown} details */
-    rendererGone(window, details) {
+    /**
+     * A renderer died: one event for each time it does.
+     * @param {string} window @param {unknown} details @param {Parameters<typeof rendererGoneProps>[2]} [life]
+     */
+    rendererGone(window, details, life) {
       safely(() => {
         hung.delete(window)
-        send('renderer_gone', rendererGoneProps(window, details))
+        send('renderer_gone', rendererGoneProps(window, details, life))
       })
     },
     /** What the displays are at launch: the baseline, sent never. */

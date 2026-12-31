@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: December 20th 2026_
+_Last updated: December 30th 2026_
 
 This policy describes how **Natively** — the desktop application, the **Natively Pro** licensed features, and the **Natively API** managed service — handles your data. We've tried to write it like a person, not a lawyer.
 
@@ -26,11 +26,11 @@ We've designed Natively to keep as much of your data on your device as possible.
 
 - **Audio you capture, screen content, transcripts, notes, and meeting history are stored locally on your device** in a SQLite database. They are **not** uploaded to a Natively-operated server, unless you choose to share meeting transcripts to improve Auto Answer (§3.7). When you use Natively speech-to-text (the Natively API or the Free Trial), our server's own log keeps short excerpts of the transcript for up to 30 days (§4.4).
 - When **Apple Speech** is selected, microphone and system audio are transcribed by Apple's on-device speech framework. The audio is not sent to Natively or a cloud speech provider. macOS may contact Apple to download the selected language's speech asset.
-- When you use a cloud AI, speech-to-text, or search feature, **the relevant text or audio leaves your device only to be processed by the provider you've chosen** (e.g., OpenAI, Anthropic, Google, Groq, Deepgram, ElevenLabs, Azure, IBM, Soniox, Alibaba Cloud (Qwen ASR), Tavily). The result comes back to your device.
+- When you use a cloud AI, speech-to-text, or search feature, **the relevant text or audio leaves your device only to be processed by the provider you've chosen** (e.g., OpenAI, Anthropic, Google, Groq, DeepSeek, Deepgram, ElevenLabs, Azure, IBM, Soniox, Alibaba Cloud (Qwen ASR), Tavily). The result comes back to your device.
 - For **paid products** (Natively Pro, Natively API), we **do** store a small amount of operational data on our servers — your license key, hardware identifier, plan, billing email, and quota counters. We need this to make billing and licensing actually work. We do not store the content you generate, apart from the short transcript excerpts in our server log described in §4.4.
 - For the **Free Trial**, we additionally store anti-abuse signals (rate-limited IP, trial tokens, basic usage counters). The trial **starts by itself** the first time you start a meeting with no AI of your own set up, and the meeting overlay tells you when it does. It then runs for 30 minutes on the clock, across meetings. While it runs, your meetings' audio and your questions are processed through the Natively API (§4.4).
 - **Every installation**, paid or not, reports **product-usage events** to our own servers: that the app was opened on a given day, that a meeting was held, which features were used, that a trial was started, that a plan page was opened, and the like. They are **linked to your device and, if you have one, your trial, Natively key or Pro licence**. They cannot contain anything you say, see or type. They are on by default, and you can turn them off. See §3.2.1.
-- Installed copies also send **diagnostics** to our servers: timings, errors, which provider and model answered, how much sound each audio channel picked up in a meeting, and which settings were changed. They are **linked to your device and account**, so we can find them when you contact us, and our server passes them to our log, error-tracking and analytics services (Axiom, Sentry, PostHog). They are built so they don't contain anything you say, see or type, and they never contain a key; error messages are sent with personal details removed. They are on by default, and the same switch turns them off. See §3.2.2.
+- Installed copies also send **diagnostics** to our servers: timings, errors, which provider and model answered, how much sound each audio channel picked up in a meeting, how the app is set up (your settings, the models you picked, which on-device models are installed) and what kind of computer it runs on. They are **linked to your device and account**, so we can find them when you contact us, and our server passes them to our log, error-tracking and analytics services (Axiom, Sentry, PostHog). They are built so they don't contain anything you say, see or type, and they never contain a key; error messages are sent with personal details removed. They are on by default, and the same switch turns them off. See §3.2.2.
 - When you buy or activate a licence, we keep your IP address, country and browser or app details for **180 days** to protect against card fraud and chargebacks. See §3.3.1.
 - We **do not sell** your data. We **do not use your content to train AI models**, except the meeting transcripts you choose to share to improve Auto Answer (§3.7). The desktop app also sends anonymous usage events to **Google Analytics**: that the app was opened or closed, which feature or AI model was used, and how long a session lasted. These events never contain anything you say, see or type, and IP addresses are anonymised. We don't use advertising or marketing trackers inside the desktop app.
 
@@ -74,7 +74,7 @@ For Natively Pro, the Natively API, and the Free Trial we maintain a small opera
 | Request log — one line for each request your app makes to the Natively API (AI, speech-to-text, search, documents, key and licence checks): the time, the endpoint, the result code, how long it took, which provider served it, which Natively account or trial it was for, and your device | Diagnose failed or slow requests and answer support questions about a particular customer | 90 days |
 | Feature activity reported by the app — which built-in feature ran (for example Technical Interview or Meeting Copilot), whether it completed, failed or was cancelled, how long it took, and a category for any error | Understand which features are used, diagnose failures, and evidence usage in a billing dispute where the work ran on your own device and our servers therefore never saw it | Same as above |
 | App context — application version, operating system, and a random installation identifier generated on your device | Tell one installation of your licence apart from another, and reproduce version-specific bugs | Same as above |
-| Diagnostics — timings and counts from the answer pipeline (how long a step took, how many documents were consulted, whether re-ranking ran) | Diagnose slow or failing behaviour | 30 days in Axiom; error events up to 90 days in Sentry; the short list sent to PostHog for as long as our PostHog plan keeps data (§3.2.2) |
+| Diagnostics — timings and counts from the answer pipeline (how long a step took, how many documents were consulted, whether re-ranking ran), errors and crashes, how the app is set up, and what kind of computer it runs on (§3.2.2) | Diagnose slow or failing behaviour | 30 days in Axiom; error events up to 90 days in Sentry; the short list sent to PostHog for as long as our PostHog plan keeps data (§3.2.2) |
 | Free Trial token, started_at / expires_at | Provide and time-limit the trial | Until 90 days after trial expiry |
 | Anti-abuse signals (rate-limited IP, multi-account heuristics) | Prevent trial farming, refund-rebuy abuse, license sharing | Up to 12 months from last signal |
 | Purchase and licence security records: IP address, country, user agent, times (§3.3.1) | Prevent card fraud and answer payment disputes | 180 days, then deleted |
@@ -238,11 +238,34 @@ when you have one, your trial, Natively key or Pro licence.
   (your microphone and your computer's sound), how many seconds were captured, how many had sound in
   them, how many transcript lines came out (a count, never the text), which speech service was used
   and the kind of audio device; when a setting changes, which one (the AI or speech service, Auto
-  Answer, the mode, Undetectable) and what it changed to, never a key; whether the app has permission to use the microphone and to record the screen, and when that changes; the kind of audio devices in use (never their names), when they change, and when capture starts, stops or fails; when app windows open, close, stop responding or crash, when one of the app's helper processes crashes (which helper, such as the on-device speech model's own process, the reason and the exit code), and when click-through or Undetectable is turned on or off; whether each keyboard shortcut could be registered; the results of key, licence and update checks; a summary of how much memory and processor time the app used during each meeting and each run, and a note when memory use gets very high; when one of the app's processes crashes in native code, a summary the app reads from the crash report on your computer (the kind of crash, the names of the program files involved and the positions in them, the crashing thread's name, which kinds of on-device model were loaded and whether a meeting was running; never the crash report itself, which stays on your computer and holds a copy of some of the app's memory); when the app stops responding for several seconds, how long, which window request began just before it, which kinds of on-device model were loaded and whether a meeting was running; an identifier for each launch of the app and each meeting, and the order of events within a launch; the app version, the operating system and its version, the processor type, the random installation identifier, your hardware identifier, and the country your
+  Answer, the mode, Undetectable) and what it changed to, never a key; whether the app has permission to use the microphone and to record the screen, and when that changes; the kind of audio devices in use (never their names), when they change, and when capture starts, stops or fails; when app windows open, close, stop responding or crash, when one of the app's helper processes crashes (which helper, such as the on-device speech model's own process, the reason, the exit code and how long it had been running), and when click-through or Undetectable is turned on or off; whether each keyboard shortcut could be registered; the results of key, licence and update checks; a summary of how much memory and processor time the app used during each meeting and each run, and a note when memory use gets very high, both with how the memory was divided between the parts of the app, how busy the whole computer was and how much memory it had left; when one of the app's processes crashes in native code, a summary the app reads from the crash report on your computer (the kind of crash, the names of the program files involved and the positions in them, the crashing thread's name, which on-device models were loaded, the names of the last events the app recorded and whether a meeting was running; never the crash report itself, which stays on your computer and holds a copy of some of the app's memory); when the app stops responding for several seconds, how long, which window request began just before it, where in the program files it stood (names of files and system functions and the positions in them, as in a crash summary, never a value the app was working with), which on-device models were loaded, the names of the last events, whether a meeting was running, how busy the computer was, and whether at that moment it was in use, idle or locked and what came last of sleep, wake, lock and unlock, and how long ago; an identifier for each launch of the app and each meeting, and the order of events within a launch; the app version, the operating system and its version, the processor type, the random installation identifier, your hardware identifier, and the country your
   connection comes from (worked out from the address, which is not kept with the event).
+- **How the app is set up**, sent once each time the app starts and again when something in it
+  changes, so we can tell which setup a fault belongs to:
+  - *your computer:* the version of macOS or Windows; the processor and, on a Mac, the model; how much
+    memory and disk space there is and is free; the graphics card and whether it draws the windows; how
+    many displays, their size and scale; whether it runs on battery; the system language; and the kind
+    of folder the app runs from (such as Applications or a disk image). The system version, processor,
+    memory and graphics card are also attached to the reports about crashes, freezes, memory, models,
+    answers and meeting audio, so we can see when a model was too large for the computer;
+  - *your settings:* the switches and choices in Settings that you changed from their default;
+  - *AI, speech-to-text and search:* the provider and model you picked for each, their options (such
+    as the language and time limits), which services have a key or login saved (that there is one, never
+    the key), which providers you switched off, and how many endpoints of your own you added;
+  - *models on your computer:* which are installed, their size and precision, and when one is loaded,
+    fails to load or stops: how long it took, why, and how much memory was free. For Ollama, also how
+    much of the model your graphics card holds, and whether Ollama runs on another computer (never which);
+  - *counts:* how many words your dictionary has, how many modes there are, and how many files the
+    active mode has, with their sizes and types (such as PDF or CSV).
+  When the app did not close normally, the next start also says so: how long it had run, its memory
+  use, how much memory was free, the on-device models loaded and the names of the last events.
 - **What they never contain:** anything you say, see or type: no audio, transcript, prompt, answer,
   note, document, résumé, screenshot or clipboard content, and no API key, password, licence key
-  or hash of one. The app removes these before sending, and our server removes them again before
+  or hash of one. That includes what you typed into Settings: not your "About you" text, the words of
+  your dictionary, the names of your modes, files or endpoints, or the address of a server of your own.
+  A model you run yourself is reported as "custom", except a model from Ollama's public library, which
+  is reported by its library name. The name of your computer, your user name and the names of your
+  displays and audio devices are not sent. The app removes these before sending, and our server removes them again before
   passing anything on. The one-way licence hash described in §3.2 travels with each batch of events
   as a request header, not inside the events. An error message from a provider can occasionally repeat a few words of what was sent to it; we remove what we can recognise and keep at most 300 characters.
 - **Where they go:** to our server, which passes them to the services we use to run Natively:
@@ -355,7 +378,8 @@ Each of these providers has its own privacy policy and data-retention behaviour.
 
 Depending on your settings, prompts and transcripts may be sent to one of:
 
-- **Natively AI** (operated by us, billed via the Natively API; routes to one or more underlying models)
+- **Natively AI** (operated by us, billed via the Natively API; routes to one or more underlying models, mainly DeepSeek, and also Google Gemini)
+- **DeepSeek** (the main model behind Natively AI) — processes and stores data in China; see DeepSeek's terms
 - **OpenAI** (GPT family) — does not train on API data by default
 - **Anthropic** (Claude family) — does not train on API data by default
 - **Google** (Gemini family) — different defaults for free-tier vs paid; see Google's terms
@@ -378,7 +402,7 @@ The **free trial** uses the Natively API in the same way. It starts by itself wh
 
 ## 5. International transfers
 
-The third-party providers listed above operate globally. Depending on the provider and your location, your data may be processed in jurisdictions outside your country of residence — most commonly in the **United States** (OpenAI, Anthropic, Google, Groq, Deepgram, ElevenLabs, IBM, Tavily), the **European Economic Area** (Azure where you've selected an EU region), and **India** (Natively-operated services).
+The third-party providers listed above operate globally. Depending on the provider and your location, your data may be processed in jurisdictions outside your country of residence — most commonly in the **United States** (OpenAI, Anthropic, Google, Groq, Deepgram, ElevenLabs, IBM, Tavily), the **European Economic Area** (Azure where you've selected an EU region), **China** (DeepSeek, and Alibaba Cloud's Qwen ASR), and **India** (Natively-operated services).
 
 By using the Service you acknowledge that your data may be transferred to and processed in these jurisdictions. Where a transfer is from the EEA / UK to a country without an adequacy decision, the receiving provider's standard contractual safeguards apply.
 

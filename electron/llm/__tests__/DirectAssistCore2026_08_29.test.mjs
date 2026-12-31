@@ -740,7 +740,7 @@ test('LLMHelper Direct boundary contains no legacy stream/fallback entrypoint', 
   assert.match(boundary, /this\.getDeniedOutboundScopes\(request\.userPrompt, imagePaths, directScopes\)/);
   assert.match(boundary, /deniedScopes\.includes\('screenshots'\)[\s\S]*?'SCREENSHOT_BLOCKED_BY_PRIVACY'/);
   assert.match(boundary, /deniedScopes\.includes\('transcript'\)[\s\S]*?'TRANSCRIPT_BLOCKED_BY_PRIVACY'/);
-  assert.match(boundary, /streamWithGroq\(directUserPrompt, model, request\.systemPrompt, abortSignal, true\)/);
+  assert.match(boundary, /streamWithGroq\(directUserPrompt, model, request\.systemPrompt, abortSignal, true[,)]/);
   assert.match(boundary, /streamWithGroqMultimodal\(directUserPrompt, imagePaths, request\.systemPrompt, abortSignal, model\)/);
   assert.match(boundary, /streamWithCodexCli\(directUserPrompt, request\.systemPrompt, false, imagePaths, abortSignal, model\)/);
 });
@@ -958,18 +958,16 @@ test('custom provider carries split SSE lines and Direct system instructions saf
 });
 
 test('custom vision injection follows optimized MIME and restores raw fallback MIME', () => {
+  // One helper for every custom endpoint request; what arrives there is checked in
+  // CustomProviderWirePayload2026_09_03 and CustomEndpointPictures2026_12_25.
   const source = fs.readFileSync(path.resolve(root, 'electron/LLMHelper.ts'), 'utf8');
-  const start = source.indexOf('private async * streamWithCustom(');
-  const end = source.indexOf('\n  private parseStreamLine(', start);
-  const custom = source.slice(start, end);
+  const start = source.indexOf('private async customEndpointPictures(');
+  const pictures = source.slice(start, source.indexOf('\n  }\n', start));
 
-  assert.ok(start >= 0 && end > start);
-  assert.match(custom, /let preparedImagePath: string \| undefined/);
-  assert.match(custom, /preparedImagePath = sourcePath;[\s\S]*?getImageOptimizer\(\)\.optimize/);
-  assert.match(custom, /base64Image = await getImageOptimizer\(\)\.getBase64\(optimized\);\s*preparedImagePath = optimized\.path/);
-  assert.match(custom, /readFile\(sourcePath\)[\s\S]*?preparedImagePath = sourcePath/);
-  assert.match(custom, /injectImageIntoMessages\(body, base64Image, preparedImagePath\)/);
-  assert.doesNotMatch(custom, /injectImageIntoMessages\(body, base64Image, imagePaths\[0\]\)/);
+  assert.ok(start >= 0);
+  assert.match(pictures, /getBase64\(optimized\), mimeType: imageMimeTypeFromPath\(optimized\.path\)/);
+  assert.match(pictures, /readFile\(imagePath\)\)\.toString\('base64'\), mimeType: imageMimeTypeFromPath\(imagePath\)/);
+  assert.equal(source.match(/applyCurlVariables\((?:curlConfig|requestConfig), variables, pictures\)/g)?.length, 4);
 });
 
 test('the Direct natively dispatch gets its own connect budget, not the live path\'s hand-off deadline', () => {
@@ -1305,6 +1303,9 @@ test('history shed for budget takes its carried screenshots with it, so no image
   const history = [
     { role: 'user', content: `old turn ${'x'.repeat(6_000)}`, imagePaths: [shot] },
     { role: 'assistant', content: 'ok' },
+    // The last question is made shorter instead, so the one to go is an older one.
+    { role: 'user', content: 'and the next one?' },
+    { role: 'assistant', content: 'fine' },
   ];
 
   const roomy = prepareDirectAssistPrompt(baseInput({ history }));
@@ -1328,7 +1329,9 @@ test('history shed for budget takes its carried screenshots with it, so no image
   assert.doesNotMatch(squeezed.userPrompt, /earlier screenshot/);
 });
 
-/** Drives the REAL streamDirectAssistFrozen boundary on a bare prototype: only
+/** Drives the REAL streamDirectAssist boundary on a bare prototype (the entrance
+ *  the service uses: called one step further in, these tests never noticed that
+ *  the earlier screenshots were left behind there, 2026-12-25): only
  *  the provider call and the two policy lookups are stubbed, so the actual
  *  ordering of the image checks is what runs. Returns what the provider was
  *  handed. */
@@ -1354,9 +1357,7 @@ async function dispatchDirect(request, { deniedScopes = [], imagesAllowed = true
   self.streamWithDeepseek = (userPrompt) => record(userPrompt, []);
 
   const chunks = [];
-  for await (const chunk of LLMHelper.prototype.streamDirectAssistFrozen.call(
-    self, request, null, null, undefined,
-  )) {
+  for await (const chunk of LLMHelper.prototype.streamDirectAssist.call(self, request)) {
     chunks.push(chunk);
   }
   return { ...seen, chunks };

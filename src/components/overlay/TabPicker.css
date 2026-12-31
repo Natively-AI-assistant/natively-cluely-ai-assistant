@@ -44,9 +44,9 @@
 
 /* Four rows show whole and a fifth shows half. When the list scrolls, the
    edge with more rows beyond it fades out, so the cut row reads as "there is
-   more" and not as a clipped panel. The fade is driven by the list's own
-   scroll position; a list short enough not to scroll has no scroll timeline,
-   so both fades stay at 0 and nothing is masked. */
+   more" and not as a clipped panel. The fade follows the list's own scroll
+   position (src/lib/scrollFade.ts); in a list short enough not to scroll both
+   fades stay at 0 and nothing is masked. */
 @property --tp-fade-top {
   syntax: '<length>';
   inherits: false;
@@ -72,18 +72,6 @@
           mask-image: linear-gradient(to bottom,
     transparent 0, #000 var(--tp-fade-top),
     #000 calc(100% - var(--tp-fade-bottom)), transparent 100%);
-}
-@supports (animation-timeline: scroll()) {
-  .tp-list {
-    animation: tp-scroll-fade linear both;
-    animation-timeline: scroll(self);
-  }
-}
-@keyframes tp-scroll-fade {
-  0%   { --tp-fade-top: 0px;  --tp-fade-bottom: 20px; }
-  10%  { --tp-fade-top: 20px; --tp-fade-bottom: 20px; }
-  90%  { --tp-fade-top: 20px; --tp-fade-bottom: 20px; }
-  100% { --tp-fade-top: 20px; --tp-fade-bottom: 0px; }
 }
 
 .tp-row {

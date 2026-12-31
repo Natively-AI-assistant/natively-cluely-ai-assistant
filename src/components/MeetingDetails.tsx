@@ -17,6 +17,7 @@ import { isMac } from '../utils/platformUtils';
 import EditableTextBlock from './EditableTextBlock';
 import { NativelyWordmark } from './NativelyWordmark';
 import ReactMarkdown from 'react-markdown';
+import { keepParsed } from '../lib/keptMarkdown.mjs';
 import remarkGfm from 'remark-gfm';
 import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light';
 import { vividDarkCodeTheme } from '../lib/codeTheme';
@@ -44,6 +45,7 @@ import { NotesRating } from './meeting/NotesRating';
 import { NotesTemplatePicker } from './meeting/NotesTemplatePicker';
 import { NotesCompare, type CompareReveal } from './meeting/NotesCompare';
 import { readableNotesMarkdown } from './notes/notesEditorModel';
+import { notesAsText } from '../lib/notesText.mjs';
 import { comparePair, shouldPromptRating, templatePickerOptions } from './meeting/notesFeedback';
 import { noteLineTime, notesContentKey, notesLabel, notesWereEdited, versionTabs, type VersionKey } from './meeting/notesView';
 import { copyText } from '../lib/copyText';
@@ -51,8 +53,12 @@ import { resumeSpot } from '../../electron/services/meeting/meetingResume';
 import { resumeSavedMeeting } from '../lib/startMeetingRequest';
 import { joinSpeakers, mergeOffers, renameSpeaker, speakerChips, type SpeakerChip } from '../lib/speakerMerge';
 import { MarkdownImage } from './MarkdownImage';
+import { scrollFadeRef } from '../lib/scrollFade';
 
 registerPrismLanguages();
+
+/** The follow-up email's faded edges (index.css, .mn-fu-msg). */
+const fadeFollowUpMessage = scrollFadeRef({ top: 24, bottom: 32, name: '--fu-fade' });
 
 /*
  * Ask-bar glass — the four values that had to be re-derived for a pill.
@@ -362,6 +368,8 @@ const mdComponents = {
 // surrounding text-primary body the way it does everywhere else.
 // The user's notes have no other overrides; only remote images are refused.
 const NOTES_MD_COMPONENTS = { img: MarkdownImage };
+// The page renders often; its longest text is taken apart once.
+const OVERVIEW_REMARK = [remarkGfm, keepParsed];
 
 const THESIS_MD_COMPONENTS = {
     img: MarkdownImage,
@@ -1949,6 +1957,9 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     }, [isChatOpen, imageViewer, onChatOpenChange]);
     useEffect(() => () => onChatOpenChange?.(false), [onChatOpenChange]);
     const [submittedQuery, setSubmittedQuery] = useState('');
+    // Rises with every question sent. The same words sent again (after an error, say) changed
+    // nothing in submittedQuery, so the chat never saw the second try (2026-12-24).
+    const [submittedSeq, setSubmittedSeq] = useState(0);
 
     // Esc goes back to the meeting list (no visible hint). It yields to anything
     // else Esc should close first: the meeting chat, a field being edited, an open
@@ -2612,6 +2623,21 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     useEffect(() => { setFuToDraft(null); }, [meeting.id]);
     const fuToShown = fuToDraft ?? followUpTo.map((r) => r.email).join(', ');
     const fuToList = () => fuToShown.split(/[,;\s]+/).filter((a) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a));
+    // The email travels in the link, and Windows opens no link over 2,081 characters:
+    // about 280 words, or 50 in Hindi or Chinese. A longer one opened nothing and said
+    // nothing (until 2026-12-25). It is copied, and the window opens without it.
+    const openFilledIn = async (body: string, open: (body: string) => Promise<boolean>) => {
+        setGmailSend((g) => ({ ...g, message: undefined }));
+        if (await open(body)) return;
+        const copied = await copyText(body).then(() => true, () => false);
+        const opened = await open('');
+        setGmailSend((g) => ({
+            ...g,
+            message: !copied ? 'Could not copy. Select the text and copy it instead.'
+                : opened ? 'The email is too long to fill in, so it was copied. Paste it into the message.'
+                    : 'No mail app opened. The email is on your clipboard instead.',
+        }));
+    };
     // Gmail's compose window, addressed and filled in, in the calendar's own
     // Google account (followUpRecipients.mjs says why Gmail over mailto).
     const emailFollowUp = async () => {
@@ -2649,25 +2675,23 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
         const { subject, body } = followUpText();
         void saveFollowUp(true);
         const status = await window.electronAPI?.getCalendarStatus?.().catch(() => null);
-        const url = gmailComposeUrl({
-            to: fuToList(),
-            subject,
-            body,
-            account: status?.connected ? status.email : undefined,
-        });
-        await window.electronAPI?.openExternal?.(url);
+        const to = fuToList();
+        const account = status?.connected ? status.email : undefined;
+        await openFilledIn(body, async (text) => !!(await window.electronAPI?.openExternal?.(gmailComposeUrl({ to, subject, body: text, account })))?.ok);
     };
     // "Send with default client": the system's mail app (Mail, Outlook…), filled in.
     const mailFollowUp = async () => {
         const { subject, body } = followUpText();
         void saveFollowUp(true);
-        await window.electronAPI?.openMailto?.({ to: fuToList().join(','), subject, body }).catch(() => undefined);
+        const to = fuToList().join(',');
+        await openFilledIn(body, async (text) => !!(await window.electronAPI?.openMailto?.({ to, subject, body: text }).catch(() => undefined))?.success);
     };
     // Outlook on the web's compose window, filled in (the send menu).
     const outlookFollowUp = async () => {
         const { subject, body } = followUpText();
         void saveFollowUp(true);
-        await window.electronAPI?.openExternal?.(outlookComposeUrl({ to: fuToList(), subject, body }));
+        const to = fuToList();
+        await openFilledIn(body, async (text) => !!(await window.electronAPI?.openExternal?.(outlookComposeUrl({ to, subject, body: text })))?.ok);
     };
 
     const handleRegenerateFollowUp = async (tone?: FollowUpTone) => {
@@ -2883,6 +2907,7 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     const handleSubmitQuestion = () => {
         if (query.trim()) {
             setSubmittedQuery(query);
+            setSubmittedSeq(seq => seq + 1);
             if (!isChatOpen) {
                 setIsChatOpen(true);
             }
@@ -2891,6 +2916,8 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     };
 
     const handleInputKeyDown = (e: React.KeyboardEvent) => {
+        // An IME (Japanese, Chinese, Korean) confirms its text with Return: that Return is its own (2026-12-24).
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter' && query.trim()) {
             e.preventDefault();
             handleSubmitQuestion();
@@ -2946,7 +2973,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                 `.trim();
             }
         } else if (activeTab === 'yours') {
-            textToCopy = readableNotesMarkdown(meeting.userNotes || '');
+            textToCopy = notesAsText(meeting.userNotes || '');
         } else if (activeTab === 'transcript' && meeting.transcript) {
             textToCopy = meeting.transcript.map(t => `[${formatTime(t.timestamp)}] ${resolveSpeakerName(t.speakerId || t.speaker)}: ${t.text}`).join('\n');
         } else if (activeTab === 'usage' && meeting.usage) {
@@ -3332,7 +3359,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                 {meeting.detailedSummary?.overview && (() => { const g = revealGuard(); return (
                                 <div className={`pb-5 prose prose-sm max-w-none${g.cls}`} style={g.style} data-rw={g['data-rw']}>
                                     <ReactMarkdown
-                                        remarkPlugins={[remarkGfm]}
+                                        remarkPlugins={OVERVIEW_REMARK}
                                         components={{
                                             img: MarkdownImage,
                                             h1: ({ node, children, ...props }) => <h1 className="text-xl font-bold text-text-primary mt-4 mb-2" {...props}>{revealMarkdownChildren(children)}</h1>,
@@ -3940,6 +3967,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                                                 placeholder={display}
                                                                 onChange={setSpeakerDraft}
                                                                 onKeyDown={e => {
+                                                                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                                                     if (e.key === 'Enter') endSpeakerEdit(id, true, e.currentTarget);
                                                                     if (e.key === 'Escape') endSpeakerEdit(id, false, e.currentTarget);
                                                                 }}
@@ -4256,6 +4284,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                     transcript: meeting.transcript
                 }}
                 initialQuery={submittedQuery}
+                querySeq={submittedSeq}
                 onNewQuery={(newQuery) => {
                     setSubmittedQuery(newQuery);
                 }}
@@ -4356,10 +4385,9 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                             inside the card's fixed height. While a first draft is written
                             the space says so (the shimmer), then fades; the message rises in.
                             A rewrite dims what is there, then the new text settles in. */}
-                        {/* The row (its entrance) around the scroller (its fade): the fade is a
-                            scroll-driven animation, and the row's entrance owns `animation`. */}
+                        {/* The row (its entrance) around the scroller (its fade). */}
                         <div className="mn-fu-row relative min-h-0 flex-auto flex flex-col" style={{ '--i': 3 } as React.CSSProperties}>
-                        <div className="mn-fu-msg custom-scrollbar min-h-0 flex-1 overflow-y-auto">
+                        <div ref={fadeFollowUpMessage} className="mn-fu-msg custom-scrollbar min-h-0 flex-1 overflow-y-auto">
                             {writingFirst ? (
                                 <div className={`px-10 pt-4 text-[14px] leading-[1.7] text-text-tertiary${hasFollowUpDraft ? ' mn-fu-writing-out' : ''}`}>
                                     {followUpFailed ? (
@@ -4468,6 +4496,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                             <GenieModal
                                 open={followUpOpen}
                                 label="Follow-up email"
+                                answersClick
                                 keepPictures={false}
                                 zIndex={FOLLOW_UP_DIALOG_LAYER}
                                 backdropClassName={isLight ? 'bg-black/[0.16]' : 'bg-black/55'}
