@@ -2432,7 +2432,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // a plain setTimeout(0) may fire before setAttachedContext flushes).
   const pendingCaptureRef = useRef<{ path: string; preview: string } | null>(null);
   // Path of a Capture & Ask screenshot taken while the answer before it was
-  // still being written. It is asked about as soon as that answer is done.
+  // still being written. It is asked about as soon as that answer is done
+  // (endOverlayAction, handleWaitingCapture); Stop takes it back.
   const waitingCaptureRef = useRef<string | null>(null);
   // ⌘/Ctrl+H captures still in flight. A send pressed in that ~0.5 s gap waits
   // for them and takes them along (src/lib/pendingScreenshots.mjs).
@@ -7827,6 +7828,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     }
     // The "still working" line belongs to the action it was waiting on.
     setMessages((prev) => (prev.some((m) => m.hint === actionKey) ? prev.filter((m) => m.hint !== actionKey) : prev));
+    // After a paint, so that the handler sees the tray as it is by then.
+    if (waitingCaptureRef.current) requestAnimationFrame(() => handlersRef.current.handleWaitingCapture());
   }, []);
 
   // A press that was blocked because the same action is still running. It is
@@ -8297,6 +8300,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const stopSeqRef = useRef(0);
   const stopAnswers = useCallback(() => {
     for (const actionKey of overlayActionInFlightRef.current) mutedPressesRef.current.add(actionKey);
+    waitingCaptureRef.current = null; // nor is that one asked about: it stays in the tray
     cancelActiveChatStream();
     // Nothing is left that shows as being written: the next press resets.
     setMessages(closeOpenRowsMessages);
@@ -9643,8 +9647,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       pinAnswerPanel();
     } finally {
       endOverlayAction('what_to_say');
-      // After a paint, so that the handler sees the tray as it is by then.
-      if (waitingCaptureRef.current) requestAnimationFrame(() => handlersRef.current.handleWaitingCapture());
       // A Direct stream outlives the start IPC acknowledgement; its correlated
       // terminal event owns the processing state. Legacy WTA is request/response.
       if (!directAssistEnabled) setIsProcessing(false);
@@ -9652,6 +9654,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   };
 
   const handleWaitingCapture = () => {
+    // A button pressed after it is being answered: asking now would end that
+    // answer in the middle (givesWayToLaterPress). Its end comes here again.
+    if ([...overlayActionInFlightRef.current].some((key) => answerKindOfPress(key) !== null)) return;
     const path = waitingCaptureRef.current;
     waitingCaptureRef.current = null;
     // Not when another question took it along, or the user removed it.
