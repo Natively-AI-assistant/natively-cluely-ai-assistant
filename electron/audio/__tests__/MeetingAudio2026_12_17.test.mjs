@@ -333,7 +333,7 @@ function meeting({ platform = 'darwin', fallback, begin = {}, enabled = true, ..
     platform,
     fallback: fallback ?? { mic: null, system: null },
     ownSpeechServer: () => false,
-    countDevices: () => ({ inputs: 2, outputs: 3 }),
+    countDevices: async () => ({ inputs: 2, outputs: 3 }),
     now: () => clock.now,
     defer: (fn) => soon.push(fn),
     setTimer: (fn, ms) => { const t = { fn, at: clock.now + ms }; timers.push(t); return t },
@@ -787,33 +787,56 @@ describe('speech to text', () => {
 })
 
 describe('devices that change', () => {
-  test('a burst is one event, with the counts read once; it says which default moved', () => {
+  const counted = () => new Promise((r) => setImmediate(r))
+
+  test('a burst is one event, with the counts read once; it says which default moved', async () => {
     let reads = 0
-    const h = meeting({ countDevices: () => { reads++; return { inputs: 2, outputs: 3 } } })
+    const h = meeting({ countDevices: async () => { reads++; return { inputs: 2, outputs: 3 } } })
     h.audio.deviceChanged('input')
     h.advance(500)
     h.audio.deviceChanged('output')
     h.audio.deviceChanged('output')
     assert.equal(reads, 0)
     h.advance(5000)
+    await counted()
     assert.equal(reads, 1)
     assert.deepEqual(h.named('audio_devices_changed'), [{ inputs: 2, outputs: 3, default_input_changed: true, default_output_changed: true }])
     h.audio.deviceChanged('output')
     h.advance(5000)
+    await counted()
     assert.deepEqual(h.named('audio_devices_changed')[1], { inputs: 2, outputs: 3, default_input_changed: false, default_output_changed: true })
   })
 
-  test('the meeting ends before the burst is over: sent without reading the devices', () => {
+  test('a system that takes long to count: one event, also for what changes meanwhile; a meeting that ends first sends it without the counts', async () => {
+    for (const ends of [false, true]) {
+      let answer
+      const h = meeting({ countDevices: () => new Promise((r) => { answer = r }) })
+      h.audio.deviceChanged('input')
+      h.advance(5000)
+      h.audio.deviceChanged('output')
+      h.advance(5000)
+      assert.equal(h.named('audio_devices_changed').length, 0, 'nothing waits for the answer but the event')
+      if (ends) h.audio.end()
+      answer({ inputs: 2, outputs: 3 })
+      await counted()
+      assert.deepEqual(h.named('audio_devices_changed'), [{ ...(ends ? {} : { inputs: 2, outputs: 3 }), default_input_changed: true, default_output_changed: true }])
+    }
+  })
+
+  test('the meeting ends before the burst is over: sent without reading the devices', async () => {
     const h = meeting({ countDevices: () => { throw new Error('not now') } })
     h.audio.deviceChanged('input')
     h.audio.end()
     assert.deepEqual(h.named('audio_devices_changed'), [{ default_input_changed: true, default_output_changed: false }])
     h.advance(60000)
     assert.equal(h.named('audio_devices_changed').length, 1)
-    const broken = meeting({ countDevices: () => { throw new Error('no devices') } })
-    broken.audio.deviceChanged('input')
-    broken.advance(5000)
-    assert.equal(broken.named('audio_devices_changed').length, 1)
+    for (const countDevices of [() => { throw new Error('no devices') }, async () => { throw new Error('no devices') }]) {
+      const broken = meeting({ countDevices })
+      broken.audio.deviceChanged('input')
+      broken.advance(5000)
+      await counted()
+      assert.deepEqual(broken.named('audio_devices_changed'), [{ default_input_changed: true, default_output_changed: false }])
+    }
   })
 })
 
@@ -931,14 +954,15 @@ describe('the wiring in main.ts', () => {
   test('the speaker: the one the capture is bound to, its kind only, and a system that does not answer changes nothing', () => {
     const h = meeting()
     const asked = []
-    const app = host(['noteSpeakerDevice'], { meetingAudio: h.audio, getEffectiveOutputDeviceName: (id) => { asked.push(id); return NAME } })
+    const app = host(['noteSpeakerDevice'], { meetingAudio: h.audio, getEffectiveOutputDeviceName: (id, outputs) => { asked.push([id, outputs]); return NAME } })
+    const outputs = [{ id: 'uid-1', name: NAME }]
     const bound = (id) => ({ getRequestedDeviceId: () => id })
-    app.noteSpeakerDevice(bound('uid-1'))
-    app.noteSpeakerDevice(bound(null))
-    app.noteSpeakerDevice(null)
-    assert.deepEqual(asked, ['uid-1', undefined])
+    app.noteSpeakerDevice(bound('uid-1'), outputs)
+    app.noteSpeakerDevice(bound(null), outputs)
+    app.noteSpeakerDevice(null, outputs)
+    assert.deepEqual(asked, [['uid-1', outputs], [undefined, outputs]])
     app.getEffectiveOutputDeviceName = () => { throw new Error('the system is busy') }
-    assert.doesNotThrow(() => app.noteSpeakerDevice(bound('uid-1')))
+    assert.doesNotThrow(() => app.noteSpeakerDevice(bound('uid-1'), outputs))
     h.audio.end()
     assert.equal(h.named('meeting_audio')[1].device_kind, 'bluetooth')
     assert.ok(!JSON.stringify(h.records).includes('AirPods'))

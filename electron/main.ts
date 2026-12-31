@@ -1385,7 +1385,7 @@ import { ProcessingHelper } from "./ProcessingHelper"
 import { IntelligenceManager } from "./IntelligenceManager"
 import { SystemAudioCapture } from "./audio/SystemAudioCapture"
 import { MicrophoneCapture } from "./audio/MicrophoneCapture"
-import { AudioDevices } from "./audio/AudioDevices"
+import { AudioDevices, type AudioDevice } from "./audio/AudioDevices"
 import { isBuiltInMicrophoneName } from './audio/builtInMicrophone'
 import { isInternalCaptureDevice, isOutputDeviceGone, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
 import { loadNativeModule, nativeModuleFile } from "./audio/nativeModuleLoader"
@@ -1782,11 +1782,13 @@ export class AppState {
       return { mic: rendererCaptureFallbackHere(!!native?.MicrophoneCapture), system: rendererCaptureFallbackHere(!!native?.SystemAudioCapture) };
     })(),
     ownSpeechServer: () => this.usesOwnSpeechServer(),
-    countDevices: () => {
+    countDevices: async () => {
       const real = (devices: Array<{ id: string }>) => devices.filter((d) => d.id !== 'default').length;
+      const inputs = await AudioDevices.list('input');
+      const outputs = await AudioDevices.list('output');
       // The speaker may be another kind of device now; its name is read here anyway.
-      this.noteSpeakerDevice(this.systemAudioCapture);
-      return { inputs: real(AudioDevices.getInputDevices()), outputs: real(AudioDevices.getOutputDevices()) };
+      this.noteSpeakerDevice(this.systemAudioCapture, outputs);
+      return { inputs: real(inputs), outputs: real(outputs) };
     },
   });
   // The app's memory and CPU, per meeting and per run (telemetry/resourceCore.mjs):
@@ -5756,7 +5758,7 @@ export class AppState {
         this._systemAudioStartedAtMs = Date.now();
       }
       if (stuckTimer) clearTimeout(stuckTimer);
-      stuckTimer = setTimeout(() => {
+      const armed: NodeJS.Timeout = stuckTimer = setTimeout(async () => {
         if (this.systemAudioCapture !== capture) return; // capture was replaced
         if (chunkCount > 0) return;                       // already producing
         if (!this.isMeetingActive) return;                // meeting ended
@@ -5773,8 +5775,10 @@ export class AppState {
         // constraint — only relevant on macOS. detectSameInputOutputDevice
         // is itself macOS-specific; skip the check on other platforms.
         const sameDeviceName = process.platform === 'darwin'
-          ? this.detectSameInputOutputDevice()
+          ? await this.detectSameInputOutputDevice()
           : null;
+        // While the devices were listed: sound came, or the capture was stopped, started again or replaced.
+        if (stuckTimer !== armed || this.systemAudioCapture !== capture || !this.isMeetingActive) return;
         if (sameDeviceName) {
           handleSystemAudioHealthDecision(systemAudioHealth.handle({
             kind: 'same-device-route-detected',
@@ -5966,10 +5970,10 @@ export class AppState {
     this.meetingAudio.device('mic', this._lastRequestedInputDeviceId || this._lastObservedDefaultInputId);
   }
 
-  /** The speaker `capture` listens to, asked of the system. Only its kind is kept. Never throws: a meeting is saved right after it. */
-  private noteSpeakerDevice(capture: SystemAudioCapture | null): void {
+  /** The speaker `capture` listens to, by its name in `outputs`. Only its kind is kept. Never throws: a meeting is saved right after it. */
+  private noteSpeakerDevice(capture: SystemAudioCapture | null, outputs: AudioDevice[]): void {
     if (!capture) return;
-    try { this.meetingAudio.device('system', this.getEffectiveOutputDeviceName(capture.getRequestedDeviceId() ?? undefined)); } catch { /* its kind stays as it was */ }
+    try { this.meetingAudio.device('system', this.getEffectiveOutputDeviceName(capture.getRequestedDeviceId() ?? undefined, outputs)); } catch { /* its kind stays as it was */ }
   }
 
   private wireMicCapture(capture: MicrophoneCapture, label: string = ''): void {
@@ -6672,8 +6676,12 @@ export class AppState {
    * insensitive). Returns the friendly name when a same-device conflict is
    * detected, undefined otherwise.
    */
-  private detectSameInputOutputDevice(): string | undefined {
-    return this.checkSameInputOutputDevice(this._lastRequestedInputDeviceId, this._lastRequestedOutputDeviceId);
+  private async detectSameInputOutputDevice(): Promise<string | undefined> {
+    const inputId = this._lastRequestedInputDeviceId;
+    const outputId = this._lastRequestedOutputDeviceId;
+    if (!inputId || !outputId) return undefined;
+    // On the worker thread: a device that is slow to answer held the app here for as long as it took.
+    return this.checkSameInputOutputDevice(inputId, outputId, await AudioDevices.list('output'));
   }
 
   /**
@@ -6683,7 +6691,7 @@ export class AppState {
    * is mutated, which would otherwise interact badly with the skip-if-
    * unchanged early-exit.
    */
-  private checkSameInputOutputDevice(inputId?: string, outputId?: string): string | undefined {
+  private checkSameInputOutputDevice(inputId?: string, outputId?: string, outputs?: AudioDevice[]): string | undefined {
     if (!inputId || !outputId) return undefined;
 
     // Strip the macOS CoreAudio :input/:output suffix before any comparison —
@@ -6698,7 +6706,7 @@ export class AppState {
     // Resolve the output UID to its friendly name and compare to the input
     // name (input IDs from cpal ARE the device name, e.g. "Evin's AirPods Pro").
     try {
-      const outputName = this.getEffectiveOutputDeviceName(outputId);
+      const outputName = this.getEffectiveOutputDeviceName(outputId, outputs);
       if (outputName && outputName.toLowerCase() === inputId.toLowerCase()) {
         return outputName;
       }
@@ -6712,13 +6720,14 @@ export class AppState {
    * Resolve an explicit output device id — or the current default output route
    * when the user selected Default — to the friendly output name. This is only
    * for HFP/default-input decision-making; it must not pin the persisted Default
-   * output selection to a concrete device id.
+   * output selection to a concrete device id. `listed`: the outputs, when the caller
+   * has them from AudioDevices.list(). Without it they are listed on this thread.
    */
-  private getEffectiveOutputDeviceName(outputDeviceId?: string): string {
+  private getEffectiveOutputDeviceName(outputDeviceId?: string, listed?: AudioDevice[]): string {
     const stripSuffix = (s: string) => s.replace(/:(input|output)$/i, '');
 
     try {
-      const outputs = AudioDevices.getOutputDevices();
+      const outputs = listed ?? AudioDevices.getOutputDevices();
       const resolveOutputName = (id?: string): string => {
         if (!id) return '';
         const outputBase = stripSuffix(id).toLowerCase();
@@ -9802,7 +9811,11 @@ export class AppState {
         // 2b. What the meeting heard (audio/meetingAudio.ts): after the last
         //     lines, before stopMeeting() lets go of the meeting's id. The
         //     captures are closed, so reading the speaker's name costs no audio.
-        this.noteSpeakerDevice(dyingSystemCapture);
+        //     Two seconds at most: the meeting is saved after it.
+        if (dyingSystemCapture) {
+          const outputs = await Promise.race([AudioDevices.list('output'), new Promise<undefined>((r) => { setTimeout(r, 2000); })]);
+          if (outputs) this.noteSpeakerDevice(dyingSystemCapture, outputs);
+        }
         this.meetingAudio.end();
         this.resourceUsage.meetingEnded();
 

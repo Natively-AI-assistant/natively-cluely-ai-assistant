@@ -254,7 +254,7 @@ const routeOf = (provider) => (provider === UNKNOWN_AI ? 'unknown' : speechRoute
  * @param {(name: string, properties: Record<string, unknown>) => void} deps.emit sends one event
  * @param {{ mic: string | null, system: string | null }} deps.fallback why Chromium captures a channel instead of the native module (fallbackPolicy.ts), or null
  * @param {() => boolean} deps.ownSpeechServer the user typed an address for OpenAI's speech
- * @param {() => { inputs: number, outputs: number }} deps.countDevices asks the system, so only for a group of changes
+ * @param {() => Promise<{ inputs: number, outputs: number }>} deps.countDevices asks the system, which can take seconds, so only for a group of changes
  */
 export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeechServer, countDevices, now, defer, setTimer, clearTimer }) {
   let meeting = null
@@ -313,12 +313,10 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
   }
   const channelOf = (name) => (meeting && Object.hasOwn(meeting.channels, name) ? meeting.channels[name] : null)
 
-  function sendDevices(m, counted) {
+  function sendDevices(m, counts) {
     const d = m.devices
     if (!d) return
     m.devices = null
-    let counts = {}
-    if (counted) { try { counts = countDevices() ?? {} } catch { /* sent without */ } }
     emit('audio_devices_changed', { ...counts, default_input_changed: d.input, default_output_changed: d.output })
   }
 
@@ -347,7 +345,7 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
       if (!m) return
       flush()
       if (m.devices) { try { clearTimer(m.devices.timer) } catch { /* it finds no meeting */ } }
-      try { sendDevices(m, false) } catch { /* the summary matters more */ }
+      try { sendDevices(m) } catch { /* the summary matters more */ }
       meeting = null
       for (const counts of m.meter.summary()) {
         const c = m.channels[counts.channel]
@@ -433,7 +431,13 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
       if (!m.devices) {
         m.devices = { input: false, output: false, timer: null }
         m.devices[which] = true
-        m.devices.timer = setTimer(() => { if (meeting === m) { try { sendDevices(m, true) } catch { /* one event less */ } } }, DEVICE_BURST_MS)
+        m.devices.timer = setTimer(async () => {
+          if (meeting !== m) return
+          let counts
+          try { counts = await countDevices() } catch { /* sent without */ }
+          // Ended while it was counted: end() has sent it.
+          if (meeting === m) { try { sendDevices(m, counts) } catch { /* one event less */ } }
+        }, DEVICE_BURST_MS)
       }
       m.devices[which] = true
     },
