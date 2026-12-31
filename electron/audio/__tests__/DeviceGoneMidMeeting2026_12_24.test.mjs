@@ -290,6 +290,8 @@ describe('a picked output device', () => {
   for (const [what, change] of [
     ['another device was picked', (app) => { app._lastRequestedOutputDeviceId = 'usb-uid'; }],
     ['the meeting has ended', (app) => { clearInterval(app._defaultOutputWatcherInterval); app._defaultOutputWatcherInterval = null; }],
+    ['the app began to quit', (app) => { app._isQuitting = true; }],
+    ['the meeting is over, with the watcher not stopped yet', (app) => { app.isMeetingActive = false; }],
     ['the capture was replaced', (app) => { app.systemAudioCapture = { getBoundOutputId: () => 'headset-uid', destroy: async () => {} }; }],
   ]) {
     test(`an answer that comes after ${what} changes nothing`, async () => {

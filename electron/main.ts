@@ -7718,7 +7718,7 @@ export class AppState {
    * Missing twice: a Bluetooth device can vanish for a moment when it changes mode.
    * Listed on the worker thread: a device that is slow to answer would hold the app
    * at every look. One look at a time, and an answer that comes after the meeting or
-   * the pick has changed counts for nothing.
+   * the pick has changed, or while the app quits, counts for nothing.
    */
   private _pickedOutputMissing = 0;
   private _pickedOutputLookRunning = false;
@@ -7727,6 +7727,7 @@ export class AppState {
     const watcher = this._defaultOutputWatcherInterval;
     this._pickedOutputLookRunning = true;
     const outputs = await AudioDevices.list('output').finally(() => { this._pickedOutputLookRunning = false; });
+    if (this._isQuitting || !this.isMeetingActive) return false;
     if (this._defaultOutputWatcherInterval !== watcher || this._lastRequestedOutputDeviceId !== pickedId) return false;
     this._pickedOutputMissing = isOutputDeviceGone(pickedId, outputs) ? this._pickedOutputMissing + 1 : 0;
     return this._pickedOutputMissing > 1;
