@@ -3227,8 +3227,18 @@ export class WindowHelper {
   // Simplified setWindowMode that just calls switchers
   public setWindowMode(mode: 'launcher' | 'overlay', inactive?: boolean, opts?: { hidden?: boolean }): void {
     if (mode === 'launcher') {
+      if (!opts?.hidden && !this.isVisible() && this.appState.isPhoneOnlyOutputActive?.() === true) {
+        this.switchToLauncher(inactive, { ...opts, hidden: true });
+        return;
+      }
       this.switchToLauncher(inactive, opts);
     } else {
+      if (!opts?.hidden && this.appState.isPhoneOnlyOutputActive?.() === true) {
+        this.switchToOverlay(inactive, { ...opts, hidden: true });
+        // Keep overlayHeldHidden strictly for notepad meetings (planNotesClosed).
+        this.overlayHeldHidden = false;
+        return;
+      }
       this.switchToOverlay(inactive, opts);
     }
   }

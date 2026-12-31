@@ -153,4 +153,15 @@ describe('mergePhoneMirrorStatus — full snapshots keep the previous contract',
     assert.equal(mergePhoneMirrorStatus(prev, null), prev);
     assert.equal(mergePhoneMirrorStatus(prev, undefined), prev);
   });
+
+  test('phoneOnlyOutput updates from both launcher subsets and full snapshots', () => {
+    const prev = full({ phoneOnlyOutput: false });
+    const partialNext = mergePhoneMirrorStatus(prev, launcherSubset({ phoneOnlyOutput: true }));
+    assert.equal(partialNext.phoneOnlyOutput, true);
+    assert.equal(partialNext.port, 4123);
+
+    const fullNext = full({ phoneOnlyOutput: true });
+    assert.equal(mergePhoneMirrorStatus(prev, fullNext), fullNext);
+    assert.equal(mergePhoneMirrorStatus(fullNext, full({ phoneOnlyOutput: true })), fullNext);
+  });
 });

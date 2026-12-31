@@ -4590,7 +4590,7 @@ export class AppState {
       const { Notification } = require('electron');
       return Notification.isSupported() ? new Notification(options) : null;
     },
-    blocked: () => nativePromptsBlocked(() => this.isUndetectable) || this.getDisguise() !== 'none',
+    blocked: () => nativePromptsBlocked(() => this.isUndetectable) || this.getDisguise() !== 'none' || this.isPhoneOnlyOutputActive(),
     onKeepListening: () => this.meetingAutoStop.keepGoing(),
   });
 
@@ -10509,6 +10509,34 @@ export class AppState {
     this.phoneVisibility?.request(visible, requestId);
   }
 
+  /** Whether Phone-only output (#878) is currently keeping desktop windows hidden. */
+  public isPhoneOnlyOutputActive(): boolean {
+    try {
+      return PhoneMirrorService.getInstance().isPhoneOnlyOutputActive();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Toggle Phone-only output (#878). Enabling during an active meeting while
+   * Phone Mirror is running hides the overlay right away; the Launcher is left
+   * alone so users toggling in Settings before a meeting keep seeing Settings.
+   */
+  public async setPhoneOnlyOutput(enabled: boolean): Promise<import('./services/PhoneMirrorService').PhoneMirrorInfo> {
+    const svc = PhoneMirrorService.getInstance();
+    const info = await svc.setPhoneOnlyOutput(enabled);
+    if (
+      enabled &&
+      svc.isRunning() &&
+      this.windowHelper.getCurrentWindowMode() === 'overlay' &&
+      this.windowHelper.isVisible()
+    ) {
+      this.hideMainWindow();
+    }
+    return info;
+  }
+
   private revealAfterMirrorHide(show: () => void): void {
     const reveal = presentationMirrorGuard?.noteUserReveal();
     if (!(reveal?.restored && this.windowHelper.isVisible())) show();
@@ -10760,15 +10788,17 @@ export class AppState {
     const screenshotPath = await this.takeScreenshot(false);
     const preview = await this.getImagePreview(screenshotPath);
     guideScreenshotTaken();
-    // Ensure the window is visible so the user can see the response without stealing focus
-    this.showMainWindow(true);
-    // win.focus() can cause macOS to re-activate the app. Re-hide the dock
-    // if we are in undetectable mode.
-    if (process.platform === 'darwin' && this.isUndetectable) {
-      if (app.dock) app.dock.hide();  // app.dock is macOS-only (undefined elsewhere); darwin+isUndetectable gated at 6599
-    } else if (process.platform === 'darwin' && this.hideDockIcon) {
-      // "Hide Dock icon" (#786): the same re-activation can reveal the tile.
-      this.reassertDockPolicy();
+    if (!this.isPhoneOnlyOutputActive()) {
+      // Ensure the window is visible so the user can see the response without stealing focus
+      this.showMainWindow(true);
+      // win.focus() can cause macOS to re-activate the app. Re-hide the dock
+      // if we are in undetectable mode.
+      if (process.platform === 'darwin' && this.isUndetectable) {
+        if (app.dock) app.dock.hide();  // app.dock is macOS-only (undefined elsewhere); darwin+isUndetectable gated at 6599
+      } else if (process.platform === 'darwin' && this.hideDockIcon) {
+        // "Hide Dock icon" (#786): the same re-activation can reveal the tile.
+        this.reassertDockPolicy();
+      }
     }
     const mainWindow = this.getMainWindow();
     this.sendToWindow(mainWindow, 'capture-and-process', {

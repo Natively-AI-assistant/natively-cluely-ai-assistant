@@ -13,11 +13,14 @@ import { sanitizeContextEnvelope } from './browser-context/sanitize';
 import { describeUnreadableFormulas, PAGE_CAPTURE_FALLBACK_CHANNEL } from './pageCaptureFallback';
 import { isPhoneImagePath } from '../utils/phoneImage';
 import { splitGistLine, stripGistTrailer } from '../../src/lib/displayMarkup';
+import { isPhoneOnlyOutputActive as computePhoneOnlyOutputActive } from './phoneOnlyOutput';
 
 export interface PhoneMirrorInfo {
   running: boolean;
   enabled: boolean;
   exposeOnLan: boolean;
+  /** Keep desktop windows hidden while Phone Mirror is running (#878). */
+  phoneOnlyOutput: boolean;
   port: number;
   loopbackUrl: string | null;
   primaryUrl: string | null;
@@ -85,7 +88,9 @@ export type StreamEvent =
   | { type: 'images'; id: string; images: PhoneAttachment[]; createdAt: string }
   // Natively is on screen on the desktop. The phone's Show / Hide button
   // reads it (#667). `replyTo` lists the phone requests this settles.
-  | { type: 'visibility'; visible: boolean; replyTo?: string[] };
+  | { type: 'visibility'; visible: boolean; replyTo?: string[] }
+  // Phone-only output (#878): keep desktop windows hidden while running.
+  | { type: 'phone-only'; enabled: boolean };
 
 /**
  * A desktop screenshot as the phone sees it: an opaque id and a small JPEG/PNG
@@ -127,6 +132,8 @@ export type PhoneCommand =
   | { type: 'screenshot' }
   /** Show or hide Natively on the desktop, as Toggle Visibility does (#667). A state, not a toggle; `id` is answered in a later frame's replyTo. */
   | { type: 'visibility'; visible: boolean; id?: string }
+  /** Toggle Phone-only output (#878): keep desktop windows hidden while Phone Mirror is running. */
+  | { type: 'phone-only'; enabled: boolean }
   /** Take a screenshot or photo off the overlay's tray (the phone names it by id; listeners get its path). */
   | { type: 'detach'; path: string };
 
@@ -297,6 +304,7 @@ export class PhoneMirrorService {
   // reports it; a phone is then sent nothing and keeps its button hidden.
   // Desktop state, not the server's: kept across stop/start.
   private desktopVisible: boolean | null = null;
+  private phoneOnlyOutput = false;
   private shots = new Map<string, PhoneAttachment & { fromPhone: boolean }>();
   private rateBuckets = new Map<string, { count: number; resetAt: number }>();
   private statusListeners = new Set<StatusListener>();
@@ -403,6 +411,37 @@ export class PhoneMirrorService {
 
   isRunning(): boolean {
     return this.server !== null;
+  }
+
+  private readPhoneOnlySetting(): boolean {
+    try {
+      const enabled = !!SettingsManager.getInstance().get('phoneMirrorPhoneOnly');
+      this.phoneOnlyOutput = enabled;
+      return enabled;
+    } catch {
+      return this.phoneOnlyOutput;
+    }
+  }
+
+  isPhoneOnlyOutputEnabled(): boolean {
+    return this.readPhoneOnlySetting();
+  }
+
+  isPhoneOnlyOutputActive(): boolean {
+    return computePhoneOnlyOutputActive({
+      enabled: this.readPhoneOnlySetting(),
+      running: this.isRunning(),
+    });
+  }
+
+  async setPhoneOnlyOutput(value: boolean): Promise<PhoneMirrorInfo> {
+    const next = value === true;
+    this.phoneOnlyOutput = next;
+    SettingsManager.getInstance().set('phoneMirrorPhoneOnly', next);
+    this.broadcast({ type: 'phone-only', enabled: next });
+    const info = await this.snapshot();
+    this.emitStatus(info);
+    return info;
   }
 
   async start(opts?: { exposeOnLan?: boolean; persist?: boolean }): Promise<PhoneMirrorInfo> {
@@ -1489,11 +1528,13 @@ export class PhoneMirrorService {
 
   async snapshot(): Promise<PhoneMirrorInfo> {
     const enabled = !!SettingsManager.getInstance().get('phoneMirrorEnabled');
+    const phoneOnlyOutput = this.readPhoneOnlySetting();
     if (!this.isRunning()) {
       const info: PhoneMirrorInfo = {
         running: false,
         enabled,
         exposeOnLan: this.exposeOnLan,
+        phoneOnlyOutput,
         port: 0,
         loopbackUrl: null,
         primaryUrl: null,
@@ -1533,6 +1574,7 @@ export class PhoneMirrorService {
       running: true,
       enabled,
       exposeOnLan: this.exposeOnLan,
+      phoneOnlyOutput,
       port: this.port,
       loopbackUrl,
       primaryUrl,
@@ -2240,6 +2282,8 @@ export class PhoneMirrorService {
         } else if (c.type === 'visibility' && typeof c.visible === 'boolean') {
           validated = { type: 'visibility', visible: c.visible };
           if (typeof c.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(c.id)) validated.id = c.id;
+        } else if (c.type === 'phone-only' && typeof c.enabled === 'boolean') {
+          validated = { type: 'phone-only', enabled: c.enabled };
         } else if (c.type === 'detach' && typeof c.id === 'string' && /^[0-9a-f-]{36}$/.test(c.id)) {
           // The phone only ever knows ids; the path stays on this side.
           const path = this.shotPath(c.id);
@@ -2293,6 +2337,7 @@ export class PhoneMirrorService {
       if (this.desktopVisible !== null) {
         ws.send(JSON.stringify({ type: 'visibility', visible: this.desktopVisible }));
       }
+      ws.send(JSON.stringify({ type: 'phone-only', enabled: this.readPhoneOnlySetting() }));
     } catch (_) {
       /* client may be gone already */
     }
