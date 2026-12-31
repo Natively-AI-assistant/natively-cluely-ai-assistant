@@ -117,6 +117,26 @@ export class VisionCapabilityStore {
     return this.save();
   }
 
+  /** Copy settings before switching model IDs, then retire the old keys once the switch succeeds. */
+  migrateOverrides(provider: string, baseURL: string, aliases: ReadonlyMap<string, string>, removeAliases: boolean): boolean {
+    if (this.unread) return false;
+    const key = catalogueKey(provider, baseURL);
+    const previous = this.overrides.get(key);
+    if (!previous) return true;
+    const next = { ...previous };
+    for (const [alias, model] of aliases) {
+      if (!Object.hasOwn(previous, alias)) continue;
+      // Keep an explicit Off if both rows had settings.
+      if (previous[alias] === false || !Object.hasOwn(next, model)) next[model] = previous[alias];
+      if (removeAliases) delete next[alias];
+    }
+    if (sameAnswers(previous, next)) return true;
+    this.overrides.set(key, next);
+    if (this.save()) return true;
+    this.overrides.set(key, previous);
+    return false;
+  }
+
   /** Forget a saved test result, so the model is tested afresh. */
   forgetTest(provider: string, baseURL: string, wireModel: string): void {
     const key = catalogueKey(provider, baseURL);
