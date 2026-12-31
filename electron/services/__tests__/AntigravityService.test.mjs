@@ -323,13 +323,17 @@ test('Antigravity parses the real 2026-12-13 catalogue shape: enum `model` field
     'claude-sonnet-5-5-disabled': { displayName: 'Claude Sonnet 5.5', model: 'MODEL_PLACEHOLDER_M539', disabled: true },
   } };
   // gemini-2.5-flash is labelled "Flash Lite" and was already dropped for that.
-  // Tiered routing IDs and unnamed aliases do not supply picker labels.
+  // The unnamed 3.8 Flash (named by tieredModelIds.flash) and Gemini 4 entries
+  // are the only rows for those models here, so they are listed under generated
+  // names; disabled Claude is not.
   assert.deepEqual(mod.parseAntigravityModels(catalog), [
     { id: 'gemini-3-flash', label: 'Gemini 3 Flash' },
+    { id: 'gemini-3.8-flash-tiered', label: 'Gemini 3.8 Flash' },
+    { id: 'gemini-4-hydrogen-sonar', label: 'Gemini 4 Hydrogen Sonar' },
   ]);
   // Nano Banana is an image generator: hidden even when the catalogue does not list it as one.
   assert.deepEqual(mod.parseAntigravityModels({ models: { 'gemini-nano-banana-4': { displayName: 'Nano Banana 4', ...q } } }), []);
-  // An unnamed entry stays hidden regardless of the ID's generation or family.
+  // An unnamed effort ID, and an older entry nothing points at, stay hidden.
   assert.deepEqual(mod.parseAntigravityModels({ models: {
     'gemini-3.8-flash-tiered': { ...q },
     'gemini-4-helium-high': { ...q },
@@ -443,6 +447,53 @@ test('Antigravity lists and sends the advertised Helium and Hydrogen efforts', a
     cleanupService(service, oldGetter);
     globalThis.fetch = oldFetch;
   }
+});
+
+test('Antigravity moves picks saved by 3.3.3 to the Low row once Google groups the family', async () => {
+  const mod = await loadService();
+  const levels = ['low', 'high'].map(thinkingSuffix => ({ thinkingSuffix }));
+  const catalog = {
+    tieredModelIds: { flash: ['gemini-3.8-flash-tiered'] },
+    groupedModels: {
+      'gemini-4-hydrogen': { displayName: 'Gemini Hydrogen', supportedThinkingLevels: levels },
+      'gemini-4-hydrogen-mini': { displayName: 'Gemini Hydrogen Mini', supportedThinkingLevels: levels },
+    },
+    models: {
+      'gemini-4-hydrogen-low': {}, 'gemini-4-hydrogen-high': {}, 'gemini-4-hydrogen-sonar': {},
+      'gemini-4-hydrogen-mini-low': {}, 'gemini-4-hydrogen-mini-high': {}, 'gemini-3.8-flash-tiered': {},
+    },
+  };
+  const { service, oldGetter } = prepareService(mod, storageWith(validTokens()));
+  let pickerAliases;
+  const read = (_models, aliases) => { pickerAliases = aliases; };
+  service.on('models-changed', read);
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => jsonResponse(catalog);
+  try {
+    // 3.8 Flash has no group, so its own row stays; every group keeps its rows.
+    assert.deepEqual((await service.getModels(true)).map(({ label }) => label), [
+      'Gemini 3.8 Flash', 'Gemini Hydrogen (Low)', 'Gemini Hydrogen (High)',
+      'Gemini Hydrogen Mini (Low)', 'Gemini Hydrogen Mini (High)',
+    ]);
+    assert.deepEqual(pickerAliases, new Map([['gemini-4-hydrogen-sonar', 'gemini-4-hydrogen-low']]));
+    catalog.groupedModels['gemini-3.8-flash'] = { displayName: 'Gemini 3.8 Flash', supportedThinkingLevels: levels };
+    Object.assign(catalog.models, { 'gemini-3.8-flash-low': {}, 'gemini-3.8-flash-high': {} });
+    assert.ok(!(await service.getModels(true)).some(({ id }) => id === 'gemini-3.8-flash-tiered'));
+    assert.equal(pickerAliases.get('gemini-3.8-flash-tiered'), 'gemini-3.8-flash-low');
+  } finally {
+    service.off('models-changed', read);
+    cleanupService(service, oldGetter);
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('Antigravity leaves room for the answer when a higher effort is picked', async () => {
+  const mod = await loadService();
+  const cap = (model, maxOutputTokens = 4000) => mod.buildAntigravityRequestPayload({ projectId: 'p', model, userPrompt: 'q', maxOutputTokens })
+    .request.generationConfig.maxOutputTokens;
+  for (const model of ['gemini-3-flash', 'gemini-helium-low', 'gemini-helium-minimal', 'claude-opus-5-5-high']) assert.equal(cap(model), 4000, model);
+  for (const effort of ['medium', 'high', 'xhigh']) assert.equal(cap(`gemini-helium-${effort}`), 32_768, effort);
+  assert.equal(cap('gemini-helium-high', 60_000), 60_000);
 });
 
 test('Antigravity uses provider display metadata for unrecognized IDs', async () => {

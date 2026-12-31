@@ -201,6 +201,15 @@ function readAntigravityPicker(value: unknown) {
       if (Object.hasOwn(models, alias) && !selectable.has(alias)) pickerAliases.set(alias, id);
     }
   }
+  // 3.3.2 and 3.3.3 listed a family's unnamed entry (gemini-4-hydrogen-sonar,
+  // gemini-3.8-flash-tiered) and sent it at low effort. Once the family is
+  // grouped, a saved pick of that entry moves to the family's Low row.
+  const families = [...new Set(Array.from(variants.values(), ({ family }) => family))].sort((a, b) => b.length - a.length);
+  for (const [id, raw] of Object.entries(models)) {
+    if (variants.has(id) || pickerAliases.has(id) || selectable.has(id) || catalogRecord(raw).displayName) continue;
+    const low = `${families.find(family => id.startsWith(`${family}-`))}-low`;
+    if (variants.has(low)) pickerAliases.set(id, low);
+  }
   return { models, variants, pickerAliases };
 }
 
@@ -438,6 +447,11 @@ export function buildAntigravityRequestPayload(input: {
     generationConfig.thinkingConfig = wireModel.startsWith('gemini-2.5')
       ? { thinkingBudget: 0 }
       : { thinkingLevel: selectedEffort ?? (supportsMinimalThinking(wireModel) ? 'minimal' : 'low') };
+    // Thinking counts toward maxOutputTokens, and a reply that runs out while
+    // still thinking comes back cut or empty. Google asks for at least 32,768.
+    if (selectedEffort && !/^(?:minimal|low)$/.test(selectedEffort)) {
+      generationConfig.maxOutputTokens = Math.max(generationConfig.maxOutputTokens as number, 32_768);
+    }
   }
 
   return {
@@ -465,6 +479,22 @@ function parseAntigravityModelList(value: unknown) {
   const imageModels = new Set<string>();
   const imageIds = catalogRecord(value).imageGenerationModelIds;
   if (Array.isArray(imageIds)) for (const id of imageIds) if (typeof id === 'string') imageModels.add(id);
+  // Google sends some models only as an unnamed entry (gemini-3.8-flash-tiered,
+  // gemini-4-hydrogen-sonar; live catalogue 2026-12-13). One that tieredModelIds
+  // point at, or Gemini 4 and newer, is listed under a generated name unless the
+  // same model has a named or grouped entry.
+  const tiers = catalogRecord(catalogRecord(value).tieredModelIds);
+  const pointedAt = new Set<unknown>([tiers.flash, tiers.pro].flatMap(ids => Array.isArray(ids) ? ids : []));
+  const named = [
+    ...Object.keys(models).filter(id => catalogRecord(models[id]).displayName),
+    ...Array.from(variants.values(), ({ family }) => family),
+  ];
+  const unnamedLabel = (id: string): string => {
+    if (EFFORT_SUFFIX.test(id) || !(pointedAt.has(id) || /^gemini-(?:[4-9]|\d{2,})(?:[.-]|$)/.test(id))) return '';
+    const family = id.replace(/-tiered$/, '');
+    if (named.some(other => other === family || other.startsWith(`${family}-`) || family.startsWith(`${other}-`))) return '';
+    return family.split('-').filter(Boolean).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+  };
   const result: AntigravityModel[] = [];
   for (const id of new Set([...Object.keys(models), ...variants.keys()])) {
     if (pickerAliases.has(id)) continue;
@@ -475,7 +505,7 @@ function parseAntigravityModelList(value: unknown) {
     // display metadata, and keep the original keys for requests.
     const label = variant?.name
       ? `${variant.name} (${variant.effort})`
-      : typeof entry.displayName === 'string' ? entry.displayName.trim() : '';
+      : (typeof entry.displayName === 'string' && entry.displayName.trim()) || unnamedLabel(id);
     const quota = catalogRecord(item.quotaInfo).remainingFraction;
     if (!label || item.isInternal === true || !id || id.startsWith('gemini-3.5-flash')) continue;
     // The live catalogue (2026-12-13) lists claude-*-disabled entries with

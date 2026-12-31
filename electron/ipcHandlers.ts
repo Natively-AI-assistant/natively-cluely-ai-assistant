@@ -17656,10 +17656,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     void refreshRuntimeDefaultIfUnavailable();
   }, (_models, pickerAliases) => {
     antigravityAliasesAwaitingMigration = pickerAliases;
-    if (pickerAliases?.size) {
+    // getModels() emits this event: an error here would fail the model list itself.
+    if (pickerAliases?.size) try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
-      const selectionAliases = new Map(Array.from(pickerAliases, ([alias, model]) => [
+      const selectionAliases = new Map<string, string>(Array.from(pickerAliases, ([alias, model]) => [
         `antigravity:${alias}`, `antigravity:${model}`,
       ] as const));
       const vision = getVisionCapabilityStore();
@@ -17677,6 +17678,8 @@ export function initializeIpcHandlers(appState: AppState): void {
         vision.migrateOverrides('antigravity', '', selectionAliases, true);
         antigravityAliasesAwaitingMigration = undefined;
       }
+    } catch (error: any) {
+      console.warn('[IPC] Antigravity saved model migration failed:', error?.message || error);
     }
     broadcastCredentialsChanged();
   });
