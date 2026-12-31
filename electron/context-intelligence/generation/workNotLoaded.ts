@@ -62,7 +62,7 @@ export function workNotLoaded(input: {
     && Math.max(sources(false), input.profilePostingCount ?? 0) >= (input.profileSourceCount ?? 0);
 }
 
-const DID = 'build|make|do|work|use|lead|manage|run|ship|deploy|write|design|develop|deliver|launch|fix|solve|improve|create|handle|deal|achieve|learn|implement|maintain|migrate|own|test|measure|choose|decide|debug|scale|monitor|set up|contribute|organi[sz]e|train|sell';
+const DID = 'build|make|do|work|use|lead|manage|run|ship|deploy|write|design|develop|deliver|launch|fix|solve|improve|create|handle|deal|achieve|learn|implement|maintain|migrate|own|test|measure|choose|decide|debug|scale|monitor|set up|contribute|organi[sz]e|train|sell|notice|diagnose|prevent|track|find (?:it|that|the (?:bugs?|cause|root cause|problem|issue|error|mistake|fault|leak))\\b(?! out)';
 const DONE = 'built|made|done|worked|used|led|managed|run|shipped|deployed|written|designed|developed|delivered|launched|fixed|solved|improved|created|handled|dealt|achieved|learn(?:ed|t)|implemented|maintained|migrated|owned|tested|debugged|scaled|organi[sz]ed|trained|sold';
 /** "Tell me about a project", "what did you build", "which databases have you worked with", "your last project". */
 const PAST_WORK_RE = new RegExp([

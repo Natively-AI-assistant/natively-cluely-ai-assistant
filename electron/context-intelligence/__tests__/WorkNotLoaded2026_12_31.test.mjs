@@ -46,7 +46,7 @@ describe('nothing about the user\'s work is loaded', () => {
         assert.doesNotMatch(u, /job posting above/i, 'no posting is loaded');
       });
     }
-    for (const q of ['Tell me about a project you are proud of.', 'What did you build in your last role?', 'What was the hardest bug you ever fixed?', 'Give me an example of a conflict you solved.', 'How did you make the export faster?', 'Walk me through your last project.']) {
+    for (const q of ['Tell me about a project you are proud of.', 'What did you build in your last role?', 'What was the hardest bug you ever fixed?', 'Give me an example of a conflict you solved.', 'How did you make the export faster?', 'Walk me through your last project.', 'How did you find it?', 'How did you track the bug down?', 'What did you notice first?']) {
       test(`${mode}: past work, ${q}`, () => assert.match(compose(q, { mode }), PAST));
     }
     for (const q of ['Which databases have you worked with?', 'What languages have you used?', 'What is your strongest language?', 'What tools do you use for monitoring?', 'Which framework are you most comfortable with?', "What's your tech stack?"]) {
@@ -104,7 +104,7 @@ describe('something about the user is there: nothing changes', () => {
 describe('other questions are left alone', () => {
   const same = (q, opts) => test(`${opts.mode ?? 'technical-interview'}: ${q}`, () => assert.doesNotMatch(compose(q, opts), ANY));
   for (const mode of BOTH) {
-    for (const q of ['What is Terraform used for?', 'How would you scale a slow database?', 'Tell me about yourself.', 'Walk me through your background.', 'Why did you leave your last job?', 'What are your salary expectations?', 'How have you been?', 'How did you hear about us?', 'What did you do at the weekend?', 'Do you know Maria from the platform team?', 'Can you tell me what Redis is?', 'Can you explain how Kafka works?', 'Can you start on Monday?', 'Are you comfortable with relocating?']) same(q, { mode });
+    for (const q of ['What is Terraform used for?', 'How would you scale a slow database?', 'Tell me about yourself.', 'Walk me through your background.', 'Why did you leave your last job?', 'What are your salary expectations?', 'How have you been?', 'How did you find us?', 'How did you find out about this job?', 'How did you find the office?', 'How did you hear about us?', 'What did you do at the weekend?', 'Do you know Maria from the platform team?', 'Can you tell me what Redis is?', 'Can you explain how Kafka works?', 'Can you start on Monday?', 'Are you comfortable with relocating?']) same(q, { mode });
   }
   for (const q of ['Can you use a hash map here?', 'Can you use Python for this?', 'Could you use recursion instead?', 'Can you write a function that finds duplicates in a list?', 'Can you sort this in place?']) same(q, {});
   same('Have you worked nights?', { mode: 'looking-for-work' });
