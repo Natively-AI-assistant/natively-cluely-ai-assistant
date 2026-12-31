@@ -647,9 +647,6 @@ While Natively is **free for personal, educational, research, and non-commercial
 | :------ | :----------- |
 | **Less memory in meetings** | On-device search and speech models leave the memory when nobody uses them, and windows you cannot see give theirs back. About 880 MB in a meeting instead of 1,000 on our test Mac. New in v3.3.5. |
 | **Quicker, cheaper answers with your own key** | The connection to your AI provider stays open between questions, and more of each prompt is reused, so the same question costs less. New in v3.3.5. |
-| **Less than half the size** | About 720 MB installed instead of 1.9 GB on a Mac, and about 870 MB instead of 2.9 GB on Windows. New in v3.3.4. |
-| **Smooth from the first start** | The home screen and the popups come in without standing still, also the first time they open on a new computer. New in v3.3.4. |
-| **"I have a key"** | The card at the end of the free trial has a place for a key you already have. New in v3.3.4. |
 | **Sharper Auto Answer model** | The on-device model that decides which questions are meant for you was retrained on about 2,400 more shared meetings, and catches 84% of the real questions in our tests, up from 75%. It decides before Auto Answer starts writing, so an answer never starts from half a question. In **Settings → Intelligence**. New in v3.3.3. |
 | **Earlier answers stay** | Ask a new question in the overlay, typed or spoken, while one is still being answered, and both answers keep going. New in v3.3.3. |
 | **Text size** | Make answers, code and the transcript larger or smaller, from 12 to 20 px, in **Settings → Overlay**. An open overlay follows at once. New in v3.3.3. |
@@ -682,10 +679,6 @@ While Natively is **free for personal, educational, research, and non-commercial
 #### Fixed
 
 - **Crash on macOS 13.** Natively no longer closes in a meeting when macOS stops the system audio without giving a reason. New in v3.3.5.
-- **Overlay crash.** The window no longer crashes when an answer appears while text is selected or the cursor is in the question box. New in v3.3.4.
-- **Starting on Windows** when other software had changed the permissions of the install folder: Natively repairs them and starts. New in v3.3.4.
-- **Live text** is back about a second after a lost connection returns, and what was said meanwhile is kept. New in v3.3.4.
-- **Meetings** no longer end early when the browser tab that opened Zoom or Teams is closed. New in v3.3.4.
 - **macOS 14.4.1.** Natively no longer closes every time a meeting starts.
 - **Starting on Windows.** Opening Natively again while it was still starting could end it with no window. It now starts normally.
 - **Undetectable on Windows.** Switching back to Detectable no longer leaves a blank white window (#847).
