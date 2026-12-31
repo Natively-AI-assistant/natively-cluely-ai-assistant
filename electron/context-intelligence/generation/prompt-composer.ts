@@ -46,6 +46,7 @@ import { typedPrivatelyNote } from './typedPrivately';
 import { withDateSums } from './dateSums';
 import { withoutUnsaidCommitments, withSpokenAnswers } from './unsaidCommitments';
 import { canDoNote } from './canDoAsked';
+import { workNotLoaded, workNotLoadedNote } from './workNotLoaded';
 import { writeUpNextStepsNote } from './writeUpNextSteps';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
@@ -229,6 +230,8 @@ export interface ComposeInput {
    * distinguishes (2026-07-31).
    */
   profileSourceCount?: number;
+  /** How many of those are job postings: the employer's words, never the user's record. Omitted when unknown. */
+  profilePostingCount?: number;
   /**
    * False when this build has no Profile Intelligence at all (the
    * source-available build, premium absent — F-ACC-14, 2026-11-13). The
@@ -3688,6 +3691,13 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   // Not when the record settles it or the question is put to somebody else by name.
   const addressee = input.heardQuestion ? namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) : '';
   const canDo = canDoNote({ question: d.resolvedQuestion, modeId: policy.id, heard: Boolean(input.heardQuestion), covered: Boolean(toolVerdict) || Boolean(addressee) || commitmentNotice === PERSONAL_LIFE_NOTICE });
+  // Interview modes with no resume or other word about the user's work loaded (workNotLoaded.ts): one line in place of the
+  // general note on experience, which then named a job posting as their record or was not followed.
+  const noRecord = workNotLoadedNote({
+    question: d.resolvedQuestion, modeId: policy.id, heard: Boolean(input.heardQuestion), evidence, covered: Boolean(canDo) || Boolean(addressee),
+    notLoaded: workNotLoaded({ evidence, attachedSourceCount: input.attachedSourceCount, profileSourceCount: input.profileSourceCount,
+      profilePostingCount: input.profilePostingCount, ownWords: hasOwnWords || Boolean(input.codeRepos?.trim()) }),
+  });
   const ownSection = canDo ? '' : ownAnswerShapeSection(ownShapeInput);
   const ownDecided = canDo ? [] : ownAnswerDecidedForTurn(ownShapeInput);
   // A marker written for the other side must not be turned on the user: a typed question about their own notes is answered to them.
@@ -3869,7 +3879,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       : '',
     push('today', ((today: string): string => (today ? today + withDateSums(dateDistancesNote(input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')), input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')) : ''))(todayNotice(input.now ?? new Date(), d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock))),
     push('evidence_story', toolVerdict ? '' : evidenceStoryGuard(d, Boolean(packed.evidenceBlock), hasOwnWords, policy.id, Boolean(input.heardQuestion))),
-    push('personal_commitment', toolVerdict || canDo ? '' : commitmentNotice),
+    push('personal_commitment', toolVerdict || canDo || noRecord ? '' : commitmentNotice),
     push('calculation', calculationNotice(d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock)),
     push('refinement', refinementNotice(d.resolvedQuestion, input.conversationSummary, input.heardQuestion === true)),
     // A question the code read as "only the user knows" (ownAnswerShape.ts) carries that reading here, in place of the
@@ -3897,7 +3907,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       + (toolVerdict ? '' : spokenLanguageNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, record: recordEvidence, wholeRecord,
         conversation: `${input.conversationSummary ?? ''}\n${packed.evidenceBlock}` })) + addressee + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial })
       // The user's own life in General (ownLifeAsked.ts). Last under the question: it says what to write in place of a guess.
-      + canDo + ownLifeNote({ question: d.resolvedQuestion, modeId: policy.id, heard: true, conversation: input.conversationSummary, covered: Boolean(canDo) || Boolean(toolVerdict) || commitmentNotice === PERSONAL_LIFE_NOTICE
+      + canDo + noRecord + ownLifeNote({ question: d.resolvedQuestion, modeId: policy.id, heard: true, conversation: input.conversationSummary, covered: Boolean(canDo) || Boolean(toolVerdict) || commitmentNotice === PERSONAL_LIFE_NOTICE
         || PRESENCE_ASK_RE.test(String(d.resolvedQuestion ?? '')) || Boolean(smallTalkNote({ question: String(d.resolvedQuestion ?? ''), heard: true })) }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary, userName: input.userName })) + (input.askedByApp || input.questionSpokenByUser ? '' : writeUpNextStepsNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech })) + (input.askedByApp || input.questionSpokenByUser ? '' : typedPrivatelyNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, aboutTheMeeting: asksOwnPastSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',

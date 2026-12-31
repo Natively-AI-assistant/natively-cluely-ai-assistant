@@ -297,6 +297,11 @@ function isJobPosting(attrs: string, text: string): boolean {
     || (NOTES_SOURCE_RE.test(attrs) && (POSTING_NAME_RE.test(attrs) || POSTING_TEXT_RE.test(text)) && !FIRST_PERSON_RE.test(text));
 }
 
+/** The same for an evidence item before it is written into the prompt. */
+export function isJobPostingItem(item: { sourceType?: string; documentTitle?: string; content?: string }): boolean {
+  return isJobPosting(`source_type="${item.sourceType ?? ''}" source_name="${item.documentTitle ?? ''}"`, String(item.content ?? ''));
+}
+
 /** The files the user wrote, without a posting that was loaded as one of them. */
 function ownNotesWithoutPostings(evidenceBlock: string): string {
   let notes = '';
