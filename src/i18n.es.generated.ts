@@ -247,7 +247,7 @@ export const ES_GENERATED: Record<string, string> = {
     "Decrease your visual footprint to near-zero. Navigate to the General Settings overlay and dynamically drag the Opacity Slider down to make the interface completely translucent against your underlying native applications.": "Decrease your visual footprint to near-zero. Navigate to the General Settings overlay and dynamically drag the Opacity Slider down to make the interface completely translucent against your underlying native applications.",
     "Default": "Predeterminado",
     "Default Microphone": "Default Microphone",
-    "Default Speakers": "Default Speakers",
+    "Default Speakers": "Altavoces predeterminados",
     "Default overlay appearance": "Default overlay appearance",
     "Define Note Section Templates per mode for capture format": "Define Note Section Templates per mode for capture format",
     "Delete": "Eliminar",

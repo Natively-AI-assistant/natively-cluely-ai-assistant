@@ -140,7 +140,7 @@ function rig({ provider = 'deepgram', recovering = true, withoutAudio = false } 
     googleSTT: client(), googleSTT_User: client(),
     meetingAudio: { captureFailed() {} },
     sendAudioCaptureFailed: (p) => told.push(p), sendSystemAudioPermissionDenied() {}, broadcastDeviceSelection() {}, broadcast() {},
-    wireMicCapture() {}, wireSystemCapture() {}, followedInputDeviceId: (id) => id, releaseOrphanedRebuild() {},
+    wireMicCapture() {}, wireSystemCapture() {}, followedInputDeviceId: (id) => id, connectedOutputDeviceId: async (id) => id, releaseOrphanedRebuild() {},
     setMeetingWithoutAudio(v) { this._meetingWithoutAudio = v; }, meetingHearsNow() {},
     createSTTProvider: client,
     async reconfigureAudio() { this.microphoneCapture = new Capture('mic'); this.systemAudioCapture = new Capture('system'); },

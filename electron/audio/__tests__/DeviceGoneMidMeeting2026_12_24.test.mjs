@@ -19,6 +19,7 @@ import Module, { createRequire } from 'node:module';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { methodBody, readSource, repoRoot } from '../../utils/__tests__/_sourceSlices.mjs';
+import { isOutputDeviceGone } from '../audioDeviceSelection.mjs';
 
 const require = createRequire(import.meta.url);
 const { transformSync } = require('esbuild');
@@ -210,7 +211,7 @@ function speakers({ platform = 'darwin', picked = 'headset-uid', bound = picked,
   }
   const rig = { made, outputs: [...outputs], defaultOut: 'speakers-uid', lists: 0, told: 0 };
   const app = appState(['startDefaultOutputWatcher', 'noteWhereItPlays', 'pickedOutputIsGone', 'handleDefaultOutputChanged'], {
-    console: quiet, SystemAudioCapture: Capture, process: { platform },
+    console: quiet, SystemAudioCapture: Capture, process: { platform }, isOutputDeviceGone,
     loadNativeModule: () => ({ getDefaultOutputDeviceId: () => rig.defaultOut }),
     AudioDevices: { getOutputDevices: () => { rig.lists++; return rig.outputs.map((id) => ({ id, name: id })); } },
     systemAudioForceSck: () => false,

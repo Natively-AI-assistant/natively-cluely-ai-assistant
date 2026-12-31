@@ -51,7 +51,7 @@ function meeting(platform, { ambient, providerAtStart = 'natively', micFails = f
     }),
     transcriptionPause: { isPaused: () => paused },
     meetingAudio: { captureFailed() {} },
-    followedInputDeviceId: (id) => id,
+    followedInputDeviceId: (id) => id, connectedOutputDeviceId: async (id) => id,
     sendAudioCaptureFailed() {}, sendToMeetingSurfaces() {}, releaseOrphanedRebuild() {},
     async reconfigureAudio() { app.microphoneCapture = capture(micFails); app.systemAudioCapture = capture(micFails); },
     async setupSystemAudioPipeline() { app.googleSTT = capture(); app.googleSTT_User = capture(); },
