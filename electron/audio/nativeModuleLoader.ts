@@ -80,7 +80,7 @@ export interface NativeModule {
   // must be exactly one monitor. Null when it is not, when the copy fails or is
   // black, and always on macOS. Optional: a binary without it means
   // desktopCapturer, as before.
-  grabMonitor?: (x: number, y: number, width: number, height: number) => Promise<Buffer | null>;
+  grabMonitor?: (x: number, y: number, width: number, height: number) => Promise<{ width: number; height: number; bgra: Buffer } | null>;
   // Who speaks in a desktop call (native-module/src/call_tree.rs): the app's
   // windows as flattened accessibility trees, read on a worker thread. macOS
   // AX (needs Accessibility; `trusted: false` without it, never a prompt),

@@ -20,10 +20,12 @@ const image = (width, height, from) => ({
   from, getSize: () => ({ width, height }), isEmpty: () => width === 0,
   resize: (to) => image(to.width, to.height, from),
 });
-// The second screen has 150 %, and its place in physical pixels is not its place in points.
+// The second screen has 150 %, and its place in physical pixels is not its place in points. It has 2560 x 1440
+// pixels: Electron rounds up to whole points and back (Chromium's ScaleToEnclosingRect), and asks for 2561.
 const LEFT = { id: 11, scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } };
 const RIGHT = { id: 22, scaleFactor: 1.5, bounds: { x: 1920, y: 0, width: 1707, height: 960 } };
-const PHYSICAL = new Map([[LEFT.bounds, { x: 0, y: 0, width: 1920, height: 1080 }], [RIGHT.bounds, { x: 1920, y: 0, width: 2560, height: 1440 }]]);
+const PHYSICAL = new Map([[LEFT.bounds, { x: 0, y: 0, width: 1920, height: 1080 }], [RIGHT.bounds, { x: 1920, y: 0, width: 2561, height: 1440 }]]);
+const OWN_SIZE = { 0: { width: 1920, height: 1080 }, 1920: { width: 2560, height: 1440 } };
 const FROM_ELECTRON = [{ id: 'screen:0:0', name: 'Entire screen', display_id: '11', thumbnail: image(1920, 1080, 'electron') }];
 
 let grabbed, asked, native, load, compiled, pngOf;
@@ -45,12 +47,13 @@ before(() => {
 after(() => { Module._load = load; });
 beforeEach(() => {
   grabbed = []; asked = [];
-  native = { grabMonitor: async (...rect) => { grabbed.push(rect); return `picture ${grabbed.length}`; } };
+  native = { grabMonitor: async (...rect) => { grabbed.push(rect); return { ...OWN_SIZE[rect[0]], bgra: `picture ${grabbed.length}` }; } };
 });
 
 test('Windows: each screen is copied from its own place, and carries its own number', async () => {
   const sources = await getScreenSources([LEFT, RIGHT], { width: 2560, height: 1440 }, 'win32');
-  assert.deepEqual(grabbed, [[0, 0, 1920, 1080], [1920, 0, 2560, 1440]]);
+  assert.deepEqual(grabbed, [[0, 0, 1920, 1080], [1920, 0, 2561, 1440]]);
+  assert.deepEqual(sources.map((s) => s.thumbnail.getSize()), [{ width: 1920, height: 1080 }, { width: 2560, height: 1440 }], 'the size the monitor has, not the one asked for');
   assert.deepEqual(sources.map((s) => [s.display_id, s.thumbnail.from]), [['11', 'picture 1'], ['22', 'picture 2']]);
   assert.equal(asked.length, 0);
 });
@@ -63,7 +66,7 @@ test('Windows: the picture has the size desktopCapturer would give, and is never
 });
 
 for (const [why, module] of [
-  ['one screen gives nothing', { grabMonitor: async (x) => (x === 0 ? 'picture' : null) }],
+  ['one screen gives nothing', { grabMonitor: async (x) => (x === 0 ? { ...OWN_SIZE[0], bgra: 'picture' } : null) }],
   ['the copy fails', { grabMonitor: async () => { throw new Error('no'); } }],
   ['the native module is an older one', {}],
   ['there is no native module', null],

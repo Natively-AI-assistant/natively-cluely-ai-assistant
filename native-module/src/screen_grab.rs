@@ -7,8 +7,8 @@
 //! 20 ms, here on a worker thread. Windows kept out of screen capture
 //! (WDA_EXCLUDEFROMCAPTURE) are missing from it in the same way.
 //!
-//! Null, and the caller goes on with desktopCapturer: the rectangle is not
-//! exactly one monitor, the copy fails (locked screen), or it is black all over
+//! Null, and the caller goes on with desktopCapturer: no monitor of about that
+//! size starts there, the copy fails (locked screen), or it is black all over
 //! (an exclusive full-screen game). macOS and Linux always answer null.
 
 use napi::bindgen_prelude::{AsyncTask, Buffer};
@@ -18,13 +18,26 @@ use napi_derive::napi;
 /// Larger than any monitor (16K x 16K), so that a wrong size cannot ask for gigabytes.
 const MAX_EDGE: i32 = 16_384;
 
+/// Electron knows a monitor in whole points, rounded up, and so asks for a few
+/// pixels too many: 2561 x 1601 for a 2560 x 1600 one at 150 %.
+const ROUNDED_UP: i32 = 16;
+
+/// One monitor's picture, in the monitor's own size.
+#[napi(object)]
+pub struct MonitorPicture {
+    pub width: i32,
+    pub height: i32,
+    /// Blue, green, red, 255; rows from the top.
+    pub bgra: Buffer,
+}
+
 pub struct GrabMonitorTask {
     rect: (i32, i32, i32, i32),
 }
 
 impl Task for GrabMonitorTask {
-    type Output = Option<Vec<u8>>;
-    type JsValue = Option<Buffer>;
+    type Output = Option<(i32, i32, Vec<u8>)>;
+    type JsValue = Option<MonitorPicture>;
 
     fn compute(&mut self) -> napi::Result<Self::Output> {
         let (x, y, width, height) = self.rect;
@@ -33,18 +46,26 @@ impl Task for GrabMonitorTask {
         }
         // No catch_unwind around compute() in napi: a panic would end the app.
         let picture = std::panic::catch_unwind(|| imp::grab(x, y, width, height)).unwrap_or(None);
-        Ok(picture.and_then(opaque_unless_black))
+        Ok(picture.and_then(|(width, height, bgra)| Some((width, height, opaque_unless_black(bgra)?))))
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> napi::Result<Self::JsValue> {
-        Ok(output.map(Buffer::from))
+        Ok(output.map(|(width, height, bgra)| MonitorPicture { width, height, bgra: bgra.into() }))
     }
 }
 
-/// The monitor at this place, in physical pixels: BGRA, rows from the top.
-#[napi(ts_return_type = "Promise<Buffer | null>")]
+/// The monitor that starts at this place, in physical pixels.
+#[napi(ts_return_type = "Promise<MonitorPicture | null>")]
 pub fn grab_monitor(x: i32, y: i32, width: i32, height: i32) -> AsyncTask<GrabMonitorTask> {
     AsyncTask::new(GrabMonitorTask { rect: (x, y, width, height) })
+}
+
+/// The size of the monitor that starts at x, y, if it is the one asked for. `monitors`: left, top, width, height.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn size_there(monitors: &[(i32, i32, i32, i32)], x: i32, y: i32, width: i32, height: i32) -> Option<(i32, i32)> {
+    let (_, _, w, h) = *monitors.iter().find(|m| (m.0, m.1) == (x, y))?;
+    let near = |asked: i32, is: i32| is > 0 && (0..=ROUNDED_UP).contains(&(asked - is));
+    (near(width, w) && near(height, h)).then_some((w, h))
 }
 
 /// GDI leaves the fourth byte at 0, which would be a transparent picture.
@@ -67,24 +88,25 @@ mod imp {
     };
 
     unsafe extern "system" fn note(_: HMONITOR, _: HDC, rect: *mut RECT, out: LPARAM) -> BOOL {
-        // SAFETY: `out` is the Vec of is_one_monitor, alive for the whole enumeration.
-        (*(out.0 as *mut Vec<RECT>)).push(*rect);
+        // SAFETY: `out` is the Vec of monitors(), alive for the whole enumeration.
+        let r = *rect;
+        (*(out.0 as *mut Vec<Monitor>)).push((r.left, r.top, r.right - r.left, r.bottom - r.top));
         TRUE
     }
 
-    fn is_one_monitor(x: i32, y: i32, width: i32, height: i32) -> bool {
-        let mut monitors: Vec<RECT> = Vec::new();
+    type Monitor = (i32, i32, i32, i32);
+
+    pub fn monitors() -> Vec<Monitor> {
+        let mut found: Vec<Monitor> = Vec::new();
         // SAFETY: the callback only runs inside this call.
         unsafe {
-            let _ = EnumDisplayMonitors(None, None, Some(note), LPARAM(&mut monitors as *mut Vec<RECT> as isize));
+            let _ = EnumDisplayMonitors(None, None, Some(note), LPARAM(&mut found as *mut Vec<Monitor> as isize));
         }
-        monitors.iter().any(|m| m.left == x && m.top == y && m.right - m.left == width && m.bottom - m.top == height)
+        found
     }
 
-    pub fn grab(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
-        if !is_one_monitor(x, y, width, height) {
-            return None;
-        }
+    pub fn grab(x: i32, y: i32, width: i32, height: i32) -> Option<(i32, i32, Vec<u8>)> {
+        let (width, height) = super::size_there(&monitors(), x, y, width, height)?;
         // SAFETY: every handle made here is released on every way out; `bits` belongs to
         // the bitmap and is read before that is deleted.
         unsafe {
@@ -120,21 +142,40 @@ mod imp {
             }
             let _ = DeleteDC(memory);
             ReleaseDC(None, screen);
-            picture
+            picture.map(|bgra| (width, height, bgra))
         }
     }
 }
 
 #[cfg(not(target_os = "windows"))]
 mod imp {
-    pub fn grab(_x: i32, _y: i32, _width: i32, _height: i32) -> Option<Vec<u8>> {
+    pub fn grab(_x: i32, _y: i32, _width: i32, _height: i32) -> Option<(i32, i32, Vec<u8>)> {
         None
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::opaque_unless_black;
+    use super::{opaque_unless_black, size_there};
+
+    /// What Electron asks for on a 2560 x 1600 laptop at 150 % and on two more screens beside it.
+    #[test]
+    fn a_monitor_is_found_though_its_points_were_rounded_up() {
+        let monitors = [(0, 0, 2560, 1600), (2560, 0, 1920, 1080), (-3840, -200, 3840, 2160)];
+        assert_eq!(size_there(&monitors, 0, 0, 2561, 1601), Some((2560, 1600)));
+        assert_eq!(size_there(&monitors, 2560, 0, 1921, 1080), Some((1920, 1080)));
+        assert_eq!(size_there(&monitors, -3840, -200, 3842, 2162), Some((3840, 2160)));
+        assert_eq!(size_there(&monitors, 2560, 0, 1920, 1080), Some((1920, 1080)));
+    }
+
+    #[test]
+    fn a_part_of_a_monitor_or_another_one_is_not_it() {
+        let monitors = [(0, 0, 2560, 1600), (2560, 0, 1920, 1080)];
+        for (x, y, w, h) in [(1, 0, 2560, 1600), (0, 0, 1280, 800), (0, 0, 2559, 1600), (0, 0, 4480, 1600), (2560, 0, 2560, 1600)] {
+            assert_eq!(size_there(&monitors, x, y, w, h), None, "{x},{y} {w}x{h}");
+        }
+        assert_eq!(size_there(&[], 0, 0, 1920, 1080), None);
+    }
 
     #[test]
     fn a_black_picture_is_no_picture() {
@@ -151,5 +192,17 @@ mod tests {
     #[test]
     fn a_place_that_is_no_monitor_gives_nothing() {
         assert!(super::imp::grab(12_345, 6_789, 321, 123).is_none());
+    }
+
+    /// Asked for a few pixels too many, as Electron does on a scaled screen.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn every_monitor_is_copied_in_its_own_size() {
+        for (x, y, w, h) in super::imp::monitors() {
+            // A build machine without a desktop may refuse the copy itself.
+            let Some((width, height, bgra)) = super::imp::grab(x, y, w + 1, h + 1) else { continue };
+            assert_eq!((width, height, bgra.len()), (w, h, w as usize * h as usize * 4));
+            println!("copied {w} x {h}");
+        }
     }
 }

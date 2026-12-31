@@ -11,7 +11,7 @@ import sharp from "./utils/lazySharp"
 
 export type ScreenSource = Pick<Electron.DesktopCapturerSource, "id" | "name" | "display_id" | "thumbnail">
 type Size = { width: number; height: number }
-type GrabMonitor = (x: number, y: number, width: number, height: number) => Promise<Buffer | null>
+type GrabMonitor = (x: number, y: number, width: number, height: number) => Promise<(Size & { bgra: Buffer }) | null>
 
 /** `displays`: the ones the picture is needed of. `thumbnailSize`: what desktopCapturer is asked for. */
 export async function getScreenSources(
@@ -63,14 +63,16 @@ async function copyMonitors(displays: Electron.Display[], box: Size, findGrab: (
     if (typeof grab !== "function" || displays.length === 0) return null
     const sources: ScreenSource[] = []
     for (const display of displays) {
-      const { x, y, width, height } = screen.dipToScreenRect(null, display.bounds)
-      const bgra = await grab(x, y, width, height)
-      if (!bgra) {
-        console.warn(`[ScreenshotHelper] No copy of the ${width}x${height} monitor at ${x},${y}, using desktopCapturer`)
+      // Rounded up to whole points and back: up to a few pixels more than the monitor has.
+      const asked = screen.dipToScreenRect(null, display.bounds)
+      const copy = await grab(asked.x, asked.y, asked.width, asked.height)
+      if (!copy) {
+        console.warn(`[ScreenshotHelper] No copy of the ${asked.width}x${asked.height} monitor at ${asked.x},${asked.y}, using desktopCapturer`)
         return null
       }
-      const picture = nativeImage.createFromBitmap(bgra, { width, height })
-      // desktopCapturer fits the picture into the size asked for, and never enlarges it.
+      const { width, height } = copy
+      const picture = nativeImage.createFromBitmap(copy.bgra, { width, height })
+      // Into the size asked for, as desktopCapturer does; a smaller one stays as it is (every crop reads the real size).
       const fit = Math.min(1, box.width / width, box.height / height)
       const thumbnail = fit < 1
         ? picture.resize({ width: Math.round(width * fit), height: Math.round(height * fit), quality: "best" })

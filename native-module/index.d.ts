@@ -232,6 +232,14 @@ export interface DisplayMirrorState {
   mirroredDisplays: number
 }
 
+/** One monitor's picture, in the monitor's own size. */
+export interface MonitorPicture {
+  width: number
+  height: number
+  /** Blue, green, red, 255; rows from the top. */
+  bgra: Buffer
+}
+
 export interface NativeCaptureLogLine {
   /** Wall-clock ms since the Unix epoch when the line was written. */
   atMs: number
@@ -353,8 +361,8 @@ export declare function getCalendarEvents(startMs: number, endMs: number): Promi
 
 export declare function getDisplayMirrorState(): DisplayMirrorState
 
-/** The monitor at this place, in physical pixels: BGRA, rows from the top. */
-export declare function grabMonitor(x: number, y: number, width: number, height: number): Promise<Buffer | null>
+/** The monitor that starts at this place, in physical pixels. */
+export declare function grabMonitor(x: number, y: number, width: number, height: number): Promise<MonitorPicture | null>
 
 /**
  * Name of the current default input device (cpal), the id get_input_devices
