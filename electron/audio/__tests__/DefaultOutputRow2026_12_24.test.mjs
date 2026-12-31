@@ -31,28 +31,42 @@ const LISTS = {
 };
 const row = ({ id, name }) => ({ deviceId: id, label: name, kind: 'audioinput', groupId: '' });
 
-/** Starts a meeting with the real methods of main.ts and stand-ins for what they open. */
-async function startMeeting(savedOutput, outputs, experimentalSck = false) {
+/**
+ * Starts a meeting with the real methods of main.ts and stand-ins for what they open.
+ * `late`: it started with Ambient AI Chat on, which is now turned off.
+ */
+async function startMeeting(savedOutput, outputs, { experimentalSck = false, late = false } = {}) {
   const method = (name) => {
     const source = new RegExp(`\\n  private (?:async )?${name}\\([\\s\\S]*?\\n  \\}\\n`).exec(main)?.[0];
     assert.ok(source, `could not find ${name}`);
     return source;
   };
   const { code } = transformSync(
-    `class Meeting {${['normalizeDeviceId', 'connectedOutputDeviceId', 'reconfigureAudio'].map(method).join('')}}`, { loader: 'ts' });
+    `class Meeting {${['normalizeDeviceId', 'connectedOutputDeviceId', 'reconfigureAudio', 'startAudioForMeetingWithoutAudio'].map(method).join('')}}`, { loader: 'ts' });
   const opened = [];
   class Capture { constructor(id) { opened.push(id); } }
   const Meeting = new Function('AudioDevices', 'SystemAudioCapture', 'MicrophoneCapture', 'resolveMacSystemAudioCapability',
-    'resolveRequestedInputDevice', 'isOutputDeviceGone', 'console', `${code}; return Meeting;`)(
-    { getInputDevices: () => [{ id: 'default', name: 'Default Microphone' }], getOutputDevices: () => outputs },
+    'resolveRequestedInputDevice', 'isOutputDeviceGone', 'ensureMacMicrophoneAccess', 'require', 'console', `${code}; return Meeting;`)(
+    {
+      getInputDevices: () => [{ id: 'default', name: 'Default Microphone' }],
+      getOutputDevices: () => assert.fail('the outputs are listed on the main thread'),
+      list: async (kind) => { assert.equal(kind, 'output'); return outputs; },
+    },
     Capture, class {}, async () => ({ effectiveDenied: false }),
-    resolveRequestedInputDevice, isOutputDeviceGone, { log() {}, warn() {}, error() {} });
+    resolveRequestedInputDevice, isOutputDeviceGone, async () => true, () => ({ checkPermissions() {} }), { log() {}, warn() {}, error() {} });
   const meeting = Object.assign(new Meeting(), {
     meetingAudio: { device() {} }, getEffectiveOutputDeviceName: () => 'Speakers', isBluetoothInputName: () => false,
     wireSystemCapture() {}, wireMicCapture() {}, broadcastDeviceSelection() {},
+    isMeetingActive: true, _meetingWithoutAudio: late, _inputSwitchChain: Promise.resolve(),
+    followedInputDeviceId: (id) => id, setupSystemAudioPipeline: async () => {}, startCaptureChannels() {}, sttClientsReplaced() {},
   });
   const audio = meetingAudioRequest({ savedInput: null, savedOutput, experimentalSck, isMac: true, isInternal: () => false });
-  await meeting.reconfigureAudio(audio.inputDeviceId, meeting.connectedOutputDeviceId(audio.outputDeviceId), { start: false });
+  if (late) {
+    meeting._meetingAudioRequest = audio;
+    await meeting.startAudioForMeetingWithoutAudio();
+  } else {
+    await meeting.reconfigureAudio(audio.inputDeviceId, await meeting.connectedOutputDeviceId(audio.outputDeviceId), { start: false });
+  }
   // The default-output watcher stands still while an id is on record.
   return { opened, onRecord: meeting._lastRequestedOutputDeviceId };
 }
@@ -73,11 +87,15 @@ for (const [platform, list] of Object.entries(LISTS)) {
   });
 
   test(`${platform}: a connected device is opened and stays the user's pick`, async () => {
-    assert.deepEqual(await startMeeting(list[1].id, list), { opened: [list[1].id], onRecord: list[1].id });
+    for (const late of [false, true]) {
+      assert.deepEqual(await startMeeting(list[1].id, list, { late }), { opened: [list[1].id], onRecord: list[1].id });
+    }
   });
 
   test(`${platform}: a device that is not connected: the meeting follows the system`, async () => {
-    assert.deepEqual(await startMeeting(list[1].id, list.slice(0, 1)), { opened: [undefined], onRecord: undefined });
+    for (const late of [false, true]) {
+      assert.deepEqual(await startMeeting(list[1].id, list.slice(0, 1), { late }), { opened: [undefined], onRecord: undefined });
+    }
   });
 }
 
@@ -87,7 +105,7 @@ test('no devices listed: the picker says that it found none, and a saved device 
 });
 
 test('ScreenCaptureKit is a way to capture, not a device that could be missing', async () => {
-  assert.equal((await startMeeting('BuiltInSpeakerDevice', LISTS.darwin, true)).onRecord, 'sck');
+  assert.equal((await startMeeting('BuiltInSpeakerDevice', LISTS.darwin, { experimentalSck: true })).onRecord, 'sck');
 });
 
 test('ids are compared as output_position() in core_audio.rs does', () => {
@@ -96,8 +114,14 @@ test('ids are compared as output_position() in core_audio.rs does', () => {
   assert.equal(isOutputDeviceGone('AA-11-22-33-44-66:output', LISTS.darwin), true);
 });
 
-test('a meeting that starts checks that the saved output is connected', () => {
-  assert.match(main, /const connectedOutput = this\.connectedOutputDeviceId\(metadata\.audio\.outputDeviceId\);\s+await this\.reconfigureAudio\(followedInput, connectedOutput\);/);
+test('a meeting that starts checks the saved output, and one stopped during that check opens nothing', () => {
+  assert.match(main, /const connectedOutput = await this\.connectedOutputDeviceId\(metadata\.audio\.outputDeviceId\);\s+if \(!isCurrentMeeting\(\)\) \{\s+abortStaleAudioInit\(\);\s+return;\s+\}\s+await this\.reconfigureAudio\(followedInput, connectedOutput\);/);
+});
+
+test('no capture is built on the saved output without that check, also not later in a meeting', () => {
+  const calls = [...main.matchAll(/this\.reconfigureAudio\(([^;]*?)\);/g)].map((m) => m[1]);
+  assert.equal(calls.filter((args) => args.includes('await this.connectedOutputDeviceId(meetingAudio.outputDeviceId)')).length, 2, 'the STT rebuild and Ambient AI Chat turned off');
+  for (const args of calls) assert.doesNotMatch(args.replace(/connectedOutputDeviceId\([^)]*\)/g, ''), /\.outputDeviceId/, args);
 });
 
 test('Settings lists the row, saves what is picked, and shows the row when no connected device is saved', () => {

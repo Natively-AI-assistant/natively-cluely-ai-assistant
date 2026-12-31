@@ -4638,7 +4638,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     testSoundTimer.current = setTimeout(() => setTestSoundPlaying(false), 1000);
                                                     try {
                                                         // Where a meeting listens: the picked output, or the system's own
-                                                        // when none was ever picked (the list then only shows its first).
+                                                        // when that is picked, or nothing is, or the picked one is gone.
                                                         const picked = localStorage.getItem('preferredOutputDeviceId');
                                                         const device = picked ? outputDevices.find((d) => d.deviceId === picked) : undefined;
                                                         await playTestSound({

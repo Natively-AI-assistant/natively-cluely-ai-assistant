@@ -6853,17 +6853,18 @@ export class AppState {
   }
 
   /**
-   * The saved output for a meeting that starts, or none while it is not
+   * The saved output for the captures a meeting builds, or none while it is not
    * connected. The native side opens the default for a missing device anyway
    * (core_audio.rs, loopback_target.rs), but with its id on record the meeting
    * does not follow the default from there: headphones connected later take the
-   * other side with them. The choice stays saved for the next meeting.
-   * Not for captures opened later in a meeting: the default-output watcher still
-   * holds the default from its start then, and would open them a second time.
+   * other side with them. (macOS lets go of the id after two looks of the
+   * default-output watcher, pickedOutputIsGone, but not when they come back
+   * before that; Windows keeps it.) The choice stays saved for the next meeting.
+   * Listed on a worker thread, and only when a device is picked.
    */
-  private connectedOutputDeviceId(requested?: string | null): string | null | undefined {
+  private async connectedOutputDeviceId(requested?: string | null): Promise<string | null | undefined> {
     const id = this.normalizeDeviceId(requested);
-    if (!id || id === 'sck' || !isOutputDeviceGone(id, AudioDevices.getOutputDevices())) return requested;
+    if (!id || id === 'sck' || !isOutputDeviceGone(id, await AudioDevices.list('output'))) return requested;
     console.warn(`[Main] Output device "${id}" is not connected. Following the system default.`);
     return undefined;
   }
@@ -7325,7 +7326,7 @@ export class AppState {
       if (meetingAudio && !this.systemAudioCapture && !this.microphoneCapture) {
         await this.reconfigureAudio(
           this.followedInputDeviceId(meetingAudio.inputDeviceId),
-          meetingAudio.outputDeviceId,
+          await this.connectedOutputDeviceId(meetingAudio.outputDeviceId),
           { start: false },
         );
       }
@@ -7718,8 +7719,7 @@ export class AppState {
   private _pickedOutputMissing = 0;
   private pickedOutputIsGone(pickedId: string, boundId: string): boolean {
     if (process.platform !== 'darwin' || !boundId || pickedId === 'sck') return false;
-    const listed = AudioDevices.getOutputDevices();
-    const missing = listed.length > 0 && !listed.some((d) => d.id === pickedId);
+    const missing = isOutputDeviceGone(pickedId, AudioDevices.getOutputDevices());
     this._pickedOutputMissing = missing ? this._pickedOutputMissing + 1 : 0;
     return this._pickedOutputMissing > 1;
   }
@@ -9216,7 +9216,11 @@ export class AppState {
           if (metadata?.audio) {
             // Follow the meeting app's microphone when the setting is on and no device is pinned (no-op otherwise).
             const followedInput = this.followedInputDeviceId(metadata.audio.inputDeviceId);
-            const connectedOutput = this.connectedOutputDeviceId(metadata.audio.outputDeviceId);
+            const connectedOutput = await this.connectedOutputDeviceId(metadata.audio.outputDeviceId);
+            if (!isCurrentMeeting()) {
+              abortStaleAudioInit();
+              return;
+            }
             await this.reconfigureAudio(followedInput, connectedOutput);
             if (!isCurrentMeeting()) {
               abortStaleAudioInit();
@@ -11902,7 +11906,7 @@ export class AppState {
       if (meetingAudio && !this.systemAudioCapture && !this.microphoneCapture) {
         await this.reconfigureAudio(
           this.followedInputDeviceId(meetingAudio.inputDeviceId),
-          meetingAudio.outputDeviceId,
+          await this.connectedOutputDeviceId(meetingAudio.outputDeviceId),
           { start: false },
         );
       }
