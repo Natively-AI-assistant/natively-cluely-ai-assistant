@@ -42,22 +42,22 @@ async function startMeeting(savedOutput, outputs, { experimentalSck = false, lat
     return source;
   };
   const { code } = transformSync(
-    `class Meeting {${['normalizeDeviceId', 'connectedOutputDeviceId', 'reconfigureAudio', 'startAudioForMeetingWithoutAudio'].map(method).join('')}}`, { loader: 'ts' });
+    `class Meeting {${['normalizeDeviceId', 'connectedOutputDeviceId', 'listAudioDevices', 'reconfigureAudio', 'startAudioForMeetingWithoutAudio'].map(method).join('')}}`, { loader: 'ts' });
   const opened = [];
   class Capture { constructor(id) { opened.push(id); } }
   const Meeting = new Function('AudioDevices', 'SystemAudioCapture', 'MicrophoneCapture', 'resolveMacSystemAudioCapability',
     'resolveRequestedInputDevice', 'isOutputDeviceGone', 'ensureMacMicrophoneAccess', 'require', 'console', `${code}; return Meeting;`)(
     {
-      getInputDevices: () => [{ id: 'default', name: 'Default Microphone' }],
+      getInputDevices: () => assert.fail('the inputs are listed on the main thread'),
       getOutputDevices: () => assert.fail('the outputs are listed on the main thread'),
-      list: async (kind) => { assert.equal(kind, 'output'); return outputs; },
+      list: async (kind) => (kind === 'output' ? outputs : [{ id: 'default', name: 'Default Microphone' }]),
     },
     Capture, class {}, async () => ({ effectiveDenied: false }),
     resolveRequestedInputDevice, isOutputDeviceGone, async () => true, () => ({ checkPermissions() {} }), { log() {}, warn() {}, error() {} });
   const meeting = Object.assign(new Meeting(), {
     meetingAudio: { device() {} }, getEffectiveOutputDeviceName: () => 'Speakers', isBluetoothInputName: () => false,
     wireSystemCapture() {}, wireMicCapture() {}, broadcastDeviceSelection() {},
-    isMeetingActive: true, _meetingWithoutAudio: late, _inputSwitchChain: Promise.resolve(),
+    isMeetingActive: true, _meetingWithoutAudio: late, _inputSwitchChain: Promise.resolve(), _deviceLists: Promise.resolve(),
     followedInputDeviceId: (id) => id, setupSystemAudioPipeline: async () => {}, startCaptureChannels() {}, sttClientsReplaced() {},
   });
   const audio = meetingAudioRequest({ savedInput: null, savedOutput, experimentalSck, isMac: true, isInternal: () => false });

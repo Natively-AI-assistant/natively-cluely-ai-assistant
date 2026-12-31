@@ -6086,10 +6086,12 @@ export class AppState {
       // Darwin-only: Windows BT mics don't exhibit this exact rate collapse.
       if (!hfpDegradationChecked && process.platform === 'darwin' && this.microphoneCapture === capture) {
         hfpDegradationChecked = true;
-        try {
+        void (async () => { try {
           const nativeRate = capture.getNativeSampleRate?.() ?? 0;
           if (nativeRate > 0 && nativeRate <= 24000) {
-            const builtIn = this.findBuiltInInputDevice();
+            const builtIn = this.findBuiltInInputDevice(await AudioDevices.list('input'));
+            // The meeting can end in that wait, or go on with another mic.
+            if (!this.isMeetingActive || this.microphoneCapture !== capture) return;
             const alreadyBuiltIn =
               !!builtIn &&
               !!this._lastRequestedInputDeviceId &&
@@ -6100,17 +6102,10 @@ export class AppState {
               // Auto-switch to the built-in mic — the "just works" path. The BT
               // device stays the audio OUTPUT (A2DP), so the user keeps hearing
               // the meeting in their earbuds. reconfigureAudio tears down +
-              // recreates the mic capture, so defer it off the data handler to
-              // avoid re-entrancy on the live stream.
+              // recreates the mic capture; the wait above has left the data
+              // handler, so the live stream is not re-entered.
               console.warn(`${prefix}Mic native rate ${nativeRate}Hz indicates Bluetooth HFP (degraded). Auto-switching to built-in mic "${builtIn.name}".`);
-              const outputId = this._lastRequestedOutputDeviceId;
-              setImmediate(() => {
-                if (this.isMeetingActive && this.microphoneCapture === capture) {
-                  void this.reconfigureAudio(builtIn.id, outputId).catch(err =>
-                    console.warn(`${prefix}HFP auto-switch reconfigure failed:`, err),
-                  );
-                }
-              });
+              await this.reconfigureAudio(builtIn.id, this._lastRequestedOutputDeviceId, { insteadOf: capture });
             } else if (!builtIn) {
               console.warn(`${prefix}Mic in HFP (native ${nativeRate}Hz) but no built-in mic to switch to.`);
               this.sendAudioCaptureFailed({
@@ -6129,7 +6124,7 @@ export class AppState {
           }
         } catch (e) {
           console.warn(`${prefix}HFP degradation check failed (non-fatal):`, e);
-        }
+        } })();
       }
 
       if (!zerofillLatched && !zerofillTriggered) {
@@ -6671,10 +6666,9 @@ export class AppState {
    * physical hardware (typically AirPods on both sides). Input IDs come from
    * cpal (device name), output IDs come from CoreAudio (UID with optional
    * :input/:output suffix), so direct string comparison won't catch the
-   * conflict. We resolve the output UID to a friendly name via
-   * AudioDevices.getOutputDevices() and compare it to the input name (case-
-   * insensitive). Returns the friendly name when a same-device conflict is
-   * detected, undefined otherwise.
+   * conflict. We resolve the output UID to a friendly name via the list of
+   * outputs and compare it to the input name (case-insensitive). Returns the
+   * friendly name when a same-device conflict is detected, undefined otherwise.
    */
   private async detectSameInputOutputDevice(): Promise<string | undefined> {
     const inputId = this._lastRequestedInputDeviceId;
@@ -6691,9 +6685,7 @@ export class AppState {
    * is mutated, which would otherwise interact badly with the skip-if-
    * unchanged early-exit.
    */
-  private checkSameInputOutputDevice(inputId?: string, outputId?: string, outputs?: AudioDevice[]): string | undefined {
-    if (!inputId || !outputId) return undefined;
-
+  private checkSameInputOutputDevice(inputId: string, outputId: string, outputs: AudioDevice[]): string | undefined {
     // Strip the macOS CoreAudio :input/:output suffix before any comparison —
     // a single Bluetooth device can appear with both suffixes.
     const stripSuffix = (s: string) => s.replace(/:(input|output)$/i, '');
@@ -6720,14 +6712,12 @@ export class AppState {
    * Resolve an explicit output device id — or the current default output route
    * when the user selected Default — to the friendly output name. This is only
    * for HFP/default-input decision-making; it must not pin the persisted Default
-   * output selection to a concrete device id. `listed`: the outputs, when the caller
-   * has them from AudioDevices.list(). Without it they are listed on this thread.
+   * output selection to a concrete device id. `outputs`: from AudioDevices.list().
    */
-  private getEffectiveOutputDeviceName(outputDeviceId?: string, listed?: AudioDevice[]): string {
+  private getEffectiveOutputDeviceName(outputDeviceId: string | undefined, outputs: AudioDevice[]): string {
     const stripSuffix = (s: string) => s.replace(/:(input|output)$/i, '');
 
     try {
-      const outputs = listed ?? AudioDevices.getOutputDevices();
       const resolveOutputName = (id?: string): string => {
         if (!id) return '';
         const outputBase = stripSuffix(id).toLowerCase();
@@ -6758,11 +6748,8 @@ export class AppState {
    * tap. Falls back to any other input that isn't the conflicting device.
    * Returns undefined if nothing else is plugged in.
    */
-  private pickFallbackInputDevice(conflictingName: string): { id: string; name: string } | undefined {
+  private pickFallbackInputDevice(conflictingName: string, inputs: AudioDevice[]): AudioDevice | undefined {
     try {
-      const inputs = AudioDevices.getInputDevices();
-      if (!inputs?.length) return undefined;
-
       const stripSuffix = (s: string) => s.replace(/:(input|output)$/i, '');
       const conflictBase = stripSuffix(conflictingName).toLowerCase();
       const isConflicting = (d: { id: string; name: string }) =>
@@ -6817,14 +6804,9 @@ export class AppState {
     return families.some(f => n.includes(f));
   }
 
-  /** Find the built-in mic among current input devices, if present. */
-  private findBuiltInInputDevice(): { id: string; name: string } | undefined {
-    try {
-      const builtIn = AudioDevices.getInputDevices().find(d => isBuiltInMicrophoneName(d.name, process.platform));
-      return builtIn ? { id: builtIn.id, name: builtIn.name } : undefined;
-    } catch {
-      return undefined;
-    }
+  /** Find the built-in mic among these input devices, if present. */
+  private findBuiltInInputDevice(inputs: AudioDevice[]): AudioDevice | undefined {
+    return inputs.find(d => isBuiltInMicrophoneName(d.name, process.platform));
   }
 
   /**
@@ -6837,7 +6819,7 @@ export class AppState {
    * meeting start. REQUIRES physical verification: that a CoreAudio device name
    * opens as the same cpal device.
    */
-  private followedInputDeviceId(requested?: string | null): string | null | undefined {
+  private async followedInputDeviceId(requested?: string | null): Promise<string | null | undefined> {
     try {
       if (SettingsManager.getInstance().get('followMeetingAppMicDevice') !== true) return requested;
       const norm = this.normalizeDeviceId(requested);
@@ -6848,7 +6830,7 @@ export class AppState {
       const target = meetingAppInputDevice(process.platform, micUsers, { pid: process.pid, execPath: process.execPath });
       if (!target) return requested;
       // Only a device we actually enumerate as an input, matched by name.
-      const known = AudioDevices.getInputDevices().some((d) => d.id.toLowerCase() === target.toLowerCase() || d.name.toLowerCase() === target.toLowerCase());
+      const known = (await AudioDevices.list('input')).some((d) => d.id.toLowerCase() === target.toLowerCase() || d.name.toLowerCase() === target.toLowerCase());
       const follow = deviceToFollow({ enabled: true, userPinned: false, currentDeviceId: norm ?? 'default', target });
       if (follow && known) {
         console.log(`[Main] Following the meeting app's microphone: "${target}"`);
@@ -6878,12 +6860,36 @@ export class AppState {
     return undefined;
   }
 
+  /** The last lists asked for by listAudioDevices(). */
+  private _deviceLists: Promise<unknown> = Promise.resolve();
+
+  /**
+   * The devices connected now, from a worker thread: one that is slow to answer held the
+   * whole app as a meeting started and at each switch of the microphone (2027-01-01).
+   * One request after the other, so what was asked for last is also applied last.
+   */
+  private listAudioDevices(): Promise<[inputs: AudioDevice[], outputs: AudioDevice[]]> {
+    const lists = this._deviceLists.then(() => Promise.all([AudioDevices.list('input'), AudioDevices.list('output')]));
+    this._deviceLists = lists.catch((): void => undefined);
+    return lists;
+  }
+
+  /** `insteadOf`: nothing happens if the meeting has another microphone open by then. */
   private async reconfigureAudio(
     inputDeviceId?: string | null,
     outputDeviceId?: string | null,
-    options: { start?: boolean } = {},
+    options: { start?: boolean; insteadOf?: MicrophoneCapture } = {},
   ): Promise<void> {
     console.log(`[Main] Reconfiguring Audio: Input=${inputDeviceId}, Output=${outputDeviceId}`);
+
+    const generation = this._meetingGeneration;
+    const keepsOutput = outputDeviceId === this._lastRequestedOutputDeviceId;
+    const [inputs, outputs] = await this.listAudioDevices();
+    // The meeting can end in that wait: what is built after it would be nobody's.
+    if (!this.isMeetingActive || this._meetingGeneration !== generation) return;
+    if (options.insteadOf && this.microphoneCapture !== options.insteadOf) return;
+    // Or the output can be let go of (pickedOutputIsGone), and must not come back with this.
+    if (keepsOutput) outputDeviceId = this._lastRequestedOutputDeviceId;
 
     // PERF: skip the entire destroy+recreate cycle when neither device changed
     // since the last reconfigure AND both captures already exist. Each
@@ -6907,9 +6913,9 @@ export class AppState {
     // unplugged the built-in fallback after the first reconfigure).
     let micAutoSwitched = false;
     if (wantedInput && wantedOutput) {
-      const conflict = this.checkSameInputOutputDevice(wantedInput, wantedOutput);
+      const conflict = this.checkSameInputOutputDevice(wantedInput, wantedOutput, outputs);
       if (conflict) {
-        const fallback = this.pickFallbackInputDevice(conflict);
+        const fallback = this.pickFallbackInputDevice(conflict, inputs);
         if (fallback) {
           console.warn(`[Main] I/O conflict detected (${conflict} on both sides). Auto-switching mic to "${fallback.name}".`);
           wantedInput = this.normalizeDeviceId(fallback.id);
@@ -6940,14 +6946,12 @@ export class AppState {
     // switch above fired, or no built-in mic exists (e.g. Mac mini / desktop).
     if (!micAutoSwitched) {
       try {
-        const inputs = AudioDevices.getInputDevices();
-
         const explicitName = wantedInput
           ? inputs.find(d => d.id === wantedInput)?.name ?? ''
           : '';
         const inputIsExplicitBt = !!explicitName && this.isBluetoothInputName(explicitName);
 
-        const outputName = this.getEffectiveOutputDeviceName(wantedOutput);
+        const outputName = this.getEffectiveOutputDeviceName(wantedOutput, outputs);
         this.meetingAudio.device('system', outputName);
         const outputIsBt = !!outputName && this.isBluetoothInputName(outputName);
         const outputResolutionUnknown = !!wantedOutput && !outputName;
@@ -6956,7 +6960,7 @@ export class AppState {
 
         if (willBeHfp) {
           const fromLabel = inputIsExplicitBt ? explicitName : (outputName || 'Bluetooth mic');
-          const builtIn = this.findBuiltInInputDevice();
+          const builtIn = this.findBuiltInInputDevice(inputs);
           if (builtIn && this.normalizeDeviceName(builtIn.name) !== this.normalizeDeviceName(fromLabel)) {
             console.warn(`[Main] Bluetooth mic ("${fromLabel}") would force HFP (low quality). Auto-switching mic to "${builtIn.name}" to keep it in A2DP.`);
             wantedInput = this.normalizeDeviceId(builtIn.id);
@@ -6987,14 +6991,13 @@ export class AppState {
     // finally reaches it.
     //
     // NOT free of HAL contact: nativeModuleLoader.ts documents that on macOS
-    // getInputDevices() instantiates cpal::default_host() and registers this
+    // listing the inputs instantiates cpal::default_host() and registers this
     // process with the CoreAudio HAL, which lights the orange menu-bar mic
-    // indicator. That is why this gate lives HERE — inside reconfigureAudio, at
-    // meeting start, after three earlier getInputDevices() calls in this same
-    // function — and must not be hoisted to app launch.
+    // indicator. That is why the list is made HERE — inside reconfigureAudio, at
+    // meeting start — and must not be hoisted to app launch.
     let unavailableInput: { requested: string; reason: string } | null = null;
     if (wantedInput) {
-      const resolution = resolveRequestedInputDevice(wantedInput, AudioDevices.getInputDevices());
+      const resolution = resolveRequestedInputDevice(wantedInput, inputs);
       // Only 'missing' — a device the enumeration positively did not contain.
       // 'unverifiable' means the enumeration itself told us nothing (native
       // module absent, or Rust swallowed a host.input_devices() error and
@@ -7158,7 +7161,7 @@ export class AppState {
           wantedInput ?? '',
           'default',
         ].filter(Boolean));
-        const candidates = AudioDevices.getInputDevices()
+        const candidates = inputs
           .map((d) => d.id)
           .filter((id) => id && !tried.has(id));
         let success = false;
@@ -7334,7 +7337,7 @@ export class AppState {
       const meetingAudio = this._meetingAudioRequest;
       if (meetingAudio && !this.systemAudioCapture && !this.microphoneCapture) {
         await this.reconfigureAudio(
-          this.followedInputDeviceId(meetingAudio.inputDeviceId),
+          await this.followedInputDeviceId(meetingAudio.inputDeviceId),
           await this.connectedOutputDeviceId(meetingAudio.outputDeviceId),
           { start: false },
         );
@@ -7905,7 +7908,8 @@ export class AppState {
     this.noteMicDevice();
     console.log(`[DefaultInputWatcher] Started. Initial default input: ${this._lastObservedDefaultInputId || '(none)'}`);
 
-    this._defaultInputWatcherInterval = setInterval(() => {
+    let listing = false;
+    const look = (listed?: { current: string; inputs: AudioDevice[] }): void => {
       if (this._isQuitting) return;
       const mic = this.microphoneCapture;
       const current = this.isMeetingActive && mic ? read() : '';
@@ -7913,16 +7917,22 @@ export class AppState {
       // Kept while a recovery has taken the mic away, or runs: those ticks decide nothing.
       if (this.isMeetingActive && mic && !current) this._defaultInputGone = true;
       else if (current && !returned) this._defaultInputGone = false;
-      // The device list is read only when the default actually moved.
       const moved = !!current && (current !== this._lastObservedDefaultInputId || returned);
-      const changedToBluetooth = moved && this.isBluetoothInputName(current);
-      let selectable = false;
-      if (moved && !isInternalCaptureDevice(current)) {
-        try {
-          const want = current.toLowerCase();
-          selectable = AudioDevices.getInputDevices().some((d) => d.id.toLowerCase() === want || d.name.toLowerCase() === want);
-        } catch { /* unreadable list: stay on the current mic */ }
+      // The devices are listed only when the default actually moved, on a worker thread.
+      // Then everything is looked at again: the mic, the pick and the default can have changed.
+      if (moved && listed?.current !== current) {
+        if (listing) return;
+        listing = true;
+        void AudioDevices.list('input').then((inputs) => {
+          listing = false;
+          if (this._defaultInputWatcherInterval === watcher) look({ current, inputs });
+        });
+        return;
       }
+      const inputs = listed?.inputs ?? [];
+      const changedToBluetooth = moved && this.isBluetoothInputName(current);
+      const want = current.toLowerCase();
+      const selectable = !isInternalCaptureDevice(current) && inputs.some((d) => d.id.toLowerCase() === want || d.name.toLowerCase() === want);
       const decision = defaultInputDecision({
         meetingActive: this.isMeetingActive,
         pinnedInput: this._lastRequestedInputDeviceId,
@@ -7932,7 +7942,7 @@ export class AppState {
         current,
         returned,
         currentIsBluetooth: changedToBluetooth,
-        builtInAvailable: changedToBluetooth && !!this.findBuiltInInputDevice(),
+        builtInAvailable: changedToBluetooth && !!this.findBuiltInInputDevice(inputs),
         currentSelectable: selectable,
       });
       if (decision === 'skip') return;
@@ -7948,7 +7958,9 @@ export class AppState {
       // Its own three attempts, also after the last microphone was given up on.
       this._micRecoveryAttempts = 0;
       mic!.emit('error', new Error(`Default microphone changed to "${current}"`));
-    }, 4000);
+    };
+    const watcher = setInterval(() => look(), 4000);
+    this._defaultInputWatcherInterval = watcher;
   }
 
   private stopDefaultInputWatcher(): void {
@@ -8291,6 +8303,12 @@ export class AppState {
               return;
             }
 
+            // A picked mic is opened by its name. Listed on a worker thread first: the
+            // native side then asks that one device only, and none at all for a mic
+            // that is gone (2027-01-01).
+            const inputs = this._lastRequestedInputDeviceId ? await AudioDevices.list('input') : [];
+            if (!isMicRecoveryCurrentMeeting()) return;
+
             // Tear down + recreate the mic. Because MicrophoneCapture is lazy-init,
             // mic.start() constructs the cpal input stream. System audio is
             // already paused (above the loop) so cpal does not negotiate the mic
@@ -8321,6 +8339,7 @@ export class AppState {
               this.wireMicCapture(this.microphoneCapture, '(Recovery)');
 
               try {
+                if (resolveRequestedInputDevice(this._lastRequestedInputDeviceId, inputs).status === 'missing') throw new Error('the device is not connected');
                 this.microphoneCapture.start();
               } catch (startErr) {
                 // FALL BACK ON THE SURFACE THAT ACTUALLY THROWS.
@@ -9233,7 +9252,7 @@ export class AppState {
           // Check for audio configuration preference
           if (metadata?.audio) {
             // Follow the meeting app's microphone when the setting is on and no device is pinned (no-op otherwise).
-            const followedInput = this.followedInputDeviceId(metadata.audio.inputDeviceId);
+            const followedInput = await this.followedInputDeviceId(metadata.audio.inputDeviceId);
             const connectedOutput = await this.connectedOutputDeviceId(metadata.audio.outputDeviceId);
             if (!isCurrentMeeting()) {
               abortStaleAudioInit();
@@ -11927,7 +11946,7 @@ export class AppState {
       const meetingAudio = this._meetingAudioRequest;
       if (meetingAudio && !this.systemAudioCapture && !this.microphoneCapture) {
         await this.reconfigureAudio(
-          this.followedInputDeviceId(meetingAudio.inputDeviceId),
+          await this.followedInputDeviceId(meetingAudio.inputDeviceId),
           await this.connectedOutputDeviceId(meetingAudio.outputDeviceId),
           { start: false },
         );

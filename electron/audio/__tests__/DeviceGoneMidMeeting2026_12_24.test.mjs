@@ -19,7 +19,7 @@ import Module, { createRequire } from 'node:module';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { methodBody, readSource, repoRoot } from '../../utils/__tests__/_sourceSlices.mjs';
-import { isOutputDeviceGone } from '../audioDeviceSelection.mjs';
+import { isOutputDeviceGone, resolveRequestedInputDevice } from '../audioDeviceSelection.mjs';
 
 const require = createRequire(import.meta.url);
 const { transformSync } = require('esbuild');
@@ -90,7 +90,7 @@ async function meeting({ picked } = {}) {
     MIC_GAVE_UP_MESSAGE: 'gave up', SYSTEM_AUDIO_GAVE_UP_MESSAGE: 'gave up',
     isInternalCaptureDevice: () => false,
     loadNativeModule: () => ({ getDefaultInputDeviceId: () => world.defaultIn }),
-    AudioDevices: { getInputDevices: () => [...world.plugged.keys()].map((name) => ({ id: name, name })) },
+    AudioDevices: { list: async () => [...world.plugged.keys()].map((name) => ({ id: name, name })) }, resolveRequestedInputDevice,
   }, {
     isMeetingActive: true, _meetingGeneration: 1, _isQuitting: false,
     _micRecoveryInProgress: false, _micRecoveryAttempts: 0, _defaultInputWatcherInterval: null, _defaultInputGone: false, _lastObservedDefaultInputId: '',

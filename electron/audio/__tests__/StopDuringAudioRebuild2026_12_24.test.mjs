@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { methodBody, readSource } from '../../utils/__tests__/_sourceSlices.mjs';
+import { resolveRequestedInputDevice } from '../audioDeviceSelection.mjs';
 
 const { transformSync } = createRequire(import.meta.url)('esbuild');
 const main = readSource('electron/main.ts');
@@ -139,6 +140,8 @@ function recoveryRig() {
   const app = appState(['setupMicRecoveryHandler'], {
     console: quiet,
     MicrophoneCapture: c.Mic,
+    AudioDevices: { list: async () => [{ id: 'usb-mic', name: 'usb-mic' }] },
+    resolveRequestedInputDevice,
     MIC_GAVE_UP_MESSAGE: 'gave up',
     SYSTEM_AUDIO_GAVE_UP_MESSAGE: 'gave up',
     setTimeout: (fn) => setImmediate(fn),

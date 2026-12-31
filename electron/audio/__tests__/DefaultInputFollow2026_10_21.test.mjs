@@ -74,6 +74,7 @@ test('a default the input list does not offer is noted, not followed', () => {
   const main = read('electron/main.ts');
   const watcher = main.slice(main.indexOf('private startDefaultInputWatcher'), main.indexOf('private stopDefaultInputWatcher'));
   assert.match(watcher, /!isInternalCaptureDevice\(current\)/);
-  assert.match(watcher, /AudioDevices\.getInputDevices\(\)\.some\(/);
+  assert.match(watcher, /AudioDevices\.list\('input'\)/);
+  assert.match(watcher, /inputs\.some\(/);
   assert.match(watcher, /currentSelectable: selectable/);
 });

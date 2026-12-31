@@ -13,4 +13,4 @@ const OTHERS = ['Headset (AirPods Pro)', 'Headset (WH-1000XM5 Hands-Free AG Audi
 test('win32: the microphone of a laptop is known by its driver', () => { for (const n of WINDOWS) assert.equal(own(n, 'win32'), true, n); });
 test('darwin: Mac names as before, and nothing new', () => { for (const n of MAC) assert.equal(own(n, 'darwin'), true, n); for (const n of WINDOWS) assert.equal(own(n, 'darwin'), false, n); });
 test('a headset, a webcam, a USB microphone or a jack is never taken for it', () => { for (const p of ['win32', 'darwin']) for (const n of OTHERS) assert.equal(own(n, p), false, `${p} ${n}`); });
-test('the app asks this rule', () => { assert.match(fs.readFileSync(new URL('../../main.ts', import.meta.url), 'utf8'), /getInputDevices\(\)\.find\(d => isBuiltInMicrophoneName\(d\.name, process\.platform\)\)/); });
+test('the app asks this rule', () => { assert.match(fs.readFileSync(new URL('../../main.ts', import.meta.url), 'utf8'), /inputs\.find\(d => isBuiltInMicrophoneName\(d\.name, process\.platform\)\)/); });
