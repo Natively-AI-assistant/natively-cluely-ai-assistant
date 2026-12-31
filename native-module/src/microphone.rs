@@ -70,6 +70,24 @@ fn input_devices(host: &cpal::Host) -> Result<impl Iterator<Item = cpal::Device>
     host.input_devices()
 }
 
+/// macOS: the microphones of the last list, to open one by its name.
+///
+/// To find that one in cpal's list, every device before it is asked whether it can
+/// record. That was on the JS thread, and a device that is slow to answer held the
+/// whole app as the microphone opened (2027-01-01). The app makes its lists on a
+/// worker thread (list_devices), just before it opens a microphone.
+#[cfg(target_os = "macos")]
+static LISTED: Mutex<Vec<(String, cpal::Device)>> = Mutex::new(Vec::new());
+
+/// The device of that exact name in the last list, if it still answers to it as a
+/// microphone. It is the only one asked. None: look for it in a new list.
+#[cfg(target_os = "macos")]
+fn listed_input_device(name: &str) -> Option<cpal::Device> {
+    let device = LISTED.lock().ok()?.iter().find(|(listed, _)| listed == name)?.1.clone();
+    let unchanged = device.name().is_ok_and(|now| now == name) && device.default_input_config().is_ok();
+    unchanged.then_some(device)
+}
+
 /// List available input devices
 pub fn list_input_devices() -> Result<Vec<(String, String)>> {
     let mut list = Vec::new();
@@ -77,19 +95,23 @@ pub fn list_input_devices() -> Result<Vec<(String, String)>> {
 
     // A panic part-way through keeps "Default Microphone" and drops the rest
     // of this listing; the next poll lists again.
-    let names = without_cpal_panic("input device list", || {
-        let mut names = Vec::new();
+    let found = without_cpal_panic("input device list", || {
+        let mut found = Vec::new();
         if let Ok(devices) = input_devices(&cpal::default_host()) {
             for device in devices {
                 if let Ok(name) = device.name() {
-                    names.push(name);
+                    found.push((name, device));
                 }
             }
         }
-        names
+        found
     })
     .unwrap_or_default();
-    list.extend(names.into_iter().map(|name| (name.clone(), name)));
+    list.extend(found.iter().map(|(name, _)| (name.clone(), name.clone())));
+    #[cfg(target_os = "macos")]
+    if let Ok(mut listed) = LISTED.lock() {
+        *listed = found;
+    }
     Ok(list)
 }
 
@@ -124,6 +146,10 @@ fn resolve_input_device(host: &cpal::Host, device_id: Option<&str>) -> Result<cp
         .filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case("default"));
 
     if let Some(requested_id) = requested_id {
+        #[cfg(target_os = "macos")]
+        if let Some(device) = listed_input_device(requested_id) {
+            return Ok(device);
+        }
         let normalized_request = normalize_device_name(requested_id);
         // Tier each candidate so we pick the best match without borrow-juggling
         // the cpal::Device handles. 0 = exact, 1 = case-insensitive, 2 = fuzzy.
@@ -725,6 +751,33 @@ mod cpal_panic_guard_tests {
             assert!(body.contains("AudioObjectGetPropertyData("), "{name} asks the device");
             assert!(!body.contains("audio_unit_from_device("), "{name} opens an input unit");
         }
+    }
+
+    /// A microphone opened by its name is the one cpal's own list has under it, and
+    /// one that is not in the last list, or no longer what it was, is not made up.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_microphone_is_found_in_the_last_list() {
+        use cpal::platform::DeviceInner::CoreAudio;
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let names: Vec<_> = super::list_input_devices().unwrap().into_iter().skip(1).map(|(name, _)| name).collect();
+        let mut found = 0;
+        for name in &names {
+            // The microphone of an iPhone nearby comes and goes by itself.
+            let Some(short) = super::listed_input_device(name) else { continue };
+            let long = cpal::default_host().input_devices().unwrap().find(|d| d.name().is_ok_and(|n| n == *name));
+            let Some(long) = long else { continue };
+            let (CoreAudio(short), CoreAudio(long)) = (short.as_inner(), long.as_inner());
+            assert!(short == long, "{name}: the same device, also when two have one name");
+            found += 1;
+        }
+        assert!(found > 0 || names.is_empty(), "none of {names:?} was found again");
+        assert!(super::listed_input_device("No Such Microphone").is_none());
+
+        // Another device answers under that number now.
+        let Some((_, device)) = super::LISTED.lock().unwrap().last().cloned() else { return };
+        super::LISTED.lock().unwrap().push(("Unplugged".into(), device));
+        assert!(super::listed_input_device("Unplugged").is_none());
     }
 
     /// The short way and cpal's own name the same devices in the same order.
