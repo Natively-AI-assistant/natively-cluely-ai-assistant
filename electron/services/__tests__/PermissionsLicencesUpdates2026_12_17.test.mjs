@@ -1123,6 +1123,10 @@ describe('wiring in main.ts, ipcHandlers.ts and the licence code', () => {
     assert.match(main, /reportUpdateCheck\('available'\)/)
     assert.match(main, /if \(this\.updateChecking\)[^\n]*reportUpdateCheck\('error'\)/)
     assert.match(main, /reportUpdateDownloaded\(info\?\.version\)/)
+    // 2026-12-28: a copy without app-update.yml is no release; its automatic check could only fail.
+    const auto = main.slice(main.indexOf("Undetectable mode: Skipping auto check"), main.indexOf('[AutoUpdater] Failed to check for updates:'))
+    assert.ok(auto.indexOf("app.isPackaged && !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))") > 0)
+    assert.ok(auto.indexOf("reportUpdateCheck('no_update_file')") < auto.indexOf('autoUpdater.checkForUpdatesAndNotify()'))
     assert.equal((main.match(/reportUpdateDownloaded\(/g) || []).length, 1, 'not from the re-broadcast in downloadUpdate')
     const appStart = main.indexOf("telemetryService.track({ name: 'app_start'")
     const ver = main.indexOf('reportAppVersion(')

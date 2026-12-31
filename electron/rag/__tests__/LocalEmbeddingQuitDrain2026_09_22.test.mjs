@@ -110,7 +110,7 @@ describe('main.ts defers the quit for the drain (source pin)', () => {
   });
   test('the helper runs once, only when a local model worker is alive, and re-quits when done', () => {
     assert.match(helper, /if \(localEmbeddingQuitDrainStarted\) return false;\s*localEmbeddingQuitDrainStarted = true;/, 'marked before deferring, so the second quit is not deferred again');
-    assert.match(helper, /if \(!LocalEmbeddingProvider\.hasInFlightWorkForQuit\(\) && liveOnnxWorkerCount\(\) === 0\) return false;/,
+    assert.match(helper, /if \(!LocalEmbeddingProvider\.hasInFlightWorkForQuit\(\) && liveOnnxWorkerCount\(\) === 0 && !givesBackOllama\) return false;/,
       'a quit with nothing loaded is never delayed');
     const drain = helper.indexOf('shutdownAllForQuit(LOCAL_EMBEDDING_QUIT_DRAIN_MS)');
     const retireAll = helper.indexOf('retireAllOnnxWorkers(ONNX_WORKER_QUIT_WAIT_MS)');
@@ -118,6 +118,6 @@ describe('main.ts defers the quit for the drain (source pin)', () => {
     assert.doesNotMatch(helper, /\.terminate\(/);
     assert.match(helper, /event\.preventDefault\(\)/);
     assert.match(helper, /shutdownAllForQuit\(LOCAL_EMBEDDING_QUIT_DRAIN_MS\)/);
-    assert.match(helper, /\.finally\(\(\) => app\.quit\(\)\)/);
+    assert.match(helper, /\.finally\(\(\) => \{\s*localEmbeddingQuitDrainRunning = false;\s*app\.quit\(\);\s*\}\)/, 'a second quit is let through only from here (run in WindowsAndQuitEdges2026_12_24)');
   });
 });

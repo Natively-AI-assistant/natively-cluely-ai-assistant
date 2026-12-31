@@ -16,6 +16,11 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+// A temp folder of its own: another test file may be testing a picture at the same moment.
+const ownTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-vision-gaps-'));
+process.env.TEMP = process.env.TMP = process.env.TMPDIR = ownTemp;
+process.on('exit', () => { try { fs.rmSync(ownTemp, { recursive: true, force: true }); } catch { /* a file still open */ } });
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const dist = (p) => path.join(__dirname, '../../../dist-electron/electron', p);
@@ -89,7 +94,7 @@ describe('the on-the-spot test, through the real probe and the real Direct Assis
     assert.deepEqual(calls.map((c) => c.test), [true, false], 'one test image, then the screenshot');
     assert.equal(calls[0].model, 'agentrouter/brand-new');
     assert.equal(store.tested('agentrouter', '', 'brand-new')?.reads, true, 'saved under the WIRE id, where the resolver looks');
-    assert.equal(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('natively-vision-test-')).length, 0, 'no test image left behind');
+    assert.deepEqual(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('natively-vision-test-')), [], 'no test image left behind');
   });
   test('one that cannot: two test images, saved as "no", the screenshot is never sent', async () => {
     const calls = [];

@@ -292,9 +292,11 @@ const motifFade = (angle: string, stop: string): React.CSSProperties => ({
   maskImage: `linear-gradient(${angle}, #000 0%, transparent ${stop})`,
   WebkitMaskImage: `linear-gradient(${angle}, #000 0%, transparent ${stop})`,
 });
-const TIER_MOTIF: Record<TierPattern, React.CSSProperties[]> = {
+// --motif and --motif-cell: a field that creeps, drawn by apiTier.css on a layer of its own.
+type Motif = React.CSSProperties & { '--motif'?: string; '--motif-cell'?: string };
+const TIER_MOTIF: Record<TierPattern, Motif[]> = {
   dots: [
-    { inset: -24, backgroundImage: 'radial-gradient(var(--tier-dot) 1px, transparent 1px)', backgroundSize: '11px 11px', ...motifFade('115deg', '62%') },
+    { inset: -24, '--motif': 'radial-gradient(var(--tier-dot) 1px, transparent 1px)', '--motif-cell': '11px', ...motifFade('115deg', '62%') },
     { right: -40, top: -48, width: 140, height: 140, borderRadius: '50%', border: '1px solid var(--tier-line)' },
     { right: -14, top: -22, width: 88, height: 88, borderRadius: '50%', border: '1px dashed var(--tier-line)' },
   ],
@@ -318,8 +320,8 @@ const TIER_MOTIF: Record<TierPattern, React.CSSProperties[]> = {
   grid: [
     {
       inset: -24,
-      backgroundImage: 'linear-gradient(var(--tier-line) 1px, transparent 1px), linear-gradient(90deg, var(--tier-line) 1px, transparent 1px)',
-      backgroundSize: '20px 20px', ...motifFade('125deg', '66%'),
+      '--motif': 'linear-gradient(var(--tier-line) 1px, transparent 1px), linear-gradient(90deg, var(--tier-line) 1px, transparent 1px)',
+      '--motif-cell': '20px', ...motifFade('125deg', '66%'),
     },
     // Two cells of the grid, filled, like days marked on a calendar.
     { left: 137, top: 17, width: 19, height: 19, background: 'var(--tier-accent)' },
@@ -334,7 +336,7 @@ export function TierBand({ mesh, pattern, name, badge }: { mesh: TierMesh; patte
   return (
     <div className="api-tier-band" data-mesh={mesh} data-pattern={pattern}>
       {TIER_MOTIF[pattern].map((style, i) => (
-        <span key={i} aria-hidden="true" className="api-tier-motif" style={style} />
+        <span key={i} aria-hidden="true" className="api-tier-motif" data-creeps={'--motif' in style ? '' : undefined} style={style} />
       ))}
       <div className="api-tier-band-row">
         <span className="api-tier-name">{name}</span>
@@ -1148,6 +1150,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const [proNotice, setProNotice] = useState<string | null>(null);
   // The connection check found something it could not fix: offer the opt-in report.
   const [diagOffer, setDiagOffer] = useState(false);
+  // What the connection check said here, to take back when it no longer holds.
+  const connectionNotice = useRef<string | null>(null);
   // The retry succeeded in the background — the notice has done its job.
   useEffect(() => {
     const off = window.electronAPI?.onLicenseStatusChanged?.((d) => { if (d?.isPremium) { setProNotice(null); setDiagOffer(false); } });
@@ -1156,10 +1160,14 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     // needs no notice; Pro turns on by itself.
     // A finding that arrived while this panel was closed.
     void window.electronAPI?.getLastConnectionNotice?.().then((d) => {
-      if (d && !d.healed && d.verdict !== 'reachable') { setProNotice((cur) => cur ?? d.message); setDiagOffer(true); }
+      if (d && !d.healed && d.verdict !== 'reachable') { connectionNotice.current = d.message; setProNotice((cur) => cur ?? d.message); setDiagOffer(true); }
     }).catch(() => {});
     const offDiag = window.electronAPI?.onConnectDiagnosis?.((d) => {
-      if (d && !d.healed && d.verdict !== 'reachable') { setProNotice(d.message); setDiagOffer(true); }
+      if (!d) return;
+      if (!d.healed && d.verdict !== 'reachable') { connectionNotice.current = d.message; setProNotice(d.message); setDiagOffer(true); return; }
+      // Natively answers again: the finding is over (a Pro notice is not).
+      setProNotice((cur) => (cur === connectionNotice.current ? null : cur));
+      setDiagOffer(false);
     });
     return () => { off?.(); offDiag?.(); };
   }, []);
@@ -1331,6 +1339,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     el.classList.add('t-notice-shake');
   }, [error]);
   const trialPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pageOpenRef = useRef(true);
 
   useEffect(() => {
     (async () => {
@@ -1488,7 +1497,16 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     }
   }, []);
 
+  // Not once the page was left: a trial that was still being looked up or started then
+  // left a poll behind that ran until the app was quit (2026-12-24).
+  const pollTrial = useCallback((everyMs: number) => {
+    if (!pageOpenRef.current) return;
+    if (trialPollRef.current) clearInterval(trialPollRef.current);
+    trialPollRef.current = setInterval(refreshTrial, everyMs);
+  }, [refreshTrial]);
+
   useEffect(() => {
+    pageOpenRef.current = true;
     // On mount: read local trial token (no network) to determine initial render state,
     // then fetch live usage from server. Setting trialState from local data first
     // prevents the "start trial" card from flashing while the server call is in flight.
@@ -1530,15 +1548,16 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         // Fetch live usage + start 15s polling (was 30s — halved so counters
         // feel more responsive during an active session).
         refreshTrial();
-        trialPollRef.current = setInterval(refreshTrial, 15_000);
+        pollTrial(15_000);
       } finally {
         setIsCheckingTrial(false);
       }
     })();
     return () => {
+      pageOpenRef.current = false;
       if (trialPollRef.current) clearInterval(trialPollRef.current);
     };
-  }, [refreshTrial]);
+  }, [refreshTrial, pollTrial]);
 
   // Main ends the trial in two places this panel does not drive: storing a real
   // Natively key (the purchase path, which can also be a key saved from the box
@@ -1607,7 +1626,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         usage: res.usage ?? { ai: 0, stt_seconds: 0, search: 0 },
       });
       if (!res.expired) {
-        trialPollRef.current = setInterval(refreshTrial, 30_000);
+        pollTrial(30_000);
       }
     } catch (e: any) {
       setTrialError(e.message || 'Network error');
@@ -1786,7 +1805,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     setError(null);
     setUsageCache(null);
     try {
-      await window.electronAPI.setNativelyApiKey('');
+      const cleared = await window.electronAPI.setNativelyApiKey('');
+      if (cleared && cleared.success === false) throw new Error(cleared.error || '');
       // A held pack key becomes the saved key when the plan's key is removed
       // (set-natively-api-key does it): show it as saved, not as no key.
       if (heldPack?.state.held) {

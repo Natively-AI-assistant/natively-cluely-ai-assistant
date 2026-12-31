@@ -100,7 +100,7 @@ const groups = parseProtectionGroups(body);
 // the top of this file.
 const createWindowBody = extractMethodBody(
     source,
-    /(?:public\s+|private\s+|protected\s+)?createWindow\s*\(\s*\)\s*:\s*void\s*\{/,
+    /(?:public\s+|private\s+|protected\s+)?createWindow\s*\([^)]*\)\s*:\s*void\s*\{/,
     'createWindow',
 );
 const createAuxBody = extractMethodBody(

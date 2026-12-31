@@ -252,6 +252,7 @@ import {
   shouldDedupeOverlayAction,
 } from '../lib/overlayActionDedup.mjs';
 import { shouldDedupeManualSubmit } from '../lib/overlaySubmitDedup.mjs';
+import { attachScrollFade } from '../lib/scrollFade';
 import { decideScrollInterrupt } from '../lib/scrollInterruptDecision.mjs';
 import {
   answerStartFollowTarget,
@@ -274,6 +275,8 @@ import {
   finalizeStreamingByIntentMessages,
   prepareIntelligenceStreamPlaceholderMessages,
   discardStreamingByIntentMessages,
+  closeOpenRowsMessages,
+  dropEmptyRowMessages,
   dropSealedEmptyByIntentMessages,
 } from '../lib/overlayMessagePersistence.mjs';
 import {
@@ -303,6 +306,7 @@ import {
 import {
   decideHeightCommit,
   shouldReportTweenHeight,
+  windowHeightInWidthRun,
 } from '../lib/overlayHeightTween.mjs';
 import { planResizeRelease } from '../lib/overlaySnapToAuto.mjs';
 import { shouldAcceptIntelligenceIpc } from '../lib/overlayIntelligenceGeneration.mjs';
@@ -337,8 +341,13 @@ import {
   type OverlayResizeDirection,
 } from '../lib/overlayCustomSize.mjs';
 import { boundChatKey, isBoundChatKey, routeBoundChatEvent, cardsOfStoppedStreams, startedIsNewestQuestion } from '../lib/parallelChatAnswers.mjs';
+import {
+  answerKindOfPress, givesWayToLaterPress, isNamedPress, isOlderLiveKey, kindOfNamedLiveAnswer, olderLiveKey, pressOfOlderLiveKey, pressesOfErrorMode, showsForPresses, showsPressAnswer,
+} from '../lib/overlayPressAnswers.mjs';
+import { splitCodeChecks, withCodeChecks, type CodeCheck } from '../lib/codeCheckResult.mjs';
 import { resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard, liveAnswerDiscardKeepsThinking } from '../lib/chatStreamGuard.mjs';
 import { buildDirectWhatToSayPayload } from '../lib/directAssistWhatToSayPayload.mjs';
+import { directHistoryToSend } from '../lib/directAssistHistory.mjs';
 import { resolveScreenshotPromptText, getScreenshotPresetPrompt } from '../lib/screenshotPrompt';
 import { getKeepAnswerStartInView } from '../lib/answerStartInView';
 import { chatFailureFromError, isProviderFailureSentence } from '../lib/chatFailure.mjs';
@@ -518,8 +527,8 @@ import { forgetSettledSttOutages, sttReconnectingKey, sttStoppedKey } from './ov
 // ── Streaming-height headroom buffer (native OS window resize during token
 // streaming) ─────────────────────────────────────────────────────────────
 // Plain answer streaming (NOT the code-expansion width transition, which
-// already rate-limits + dedupes its own height channel — see
-// heightReportSuppressedUntilRef / HEIGHT_REPORT_INTERVAL_MS in
+// already drives its own height channel in few steps — see
+// heightReportSuppressedUntilRef / windowHeightInWidthRun in
 // startTransition) drives the ResizeObserver at up to 60fps: nearly every
 // streamed token re-wraps text, so the observer can fire on almost every rAF.
 // Each fire used to call reportShellSize() unconditionally, which is an
@@ -2196,19 +2205,22 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   }, [answerPanelPinned]);
 
   const [rollingTranscript, setRollingTranscript] = useState(''); // For interviewer rolling text bar
-  const [isInterviewerSpeaking, setIsInterviewerSpeaking] = useState(false); // Track if actively speaking
   // Debounce partial STT ticks so answer/solution rows are not drowned in re-renders.
   const rollingPartialDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRollingPartialRef = useRef<string | null>(null);
   // The bar's committed finals; the live partial is drawn after them and never
   // committed (see rollingTranscriptWithPartial).
   const rollingCommittedRef = useRef('');
-  const interviewerSpeakingRef = useRef(false);
   const pinAnswerPanelRef = useRef<() => void>(() => {});
   const [voiceInput, setVoiceInput] = useState(''); // Accumulated user voice input
   const voiceInputRef = useRef<string>(''); // Ref for capturing in async handlers
   const textInputRef = useRef<HTMLInputElement>(null); // Ref for input focus
-  const isStealthRef = useRef<boolean>(false); // Tracks if the next expansion should be stealthy
+  // Set by the user's own toggle: the one way a collapsed overlay comes back
+  // with the keyboard. All else that reopens it (a screenshot landing, a
+  // shortcut, a phone question, a warning) leaves the focus in the app it is in.
+  // It was the other way round, a "quiet" mark each caller set and a 500 ms timer
+  // took away: a capture that took longer took the focus with it (2026-12-25).
+  const takeFocusOnShowRef = useRef(false);
   // Startup-flicker guards (restored from 2de1b62, reverted by 18b139b):
   //  - isExpandedEffectInitializedRef: skip the FIRST run of the visibility-sync
   //    effect so the mount-time isExpanded=true does not fire showWindow() and
@@ -2312,6 +2324,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const lastManualSubmitRef = useRef<{ text: string; atMs: number } | null>(null);
   /** Blocks duplicate quick-action LLM calls (Clarify, Follow-up, Brainstorm, Answer). */
   const overlayActionInFlightRef = useRef(new Set<string>());
+  // Those of them whose answer is no longer wanted: stopped, or (Code hint and
+  // Brainstorm) replaced by another one. What still arrives for them is not
+  // shown (src/lib/overlayPressAnswers.mjs).
+  const mutedPressesRef = useRef(new Set<string>());
+  // Those still waiting here for their page or screenshot: the engine has not been asked yet.
+  const waitingPressesRef = useRef(new Set<string>());
   const lastOverlayActionRef = useRef<{ key: string; atMs: number } | null>(null);
   // Set when the user tried to engage the tap but Accessibility isn't
   // granted yet. Renders the inline permission banner so we never silently
@@ -2588,6 +2606,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const failedLine = useCallback((raw: unknown): { text: string; failure: DirectAssistAnswerFailure } => {
     const failure = chatFailureFromError(raw, { provider: chatProviderLabelRef.current });
     reportAnswerFailed(failure, raw);
+    return { text: directAssistFailureText(failure, chatFailureT.current), failure };
+  }, []);
+  // An answer that ended without a word.
+  const emptyAnswerLine = useCallback((): { text: string; failure: DirectAssistAnswerFailure } => {
+    const failure: DirectAssistAnswerFailure = { code: 'INCOMPLETE_STREAM', message: '', provider: chatProviderLabelRef.current || undefined };
+    reportAnswerFailed(failure);
     return { text: directAssistFailureText(failure, chatFailureT.current), failure };
   }, []);
 
@@ -3298,18 +3322,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     setAudioWarnings((s) => offerAudioWarning(s, w));
   }, []);
   // A warning that stops the meeting being heard (a blocked permission, a
-  // capture that gave up) reopens a collapsed overlay, WITHOUT focus: set
-  // isStealthRef first, as onEnsureExpanded does, or the [isExpanded] effect
-  // calls show()+focus() and the overlay takes the keyboard from the call
-  // (WindowHelper). An overlay already open is left alone, so the next
-  // expansion the user makes is not made quiet. A warning that main is still
+  // capture that gave up) reopens a collapsed overlay, without focus
+  // (takeFocusOnShowRef). A warning that main is still
   // retrying, or advice, only sets the banner: someone who hid the overlay
   // mid-call is not interrupted for it.
-  const revealOverlayForWarning = useCallback(() => {
-    if (isExpandedRef.current) return;
-    isStealthRef.current = true;
-    setIsExpanded(true);
-  }, []);
+  const revealOverlayForWarning = useCallback(() => setIsExpanded(true), []);
   // UX2: in-flight guard for the "Repair Permissions" button so a double-click
   // can't fire two concurrent tccutil sequences (whose second-arriving response
   // would clobber the first's banner mid-render).
@@ -4083,11 +4100,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // 30ms behind is a visibly sliced send button. Measured live before this:
       // at t=474ms the card was 412 and the window still 380. Leading also cuts
       // the native calls for an expand from ~9 to 1.
-      // SHRINKING — the window FOLLOWS the animated height, rate-limited. It may
-      // not shrink ahead of the panel (that clips), and a follower's lag leaves
-      // the window a few px taller than the panel for ~30ms, which is
-      // transparent and gone by the settle. The persistent version of that gap
-      // is the dead strip that swallowed desktop clicks; a transient one is not.
+      // SHRINKING — the window STAYS until the settle. It may not shrink ahead of
+      // the panel (that clips), and following it cost frames (shouldReportTweenHeight).
+      // The gap below the panel is transparent and lasts as long as the tween. The
+      // persistent version of that gap is the dead strip that swallowed desktop
+      // clicks; a transient one is not.
       //
       // The suppression deadline EXTENDS rather than resets, so a height tween
       // overlapping a width tween cannot hand reporting back early.
@@ -4101,7 +4118,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       const chromeNow =
         (contentRef.current?.offsetHeight ?? 0) - (viewportBoxRef.current?.offsetHeight ?? 0);
       let lastReportAt = 0;
-      let lastReported = -1;
+      let lastReported = lastWindowHeightAskedRef.current;
       let healsIssued = 0;
       let leadPending: Promise<void> | null = null;
       if (growing && chromeNow > 0) {
@@ -4327,6 +4344,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // contract.
   }, [showAnswerPanel, commitViewportHeight]);
 
+  // The answer area's faded edges (index.css, .overlay-scroll-fade), for as
+  // long as the scroller is mounted.
+  useLayoutEffect(() => {
+    const scroller = scrollContainerRef.current;
+    if (!scroller) return;
+    return attachScrollFade(scroller, { top: 24, bottom: 32, name: '--ov-fade' });
+  }, [showAnswerPanel]);
+
   useEffect(
     () => () => {
       viewportTweenRef.current?.stop();
@@ -4467,14 +4492,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       //   • driven from the spring's onUpdate (same frame it reads offsetHeight
       //     from, so the window edge and the panel are computed from one
       //     consistent layout, never a frame apart);
-      //   • rate-limited to ~30fps (33ms) so a height step from streaming growth
-      //     mid-tween stays below perception;
-      //   • integer-deduped, so a stable height issues no redundant setBounds
-      //     (no needless blur re-raster).
-      // 30fps stays well under 60fps, so it does not reintroduce the per-frame
-      // native setBounds that the suppression machinery exists to prevent.
-      let lastHeightReportAt = 0;
-      const HEIGHT_REPORT_INTERVAL_MS = 33; // ~30fps
+      //   • only ever upwards, a whole buffer at a time (windowHeightInWidthRun):
+      //     each new size costs the window a surface and often a frame.
       // What the OS window has been TOLD. ARM THE HEADROOM UP FRONT rather than
       // seeding with the panel's current height: the grow branch below can only
       // react on the frame AFTER the panel crosses this value, so with no
@@ -4487,7 +4506,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       let committedWindowHeight = contentRef.current?.offsetHeight ?? 0;
       if (committedWindowHeight > 0) {
         committedWindowHeight += STREAMING_HEIGHT_GROW_BUFFER_PX;
-        lastHeightReportAt = Date.now();
         resizeOverlayWindow(committedWindowHeight);
         syncStreamingHeightBaseline(committedWindowHeight);
       }
@@ -4571,27 +4589,18 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           // within one frame. Re-committing while half the buffer is still
           // unused means the panel never reaches the window's edge at all, so
           // any single-frame step below that half can't clip.
-          if (h + STREAMING_HEIGHT_GROW_BUFFER_PX / 2 > committedWindowHeight) {
-            committedWindowHeight = h + STREAMING_HEIGHT_GROW_BUFFER_PX;
-            lastHeightReportAt = Date.now();
-            resizeOverlayWindow(committedWindowHeight);
-            syncStreamingHeightBaseline(committedWindowHeight);
-            return;
-          }
-
-          // SHRINKING follows, rate-limited — a window taller than the panel is
-          // transparent and harmless, so it can lag. The `- BUFFER` guard is
-          // what stops this branch from immediately undoing the headroom the
-          // grow branch just committed and oscillating (+96/-96) against it:
-          // while the panel is still climbing INTO that headroom it is by
-          // definition within a buffer of the window, so nothing is reported.
-          const now = Date.now();
-          if (h >= committedWindowHeight - STREAMING_HEIGHT_GROW_BUFFER_PX) return;
-          if (now - lastHeightReportAt < HEIGHT_REPORT_INTERVAL_MS) return;
-          lastHeightReportAt = now;
-          committedWindowHeight = h;
-          resizeOverlayWindow(h);
-          syncStreamingHeightBaseline(h);
+          //
+          // A panel that gets SHORTER is not followed: the window is taller than
+          // it, transparent there, until onComplete. See windowHeightInWidthRun.
+          const next = windowHeightInWidthRun({
+            panelHeight: h,
+            committedHeight: committedWindowHeight,
+            bufferPx: STREAMING_HEIGHT_GROW_BUFFER_PX,
+          });
+          if (next === null) return;
+          committedWindowHeight = next;
+          resizeOverlayWindow(next);
+          syncStreamingHeightBaseline(next);
         },
         onComplete: () => {
           animationControlsRef.current = null;
@@ -5208,6 +5217,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     interfaceTheme,
   ]);
 
+  // Cmd/Ctrl+B and the pill's Hide / Show.
+  const toggleExpanded = useCallback(() => {
+    // Set with the state: of two presses before React draws, the second takes the first one back.
+    setIsExpanded((prev) => {
+      takeFocusOnShowRef.current = !prev;
+      return !prev;
+    });
+  }, []);
+
   useEffect(() => {
     const unsubscribe = window.electronAPI?.onOverlayUiAction?.((action) => {
       switch (action?.type) {
@@ -5215,7 +5233,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           handleManualResizeToggle();
           break;
         case 'toggle-expand':
-          setIsExpanded((prev) => !prev);
+          toggleExpanded();
           break;
         // Main has already ended the meeting (the pill's Stop no longer
         // round-trips through this renderer); this is bookkeeping only.
@@ -5876,18 +5894,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // First run is the mount-time isExpanded=true. main.startMeeting() has
     // already shown the overlay via switchToOverlay(); calling showWindow()
     // here would re-enter switchToOverlay() (a second setBounds + focus()),
-    // producing the startup focus flash. Skip it exactly once. The
-    // `ensure-expanded` IPC handler still sets isStealthRef before any later
-    // expansion, so stealth is preserved.
+    // producing the startup focus flash. Skip it exactly once.
     if (!isExpandedEffectInitializedRef.current) {
       isExpandedEffectInitializedRef.current = true;
-      isStealthRef.current = false;
       return;
     }
 
     if (isExpanded) {
-      window.electronAPI.showWindow(isStealthRef.current);
-      isStealthRef.current = false; // Reset back to default
+      const withoutFocus = !takeFocusOnShowRef.current;
+      takeFocusOnShowRef.current = false;
+      window.electronAPI.showWindow(withoutFocus);
       // Force a re-measure after re-expand. While hidden, reportShellSize is
       // suppressed (see its !isExpandedRef guard) AND the ResizeObserver does
       // not fire on opacity/scale/y transforms (they don't change offsetHeight)
@@ -5966,22 +5982,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // Keyboard shortcut to toggle expanded state (via Main Process)
   useEffect(() => {
     if (!window.electronAPI?.onToggleExpand) return;
-    const unsubscribe = window.electronAPI.onToggleExpand(() => {
-      setIsExpanded((prev) => !prev);
-    });
+    const unsubscribe = window.electronAPI.onToggleExpand(toggleExpanded);
     return () => unsubscribe();
-  }, []);
+  }, [toggleExpanded]);
 
   // Ensure overlay is expanded when requested by main process (e.g. after switching to overlay mode).
-  // IMPORTANT: set isStealthRef before setIsExpanded so that if isExpanded was false, the
-  // isExpanded effect fires showWindow(true) instead of showWindow(false). Without this,
-  // ensure-expanded on a collapsed overlay would trigger show()+focus(), breaking stealth.
   useEffect(() => {
     if (!window.electronAPI?.onEnsureExpanded) return;
-    const unsubscribe = window.electronAPI.onEnsureExpanded(() => {
-      isStealthRef.current = true;
-      setIsExpanded(true);
-    });
+    const unsubscribe = window.electronAPI.onEnsureExpanded(() => setIsExpanded(true));
     return () => unsubscribe();
   }, []);
 
@@ -6019,15 +6027,19 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const clearParkedStreamsRef = useRef<() => void>(() => {});
   // Set below with the parked streams (endAllBoundChats).
   const endAllBoundChatsRef = useRef<() => void>(() => {});
+  // Every listener of this page is there once its first effects have run: the main process may speak.
+  useEffect(() => { window.electronAPI?.notifyOverlayListens?.(); }, []);
   useEffect(() => {
     if (!window.electronAPI?.onSessionReset) return;
     const unsubscribe = window.electronAPI.onSessionReset((payload) => {
       console.log('[NativelyInterface] Resetting session state...');
-      window.electronAPI?.cancelChatStream?.();
-      endAllBoundChatsRef.current();
-      chatStreamIdRef.current = null;
-      chatStreamSourceRef.current = null;
-      requestStartTimeRef.current = null;
+      // Every answer of the last meeting ends, as on Stop (a stable callback
+      // declared below, reached as in the mode-change listener above). A Direct
+      // Assist answer left running blocked every other answer of the next
+      // meeting, and any left in the slot swallowed its first live answer
+      // (2026-12-24).
+      cancelActiveChatStream();
+      directAssistHistoryRef.current = [];
       // A hold left over from the last meeting must not carry into this one.
       releaseAnswerStartHold();
       resumeAutoScroll();
@@ -6095,6 +6107,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       shellWidth.set(defaultCollapsedForRowRef.current);
       setInputValue('');
       setAttachedContext([]);
+      // Like the screenshots: a page captured in the last meeting went with
+      // the first answer of this one (2026-12-24).
+      consumeDirectPageContext();
       setManualTranscript('');
       setVoiceInput('');
       // The refs are the dictation source of truth (the final-transcript
@@ -6113,8 +6128,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       pendingRollingPartialRef.current = null;
       rollingCommittedRef.current = '';
       setRollingTranscript('');
-      setIsInterviewerSpeaking(false);
-      interviewerSpeakingRef.current = false;
       // Reset STT status to 'awaiting-audio' on session reset. The previous
       // session's 'connected' state must not carry over into a new meeting
       // before we've verified live audio is flowing on the new pipeline.
@@ -6145,6 +6158,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     });
     return () => unsubscribe();
   }, []);
+
+  // Taken off the tray by the user: its file goes too. Code hint and Brainstorm
+  // read the screenshot queue when nothing is attached, and sent it anyway.
+  const discardShots = (paths: string[]) => {
+    for (const path of paths) void window.electronAPI?.deleteScreenshot?.(path)?.catch(() => {});
+  };
 
   const handleScreenshotAttach = (data: { path: string; preview: string; formulaCapture?: string; quiet?: boolean }) => {
     // A phone capture or photo is quiet: it joins the tray (which the phone
@@ -6417,83 +6436,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // per the comment above); also used by ensureRevealTicker to detect "this
   // is a new stream" and reset the pacer state.
   const revealTickerMsgIdRef = useRef<string | null>(null);
-  // PERF: onRAGStreamChunk previously called setMessages() (full array clone +
-  // per-token re-render) on every chunk — the same per-token cost the Gemini
-  // token stream above was already fixed for via rAF coalescing. RAG chunks
-  // come from the same SSE-derived async generator (ipcHandlers.ts `for await
-  // (const chunk of stream) event.sender.send(...)`), so a long meeting-recall
-  // answer hit the identical N-renders-per-answer cost.
-  //
-  // ragArrivedTextRef accumulates the FULL text that has arrived for the
-  // current RAG answer — never truncated, mirroring streamingTextRef in the
-  // main path. This bubble is rendered through normal React state
-  // (lastMsg.text), not a DOM ref, so committing text to state IS the
-  // "paint" step: each tick, ragRevealTick commits `ragArrivedTextRef.current
-  // .slice(0, ragPacerRef.current.revealedLen)` — the same rate-capped
-  // cursor-over-accumulated-text shape as the main streaming path, so a
-  // burst of RAG chunks paces identically instead of dumping into the bubble
-  // at once. (An earlier version kept a SHRINKING queue instead — sliced the
-  // revealed prefix off the front of the buffer every tick — which doesn't
-  // carry per-stream pacer state cleanly and could stall permanently if a
-  // boundary-holdback made zero progress against a buffer that never grows
-  // again before the stream ends. The cursor shape has no such failure
-  // mode: forward progress is guaranteed by tickPacer/snapRevealBoundary
-  // against the same accumulated text every time.)
-  const ragArrivedTextRef = useRef<string>('');
-  const ragPacerRef = useRef(createPacerState());
-  const ragLastTsRef = useRef<number | null>(null);
-  const ragChunkRafRef = useRef<number | null>(null);
-  // True once onRAGStreamComplete has fired for the CURRENT RAG answer but
-  // the reveal ticker hasn't yet caught up to the full arrived text — i.e.
-  // "the provider is done, keep draining, then finalize." Per
-  // STREAM_RENDER_CONFIG.flushImmediatelyOnComplete (default false), the
-  // isStreaming:false commit is deferred to ragRevealTick's own catch-up
-  // check rather than happening the instant the network signals done — see
-  // that function below. Reset to false whenever the RAG state is reset
-  // (flushRagChunkBuffer, forceFinalizeStaleRagStream, or the catch-up commit
-  // itself), so a new RAG answer never inherits a stale "done" flag.
-  const ragDoneRef = useRef(false);
-
-  // A NEW RAG query can start (a new placeholder about to be pushed as "the
-  // last message") while a PREVIOUS RAG answer's deferred drain is still in
-  // flight — plausible in a live interview via a rapid follow-up question.
-  // RAG has no explicit per-message id (unlike the main streaming path's
-  // streamingMsgIdRef); it operates positionally on "the last isStreaming
-  // system message", so a still-draining old stream and a brand-new
-  // placeholder would otherwise collide: the old stream's ticker would keep
-  // committing ITS text onto whatever is now the LAST message — the new
-  // placeholder. Call this immediately before pushing a new RAG placeholder
-  // / invoking ragQueryLive to force the old stream to its final state
-  // first (same "abandon whatever was there" pattern as flushToken /
-  // queueToken's shouldFlushPreviousStream branch on the main path).
-  const forceFinalizeStaleRagStream = useCallback(() => {
-    if (ragChunkRafRef.current !== null) {
-      cancelAnimationFrame(ragChunkRafRef.current);
-      ragChunkRafRef.current = null;
-    }
-    const fullText = ragArrivedTextRef.current;
-    if (fullText) {
-      setMessages((prev) => {
-        const lastMsg = prev[prev.length - 1];
-        if (lastMsg && lastMsg.isStreaming && lastMsg.role === 'system') {
-          const updated = [...prev];
-          updated[prev.length - 1] = {
-            ...lastMsg,
-            text: fullText,
-            isStreaming: false,
-            isCode: fullText.includes('```'),
-          };
-          return updated;
-        }
-        return prev;
-      });
-    }
-    ragArrivedTextRef.current = '';
-    ragPacerRef.current = createPacerState();
-    ragLastTsRef.current = null;
-    ragDoneRef.current = false;
-  }, []);
-
   // Active chat stream id (audit finding #3). The main process emits chat tokens
   // on one channel from both the desktop and phone-mirror paths; this lets us drop
   // tokens/done from a superseded stream. null = no id adopted yet (back-compat).
@@ -6520,8 +6462,83 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // renderer. The numeric MAX tombstone rejects tagged generations through the
   // existing newest-wins guard; this companion flag also rejects older/id-less
   // finals after the Direct reveal has sealed and activeDirectAssistRef clears.
-  // A deliberate new legacy WTA/code-hint/brainstorm request revives the lane.
+  // A deliberate new legacy WTA/code-hint/brainstorm request revives the lane,
+  // and so does a generation never received before: an Auto Answer, which no
+  // press announces. Without that every Auto Answer after the first Direct
+  // question stayed hidden (2026-12-24).
   const legacyIntelligenceTombstonedRef = useRef(false);
+  // Newest live-answer generation received, shown or not (ids only grow).
+  const newestLiveGenIdRef = useRef(-1);
+  // Every live answer up to this generation is over: a press took its place,
+  // or Stop ended it. Its last words and its discard are not the next one's:
+  // the discard took the new answer's row away (2026-12-25). Infinity while
+  // Stop waits for main to say how far it reached.
+  const endedLiveAnswersRef = useRef(-1);
+  // The last live answer that finished, and its card: where the result of its code check goes.
+  const finishedLiveAnswerRef = useRef<{ generationId: number; rowId: string } | null>(null);
+  const [codeChecks, setCodeChecks] = useState<CodeCheck<Message>[]>([]);
+  useEffect(() => {
+    if (codeChecks.length === 0) return;
+    const { due, waiting } = splitCodeChecks(messages, codeChecks);
+    if (due.length > 0) setMessages((prev) => withCodeChecks(prev, due));
+    if (waiting.length < codeChecks.length) setCodeChecks(waiting);
+  }, [messages, codeChecks]);
+  /**
+   * Whether Direct Assist retired the live answer this event belongs to. One
+   * first received while a Direct answer is being written is retired as well:
+   * shown afterwards, it would start in the middle of a sentence.
+   */
+  const isRetiredLiveAnswer = useCallback((generationId: unknown): boolean => {
+    if (typeof generationId === 'number' && generationId > newestLiveGenIdRef.current) {
+      newestLiveGenIdRef.current = generationId;
+      if (activeDirectAssistRef.current) {
+        // (A Code hint pressed during the Direct answer had taken it off.)
+        legacyIntelligenceTombstonedRef.current = true;
+      } else if (legacyIntelligenceTombstonedRef.current) {
+        legacyIntelligenceTombstonedRef.current = false;
+        liveAnswerGenIdRef.current = null;
+      }
+    }
+    if (typeof generationId === 'number' && generationId <= endedLiveAnswersRef.current) return true;
+    return legacyIntelligenceTombstonedRef.current;
+  }, []);
+  // Code hint and Brainstorm write without a run's id: one that another answer
+  // takes the place of is known by its press.
+  const retireNamedAnswers = useCallback((kinds: string[] = ['code_hint', 'brainstorm']) => {
+    for (const actionKey of kinds) {
+      if (isNamedPress(actionKey) && overlayActionInFlightRef.current.has(actionKey)) mutedPressesRef.current.add(actionKey);
+    }
+  }, []);
+  // What to Answer, Code hint or Brainstorm was pressed. The engine writes one
+  // answer at a time, so the live one is over as soon as it starts on this press;
+  // until then it goes on in its own card (parkOlderLiveAnswer below).
+  const parkOlderLiveAnswerRef = useRef<(actionKey?: string) => void>(() => {});
+  const startLiveAnswerPress = useCallback((actionKey: string) => {
+    legacyIntelligenceTombstonedRef.current = false;
+    endedLiveAnswersRef.current = Math.max(endedLiveAnswersRef.current, newestLiveGenIdRef.current);
+    parkOlderLiveAnswerRef.current(actionKey);
+    liveAnswerGenIdRef.current = null;
+  }, []);
+  // Whether an answer of this kind is shown: one whose press is still running
+  // always, unless it was stopped or replaced; one no press here is waiting
+  // for (asked from the phone) not while a Direct answer is being written.
+  const showsAnswerOf = useCallback((
+    kind: string,
+    otherwise: boolean = !activeDirectAssistRef.current && endedLiveAnswersRef.current !== Infinity,
+  ): boolean => showsPressAnswer(kind, {
+    inFlight: overlayActionInFlightRef.current, muted: mutedPressesRef.current, otherwise,
+  }), []);
+  // The same for Code hint and Brainstorm, which a Direct question retires.
+  const showsNamedLiveAnswer = useCallback((kind: string): boolean => (
+    showsAnswerOf(kind, legacyIntelligenceTombstonedRef.current ? false : undefined)
+  ), [showsAnswerOf]);
+  // A finished Direct answer owns the overlay until its text is all on screen.
+  // Another answer taking the slot shows the rest at once, and that ends it
+  // too: left set, every later answer of the engine stayed hidden (2026-12-25).
+  const releaseFinishedDirectAssist = useCallback((msgId: string | null) => {
+    const direct = activeDirectAssistRef.current;
+    if (direct?.completed && direct.placeholderId === msgId) activeDirectAssistRef.current = null;
+  }, []);
   // Deferred-finalize bookkeeping. THE ONE mechanism for "commit this row's
   // final isStreaming:false only once the reveal ticker has actually caught
   // up to the full text" — used by BOTH:
@@ -6532,9 +6549,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   //     WHOLE text into streamingTextRef in one shot, as if it had all
   //     "arrived" in one IPC tick, so it types itself out instead of popping
   //     in whole.
-  //   • finalizeWhenRevealCaughtUp (below) / onGeminiStreamDone / the RAG
-  //     complete handler: a REAL token-by-token stream whose provider has
-  //     genuinely finished. Per STREAM_RENDER_CONFIG.flushImmediatelyOnComplete
+  //   • finalizeWhenRevealCaughtUp (below) / onGeminiStreamDone: a REAL
+  //     token-by-token stream whose provider has genuinely finished. Per
+  //     STREAM_RENDER_CONFIG.flushImmediatelyOnComplete
   //     (default false), the ANIMATION does not snap to complete just
   //     because the network did — it keeps draining at the same
   //     deterministic rate all the way to the last character, so the
@@ -6905,6 +6922,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // fullText.length, so this falls through to the reschedule below exactly
     // as intended — no special-casing needed for those states.)
     if (pacer.revealedLen >= fullText.length) {
+      // The silence until the next token is not time to show text in: counted, it
+      // paid for hundreds of characters, and they came up in one frame.
+      revealLastTsRef.current = null;
       // Synthetic-replay completion (see typeOutCompleteAnswer / the
       // pendingFinalizeRef block above): this stream was a
       // complete-block answer we're replaying as if it were typed, so
@@ -7149,7 +7169,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // a live answer's generation id), so a newer answer is not merged into it.
   // idle: the guarantee that a parked stream ends. Main sends no done for a
   // stream it cancelled or found stale, so one that hears nothing for
-  // PARKED_STREAM_IDLE_MS is sealed as it stands.
+  // PARKED_STREAM_IDLE_MS is sealed as it stands. A card still waiting for its
+  // first word gets longer: a slow model lost its "Thinking" after 30 s, and
+  // its answer landed below the newer card (2026-12-25).
   type ParkedStreamEntry = {
     msgId: string;
     text: string;
@@ -7158,6 +7180,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     streamId?: number | null;
   };
   const PARKED_STREAM_IDLE_MS = 30_000;
+  const PARKED_FIRST_WORD_MS = 180_000;
   const parkedStreamsRef = useRef(new Map<string, ParkedStreamEntry>());
   // The last chat answer sealed by the idle timer (main had not sent its done
   // yet, e.g. a long validate-then-repair). Its late done/error still belongs
@@ -7174,10 +7197,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   //   desktopChatRowsRef   cards of overlay questions whose stream has not ended
   //   sealedBoundChatTextRef  a card the idle timer closed -> its text, so late words continue it
   //   newestChatRowRef     the newest question's card (its started moves the stale floor)
+  // A question asked on the phone gets a card tied to its stream as well
+  // (2026-12-25): a typed question no longer cuts it short, and the phone's no
+  // longer lose their words to one. Its words come here only while it is tied.
+  //   phoneChatRef         the phone question shown last, and its stream
   const chatRowByStreamRef = useRef(new Map<number, string>());
   const desktopChatRowsRef = useRef(new Set<string>());
   const sealedBoundChatTextRef = useRef(new Map<string, string>());
   const newestChatRowRef = useRef<string | null>(null);
+  const phoneChatRef = useRef<{ msgId: string; streamId: number } | null>(null);
   // An overlay question's stream is over (done, error, stopped): its card is no longer tied to it.
   const endBoundChatRow = useCallback((msgId: string) => {
     desktopChatRowsRef.current.delete(msgId);
@@ -7222,20 +7250,28 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // (Re)start a parked stream's idle timer.
   const touchParked = useCallback((intent: string, parked: ParkedStreamEntry) => {
     if (parked.idle !== null) clearTimeout(parked.idle);
+    parked.idle = null;
+    // A Direct Assist answer always says when it is over, and is written into
+    // its card by id then.
+    if (activeDirectAssistRef.current?.placeholderId === parked.msgId) return;
     parked.idle = setTimeout(() => {
       parked.idle = null;
       if (parkedStreamsRef.current.get(intent) !== parked) return;
+      // A button's answer: its press is still running, and closes the card when
+      // it returns. Sealed before that, the answer came whole in a second one.
+      const presses = intent === 'what_to_answer' ? [intent, 'code_hint', 'brainstorm'] : [intent];
+      if (presses.some((kind) => showsAnswerOf(kind, false)) || overlayActionInFlightRef.current.has(pressOfOlderLiveKey(intent))) { touchParked(intent, parked); return; }
       if (intent === 'chat') idleSealedChatRef.current = { msgId: parked.msgId, streamId: parked.streamId ?? null, text: parked.text };
       // An overlay question's card: its stream may still answer (main sends no
       // done until it has); late words reopen the card with this text.
       if (isBoundChatKey(intent)) sealedBoundChatTextRef.current.set(parked.msgId, parked.text);
       sealParkedStream(intent);
-    }, PARKED_STREAM_IDLE_MS);
-  }, [sealParkedStream]);
+    }, parked.text ? PARKED_STREAM_IDLE_MS : PARKED_FIRST_WORD_MS);
+  }, [sealParkedStream, showsAnswerOf]);
 
   // Release the slot from the stream holding it, WITHOUT sealing its row, when
   // a stream of another intent is about to take it. Returns whether it parked.
-  const parkActiveStream = useCallback((incomingIntent: string, opts?: { sameIntent?: boolean }) => {
+  const parkActiveStream = useCallback((incomingIntent: string, opts?: { sameIntent?: boolean; as?: string }) => {
     // A new chat question supersedes any idle-sealed chat stream in main (its
     // done is then suppressed), so that record is no longer needed.
     if (incomingIntent === 'chat') idleSealedChatRef.current = null;
@@ -7251,10 +7287,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // Its provider already finished and a deferred finalize is draining it:
       // nothing more will arrive, so the normal flush commits it.
       activeStreamDone: pendingFinalizeRef.current?.msgId === msgId,
-      parkSameIntent: opts?.sameIntent === true && boundChat,
+      parkSameIntent: opts?.as !== undefined || (opts?.sameIntent === true && boundChat),
     })) return false;
     const parkedId = msgId as string;
-    const parkedIntent = boundChat ? boundChatKey(parkedId) : (intent as string);
+    const parkedIntent = opts?.as ?? (boundChat ? boundChatKey(parkedId) : (intent as string));
     const text = streamingTextRef.current;
     // An older parked answer of the same intent is over: closed as it stands.
     sealParkedStream(parkedIntent);
@@ -7262,7 +7298,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // then); before that the slot's adopted id still belongs to an older one.
     const streamId = !text ? null
       : parkedIntent === 'chat' ? chatStreamIdRef.current
-      : parkedIntent === 'what_to_answer' ? liveAnswerGenIdRef.current
+      : parkedIntent === 'what_to_answer' || parkedIntent === olderLiveKey(null) ? liveAnswerGenIdRef.current
       : null;
     const entry: ParkedStreamEntry = { msgId: parkedId, text, raf: null, idle: null, streamId };
     parkedStreamsRef.current.set(parkedIntent, entry);
@@ -7285,6 +7321,57 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     setMessages((prev) => updateParkedStreamRow(prev, parkedId, withDiagramRepairs(text)));
     return true;
   }, [withDiagramRepairs, sealParkedStream, touchParked]);
+
+  // What to answer, Code hint and Brainstorm read their screenshot or the page first. Until
+  // the answer of such a press starts the engine goes on with the older one, and an older one
+  // still reading its own is answered when the later press is done first. Either was cut,
+  // lost or written under the later press's heading (2026-12-25), so it gets a key of its own.
+  parkOlderLiveAnswerRef.current = (actionKey) => {
+    const rowId = liveAnswerRowId();
+    if (rowId !== null) {
+      const key = olderLiveKey((['code_hint', 'brainstorm'] as const).find((kind) => namedAnswerRowRef.current[kind] === rowId) ?? null);
+      if (streamingIntentRef.current === 'what_to_answer') {
+        parkActiveStream('what_to_answer', { as: key });
+      } else {
+        const parked = forgetParked('what_to_answer')!;
+        sealParkedStream(key);
+        parked.raf = null;
+        parkedStreamsRef.current.set(key, parked);
+        touchParked(key, parked);
+        setMessages((prev) => updateParkedStreamRow(prev, parked.msgId, withDiagramRepairs(parked.text)));
+      }
+    }
+    // The words of a Code hint or Brainstorm carry only its name: from now on they are the new one's.
+    if (isNamedPress(actionKey)) sealParkedStream(olderLiveKey(actionKey!));
+  };
+  // The key of the older answer these words, or this end, belong to; null for the current one's.
+  const olderLiveKeyOf = useCallback((item: { question?: string; generationId?: number }): string | null => {
+    const kind = kindOfNamedLiveAnswer(item);
+    const parked = parkedStreamsRef.current.get(olderLiveKey(kind));
+    if (!parked) return null;
+    if (!kind) {
+      if (typeof item.generationId !== 'number') return null;
+      parked.streamId ??= item.generationId; // the first word of a What to answer that was waiting
+      if (parked.streamId !== item.generationId) return null;
+    }
+    return olderLiveKey(kind);
+  }, []);
+  // The engine writes a later answer now: those cut short keep what they have, and
+  // their last words and their failure are not shown. One still without a word may come yet.
+  const sealOlderLiveAnswers = useCallback(() => {
+    for (const [key, parked] of [...parkedStreamsRef.current]) {
+      if (!isOlderLiveKey(key) || !parked.text) continue;
+      sealParkedStream(key);
+      retireNamedAnswers([pressOfOlderLiveKey(key)]);
+    }
+  }, [sealParkedStream, retireNamedAnswers]);
+  // A Code hint or Brainstorm still reading its screenshot, while an older or an automatic answer is written.
+  const isNamedPressWaiting = useCallback((): boolean => (
+    [...parkedStreamsRef.current].some(([key, parked]) => isOlderLiveKey(key) && !parked.text && isNamedPress(pressOfOlderLiveKey(key)))
+  ), []);
+  const parkedKeyOfRow = useCallback((rowId: string): string | null => (
+    [...parkedStreamsRef.current].find(([, parked]) => parked.msgId === rowId)?.[0] ?? null
+  ), []);
 
   // A new overlay question (typed or spoken) is starting: the answer still
   // arriving for the one before it keeps going in its own card. Past
@@ -7406,6 +7493,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // stream's rendered Markdown output doesn't stack under the new intent's
       // finalized React render (same root cause as the flushToken cleanup).
       if (streamingNodeRef.current) streamingNodeRef.current.innerHTML = '';
+      releaseFinishedDirectAssist(prevId);
       streamingNodeRef.current  = null;
       streamingTextRef.current  = '';
       streamingMsgIdRef.current = null;
@@ -7544,6 +7632,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     if (ANSWER_PANEL_INTENTS.has(intent)) {
       pinAnswerPanelRef.current();
     }
+    // A parked answer of the same intent (a Code hint reading its screenshot) still waits for its words:
+    // closed here, its card went empty and stayed so until the whole answer was there (2026-12-25).
+    const stillWaited = parkedRowIds(parkedStreamsRef.current);
     reactStartTransition(() => {
       setMessages((prev) => {
         // ALWAYS use the synchronously-reserved id. Do NOT search for an
@@ -7566,13 +7657,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
             m.role === 'system' &&
             m.isStreaming &&
             m.intent === intent &&
-            m.id !== reservedId,
+            m.id !== reservedId &&
+            !stillWaited.has(m.id),
         )
           ? prev.map((m) =>
               m.role === 'system' &&
               m.isStreaming &&
               m.intent === intent &&
-              m.id !== reservedId
+              m.id !== reservedId &&
+              !stillWaited.has(m.id)
                 ? { ...m, isStreaming: false }
                 : m,
             )
@@ -7587,7 +7680,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // New stream: start the reveal ticker fresh (the pacer resets inside
     // ensureRevealTicker since reservedId != the previous msgId).
     ensureRevealTicker(reservedId);
-  }, [ensureRevealTicker, startTransition, SHELL_WIDTH_EXPANDED, appendParkedToken, parkActiveStream, isAnswerStartHoldBinding, armAutoScrollInterrupt, setJumpToLatestVisible]);
+  }, [ensureRevealTicker, startTransition, SHELL_WIDTH_EXPANDED, appendParkedToken, parkActiveStream, isAnswerStartHoldBinding, armAutoScrollInterrupt, setJumpToLatestVisible, releaseFinishedDirectAssist]);
 
   // registerStreamingNode: ref-callback wired to the streaming bubble's div.
   // Called by React when the node mounts/unmounts.
@@ -7657,6 +7750,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     if (!text) {
       return;
     }
+    releaseFinishedDirectAssist(msgId);
     // Reset imperative refs BEFORE setMessages so the streaming short-circuit
     // in renderMessageText is no longer active when React re-renders the row.
     // Do NOT blank node.innerHTML here: the user is already looking at this
@@ -7675,6 +7769,19 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // visibility scanner clears it as soon as it sees a real [data-code-msg].
     // NOT wrapped in startTransition — ordering must hold.
     setMessages((prev) => commitStreamingFlush(prev, msgId, withDiagramRepairs(text)));
+  }, [releaseFinishedDirectAssist]);
+
+  // The row in the slot has no words and will get none: it goes. (flushToken
+  // leaves such a row open, and nothing else would ever end it.)
+  const dropEmptySlotRow = useCallback(() => {
+    const danglingId = streamingMsgIdRef.current;
+    if (danglingId === null || streamingTextRef.current !== '') return;
+    streamingMsgIdRef.current = null;
+    streamingIntentRef.current = null;
+    streamingRenderModeRef.current = 'imperative';
+    if (streamingNodeRef.current) streamingNodeRef.current.innerHTML = '';
+    streamingNodeRef.current = null;
+    setMessages((prev) => prev.filter((m) => !(m.id === danglingId && m.isStreaming && !m.text)));
   }, []);
 
   const tryBeginOverlayAction = useCallback((actionKey: string): boolean => {
@@ -7692,12 +7799,23 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       return false;
     }
     overlayActionInFlightRef.current.add(actionKey);
+    mutedPressesRef.current.delete(actionKey);
     lastOverlayActionRef.current = { key: actionKey, atMs: nowMs };
     return true;
   }, []);
 
+  // The wait of a press is over: whether it still asks the engine. Not when a button pressed after it is being answered.
+  const takesItsTurn = useCallback((actionKey: string): boolean => {
+    waitingPressesRef.current.delete(actionKey);
+    return !givesWayToLaterPress(actionKey, {
+      inFlight: overlayActionInFlightRef.current, waiting: waitingPressesRef.current, muted: mutedPressesRef.current,
+    });
+  }, []);
+
   const endOverlayAction = useCallback((actionKey: string) => {
     overlayActionInFlightRef.current.delete(actionKey);
+    mutedPressesRef.current.delete(actionKey);
+    waitingPressesRef.current.delete(actionKey);
     // Clear the dedupe stamp once the action has fully completed. The stamp only
     // exists to collapse a near-simultaneous double-fire of the SAME trigger; the
     // in-flight Set already blocks true concurrency. Leaving it set meant a
@@ -7774,6 +7892,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       streamingIntentRef.current = null;
       streamingRenderModeRef.current = 'imperative';
     }
+    if (parkedRowIdFor('chat') === active.placeholderId) clearParkedStream('chat');
 
     setMessages((prev) => {
       const idx = prev.findLastIndex((message) => message.id === active.placeholderId);
@@ -7801,7 +7920,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       return updated;
     });
     setIsProcessing(false);
-  }, []);
+  }, [parkedRowIdFor, clearParkedStream]);
 
   // Every way a direct-ask answer can fail goes through here with DATA; the
   // wording is directAssistFailureText's and directAssistNoticeView's.
@@ -7957,6 +8076,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           finalizeWhenRevealCaughtUp(active.placeholderId, 'chat', answer);
         } else {
           activeDirectAssistRef.current = null;
+          // Written beside another answer: its parked words must not come back
+          // over the finished text.
+          if (parkedRowIdFor('chat') === active.placeholderId) clearParkedStream('chat');
           setMessages((prev) => prev.map((message) =>
             message.id === active.placeholderId
               ? {
@@ -8003,7 +8125,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       settleDirectAssistIncomplete(active, 'Request cancelled.');
     });
     return () => unsubscribe?.();
-  }, [finalizeWhenRevealCaughtUp, queueToken, settleDirectAssistFailure, settleDirectAssistIncomplete]);
+  }, [finalizeWhenRevealCaughtUp, queueToken, settleDirectAssistFailure, settleDirectAssistIncomplete, parkedRowIdFor, clearParkedStream]);
 
   const beginDirectAssist = useCallback(async ({
     source,
@@ -8022,6 +8144,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   }) => {
     legacyIntelligenceTombstonedRef.current = true;
     liveAnswerGenIdRef.current = Number.MAX_SAFE_INTEGER;
+    retireNamedAnswers();
 
     const previous = activeDirectAssistRef.current;
     if (previous) {
@@ -8039,11 +8162,17 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     endAllBoundChatsRef.current();
     chatStreamIdRef.current = null;
     chatStreamSourceRef.current = null;
-    forceFinalizeStaleRagStream();
-    // Every legacy answer stops reaching the overlay while Direct is active,
-    // so a parked one would never hear its end: close it as it stands.
-    sealAllParkedStreams();
+    // A Recap, Clarify, refinement or button of the user's own whose press is
+    // still running goes on in its card: it was cut short and then came back
+    // whole in a second one (2026-12-25). Any other answer, a live one always,
+    // stops reaching the overlay while Direct is active and would never hear
+    // its end: closed as it stands.
+    parkActiveStream('chat');
+    for (const kind of [...parkedStreamsRef.current.keys()]) {
+      if (kind === 'what_to_answer' || !showsAnswerOf(kind, false)) sealParkedStream(kind);
+    }
     flushToken();
+    dropEmptySlotRow();
     // Every Direct Assist turn is one the user started (hotkey, Answer now, a
     // send): follow it even if the chat was held for reading (#723).
     resumeAutoScroll();
@@ -8091,7 +8220,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // prompt rewriting or instruction injection.
         currentRequest,
         skillId: directAssistSkillId(currentRequest),
-        history: directAssistHistoryRef.current.slice(-24),
+        history: directHistoryToSend(directAssistHistoryRef.current),
         ...(directPageContext ? { pageContext: directPageContext } : {}),
         ...(imagePaths && imagePaths.length > 0 ? { imagePaths } : {}),
         ...(transcript ? { transcript } : {}),
@@ -8115,7 +8244,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         message: '',
       });
     }
-  }, [flushToken, sealAllParkedStreams, forceFinalizeStaleRagStream, settleDirectAssistFailure, settleDirectAssistIncomplete, resumeAutoScroll]);
+  }, [flushToken, dropEmptySlotRow, parkActiveStream, sealParkedStream, showsAnswerOf, retireNamedAnswers, settleDirectAssistFailure, settleDirectAssistIncomplete, resumeAutoScroll]);
 
   const cancelActiveChatStream = useCallback(() => {
     // Stop also stops diagram repairs: any in flight is cancelled, and the
@@ -8135,6 +8264,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     endAllBoundChatsRef.current();
     chatStreamIdRef.current = null;
     chatStreamSourceRef.current = null;
+    // Words of the stopped answers that were already on their way opened a card
+    // of their own. The next question's stream says so before its first word.
+    awaitingChatStreamStartRef.current = true;
     requestStartTimeRef.current = null;
     setIsProcessing(false);
     // Stop ends every answer on screen, a parked one too: main suppresses the
@@ -8147,24 +8279,37 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // wired. The main process now suppresses done/error for a cancelled or
     // mode-stale stream (registry invalidation + pre-emit identity check), so
     // nothing would ever finalize that row — it would spin forever. Drop it
-    // here. Committed rows are untouched: the filter only matches the exact
-    // in-flight row (by id) that is still streaming with no text.
-    const danglingId = streamingMsgIdRef.current;
-    if (danglingId !== null && streamingTextRef.current === '') {
-      streamingMsgIdRef.current = null;
-      streamingIntentRef.current = null;
-      streamingRenderModeRef.current = 'imperative';
-      if (streamingNodeRef.current) streamingNodeRef.current.innerHTML = '';
-      streamingNodeRef.current = null;
-      setMessages((prev) => prev.filter((m) => !(m.id === danglingId && m.isStreaming && !m.text)));
-    }
+    // here. Committed rows are untouched: it only takes the exact in-flight
+    // row (by id) that is still streaming with no text.
+    dropEmptySlotRow();
     tokenBufRef.current.intent = '';
     tokenBufRef.current.text = '';
     if (tokenBufRef.current.raf !== null) {
       cancelAnimationFrame(tokenBufRef.current.raf);
       tokenBufRef.current.raf = null;
     }
-  }, [flushToken, settleDirectAssistIncomplete, sealAllParkedStreams]);
+  }, [flushToken, dropEmptySlotRow, settleDirectAssistIncomplete, sealAllParkedStreams]);
+
+  // The Stop key while an answer is being written: every answer ends as it
+  // stands, one of a button or of Auto Answer too. The chat, the session, the
+  // attachments and what is being typed stay. The engine was never told, so
+  // the whole answer came back in a second card (2026-12-25).
+  const stopSeqRef = useRef(0);
+  const stopAnswers = useCallback(() => {
+    for (const actionKey of overlayActionInFlightRef.current) mutedPressesRef.current.add(actionKey);
+    cancelActiveChatStream();
+    // Nothing is left that shows as being written: the next press resets.
+    setMessages(closeOpenRowsMessages);
+    const stop = ++stopSeqRef.current;
+    const received = newestLiveGenIdRef.current;
+    endedLiveAnswersRef.current = Infinity;
+    const stopped = (through: number) => {
+      if (stop === stopSeqRef.current) endedLiveAnswersRef.current = Math.max(received, through);
+    };
+    const call = window.electronAPI?.stopLiveAnswer?.();
+    if (!call) stopped(received);
+    else call.then((reply) => stopped(reply?.stoppedThrough ?? received), () => stopped(received));
+  }, [cancelActiveChatStream]);
 
   const resetChatState = useCallback(() => {
     cancelActiveChatStream();
@@ -8193,8 +8338,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // perceives "my chat message got eaten").
       //
       // Two layers:
-      //   1. `shouldAcceptIntelligenceIpc` rejects the specific WTA-over-chat
-      //      pattern entirely — late WTA must not clobber an active chat.
+      //   1. `shouldAcceptIntelligenceIpc` rejects a what_to_answer without
+      //      words while a chat answer is open: nothing to add. One with words
+      //      gets a card of its own below; the chat row is parked, not written.
       //   2. For any other intent mismatch (e.g. follow-up landing over a
       //      clarify placeholder), pass `null` for streamingMsgId so the
       //      finalize falls through to the by-intent search in
@@ -8211,6 +8357,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           eventIntent: intent,
           activeStreamIntent,
           hasActiveOpenStream,
+          hasText: Boolean(text),
         })
       ) {
         return;
@@ -8347,6 +8494,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // A parked answer's row stays open: it is still receiving its words.
         prepareIntelligenceStreamPlaceholderMessages(prev, intent, placeholderId, parkedRowIds(parkedStreamsRef.current)),
       );
+      return placeholderId;
     },
     [flushToken, pinAnswerPanel, resumeAutoScroll, sealParkedStream, parkActiveStream],
   );
@@ -8357,7 +8505,22 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // The placeholder goes, the same way a discarded What to Answer row does.
   // Only the action's own placeholder, and only while it is still empty: an
   // answer that had begun is never thrown away here.
-  const discardEmptyPlaceholder = useCallback((intent: string) => {
+  const discardEmptyPlaceholder = useCallback((intent: string, rowId?: string) => {
+    if (rowId !== undefined) {
+      // Another press of the same kind has the open row by now (Define while a
+      // Recap was being written): only this press's own row goes (2026-12-25).
+      const openRowId = streamingIntentRef.current === intent ? streamingMsgIdRef.current : parkedRowIdFor(intent);
+      if (openRowId !== rowId) {
+        setMessages((prev) => dropEmptyRowMessages(prev, rowId));
+        return;
+      }
+      // The press is over, so no more words come: the row is closed with those
+      // it has. Left open it stayed "being written" for up to half a minute.
+      if (streamingMsgIdRef.current === rowId && streamingTextRef.current !== '') {
+        flushToken();
+        return;
+      }
+    }
     // The action failed while parked (another answer held the slot): words it
     // had stay and its row is closed; a row with none is taken away.
     if (streamingIntentRef.current !== intent && parkedRowIdFor(intent) !== null) {
@@ -8386,7 +8549,84 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       streamingCodeRafRef.current = null;
     }
     setMessages((prev) => discardStreamingByIntentMessages(prev, intent));
-  }, [parkedRowIdFor, sealParkedStream, dropParkedStream]);
+  }, [flushToken, parkedRowIdFor, sealParkedStream, dropParkedStream]);
+
+  // What to Answer and Brainstorm open rows of one intent, and Code Hint and
+  // Auto Answer write under it too. So when one of those two presses comes to
+  // nothing, the row IT opened is let go, by id and only while it is empty.
+  // By intent, or without looking, that took the slot from whatever was being
+  // written by then: that answer lost its words and went on in a second row
+  // (2026-12-24). Returns whether the row has no words.
+  const releaseEmptyAnswerRow = useCallback((rowId: string): boolean => {
+    const parkedKey = parkedKeyOfRow(rowId);
+    if (parkedKey) {
+      if (parkedStreamsRef.current.get(parkedKey)!.text) return false;
+      clearParkedStream(parkedKey);
+      return true;
+    }
+    if (streamingMsgIdRef.current !== rowId) return true;
+    if (streamingTextRef.current !== '') return false;
+    if (streamingNodeRef.current) streamingNodeRef.current.innerHTML = '';
+    streamingNodeRef.current = null;
+    streamingMsgIdRef.current = null;
+    streamingIntentRef.current = null;
+    streamingRenderModeRef.current = 'imperative';
+    eagerCodeExpansionHoldRef.current = false;
+    if (streamingRafRef.current !== null) {
+      cancelAnimationFrame(streamingRafRef.current);
+      streamingRafRef.current = null;
+    }
+    if (streamingCodeRafRef.current !== null) {
+      cancelAnimationFrame(streamingCodeRafRef.current);
+      streamingCodeRafRef.current = null;
+    }
+    return true;
+  }, [parkedRowIdFor, clearParkedStream]);
+
+  // discardEmptyPlaceholder for those two: "Thinking" goes with the press.
+  // The answer that press waited for ended, failed or was replaced: no more
+  // words come, so its row is closed with those it has, or goes.
+  const closeAnswerRow = useCallback((rowId: string) => {
+    if (releaseEmptyAnswerRow(rowId)) setMessages((prev) => dropEmptyRowMessages(prev, rowId));
+    else {
+      const parkedKey = parkedKeyOfRow(rowId);
+      if (!parkedKey || !sealParkedStream(parkedKey)) flushToken();
+    }
+  }, [releaseEmptyAnswerRow, parkedKeyOfRow, sealParkedStream, flushToken]);
+  // The press's call returned, and every word of an answer is here by then: a
+  // row still empty is one whose answer failed (its failure stands below), and
+  // it stayed on "Thinking" for good (2026-12-25).
+  const dropUnansweredRow = useCallback((rowId: string) => {
+    if (releaseEmptyAnswerRow(rowId)) setMessages((prev) => dropEmptyRowMessages(prev, rowId));
+  }, [releaseEmptyAnswerRow]);
+  // Code hint's and Brainstorm's rows, for a failure the engine reports (onIntelligenceError).
+  const namedAnswerRowRef = useRef({ code_hint: '', brainstorm: '' });
+  // Words or the end of a phone question that has no card here: stopped,
+  // replaced, or asked while a Direct answer was written. They opened a card
+  // of their own that began in the middle of a sentence (2026-12-25).
+  const isUntiedPhoneEvent = useCallback((event: unknown): boolean => {
+    const { source, streamId } = (event ?? {}) as { source?: string; streamId?: number };
+    return source === 'phone' && typeof streamId === 'number' && !chatRowByStreamRef.current.has(streamId);
+  }, []);
+  // A question's answer failed: its own card says so, wherever it is by now.
+  const failChatRow = useCallback((rowId: string, failed: { text: string; failure: DirectAssistAnswerFailure }) => {
+    if (sealParkedStream(boundChatKey(rowId), null, failed)) return;
+    if (streamingMsgIdRef.current === rowId) {
+      flushToken();
+      releaseEmptyAnswerRow(rowId);
+    }
+    setMessages((prev) => {
+      const row = prev.find((m) => m.id === rowId);
+      if (row?.text?.trim()) return prev.map((m) => (m.id === rowId ? { ...m, isStreaming: false, failure: { ...failed.failure, partial: true } } : m));
+      return finalizeOrRestoreParkedRow(prev, rowId, '', 'chat', failed);
+    });
+  }, [sealParkedStream, flushToken, releaseEmptyAnswerRow]);
+  // An overlay or phone question's card with no words yet, its stream still running.
+  const isWaitingChatRow = useCallback((rowId: string): boolean => {
+    if (!desktopChatRowsRef.current.has(rowId)) return false;
+    if (streamingMsgIdRef.current === rowId) return streamingTextRef.current === '';
+    return parkedStreamsRef.current.get(boundChatKey(rowId))?.text === '';
+  }, []);
 
   const displayMessages = useMemo(
     () => collapseConsecutiveDuplicateSystemMessages(messages),
@@ -8489,23 +8729,13 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
         // Route to rolling transcript bar — partials debounced; finals commit immediately.
         if (!transcript.final) {
-          if (!interviewerSpeakingRef.current) {
-            interviewerSpeakingRef.current = true;
-            setIsInterviewerSpeaking(true);
-          }
           applyRollingPartialPreview(transcript.text);
           return;
         }
 
         flushRollingPartialPreview();
-        interviewerSpeakingRef.current = false;
-        setIsInterviewerSpeaking(false);
         rollingCommittedRef.current = mergeRollingTranscriptFinal(rollingCommittedRef.current, transcript.text);
         setRollingTranscript(rollingCommittedRef.current);
-
-        setTimeout(() => {
-          setIsInterviewerSpeaking(false);
-        }, 3000);
       }),
     );
 
@@ -8556,6 +8786,58 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }),
     );
 
+    // A live answer can start while the one before it, already whole, is still being
+    // typed out: the second of two questions in a row. Only a press opens a row of its
+    // own; an Auto Answer's words went on in the finished answer's row, and its final
+    // text then replaced that answer (2026-12-25). A parked answer is of one generation
+    // too: a newer one ends it. Same rule as a parked chat answer's stream id.
+    const makeRoomForLiveAnswer = (generationBefore: number | null, generationId: unknown) => {
+      // Words of a run in the row of a Code hint or Brainstorm, whose own words carry
+      // its name: that press still waits for its screenshot, or was replaced.
+      const liveRow = typeof generationId === 'number' ? liveAnswerRowId() : null;
+      if (liveRow && Object.values(namedAnswerRowRef.current).includes(liveRow)) parkOlderLiveAnswerRef.current();
+      sealOlderLiveAnswers();
+      if (typeof generationId !== 'number') return;
+      const parked = parkedStreamsRef.current.get('what_to_answer');
+      if (parked && parked.streamId == null) parked.streamId = generationId;
+      else if (parked && parked.streamId !== generationId) sealParkedStream('what_to_answer');
+      if (generationId !== generationBefore && streamingIntentRef.current === 'what_to_answer' && streamingTextRef.current) flushToken();
+    };
+    // A Code hint or Brainstorm that waited for its screenshot is being answered: the engine
+    // has replaced the run that wrote a card of its own meanwhile. That card keeps the words it
+    // showed, like one written before the press. One late word of it cut the hint off for good,
+    // and its discard took the card away (2026-12-25).
+    const closeReplacedLiveRun = () => {
+      endedLiveAnswersRef.current = Math.max(endedLiveAnswersRef.current, newestLiveGenIdRef.current);
+      if (streamingIntentRef.current === 'what_to_answer' && streamingTextRef.current && liveAnswerGenIdRef.current != null) flushToken();
+    };
+    const namedPressStarts = (olderKey: string, generationId: unknown) => {
+      if (generationId == null && !parkedStreamsRef.current.get(olderKey)?.text) closeReplacedLiveRun();
+    };
+    // Words of an answer that a later press parked, and its end, go into its own card. False for any other.
+    const writeOlderLiveAnswer = (item: { token: string; question?: string; generationId?: number }): boolean => {
+      const olderKey = olderLiveKeyOf(item);
+      if (!olderKey) return false;
+      isRetiredLiveAnswer(item.generationId);
+      namedPressStarts(olderKey, item.generationId);
+      queueToken(olderKey, item.token);
+      return true;
+    };
+    const endOlderLiveAnswer = (data: { answer: string; question?: string; generationId?: number; stopReason?: string }): boolean => {
+      const olderKey = olderLiveKeyOf(data);
+      if (!olderKey) return false;
+      const { answer, generationId, stopReason } = data;
+      isRetiredLiveAnswer(generationId);
+      namedPressStarts(olderKey, generationId);
+      const rowId = parkedStreamsRef.current.get(olderKey)!.msgId;
+      const ownStop = liveAnswerStopFailure(stopReason);
+      if (ownStop) setMessages((prev) => prev.map((m) => (m.id === rowId ? { ...m, failure: ownStop } : m)));
+      sealParkedStream(olderKey, answer);
+      takeBackWhatToSayNotice(answer);
+      if (generationId != null) finishedLiveAnswerRef.current = { generationId, rowId };
+      return true;
+    };
+
     cleanups.push(
       window.electronAPI.onIntelligenceSuggestedAnswerToken((data) => {
         if (activeDirectAssistRef.current) return;
@@ -8569,19 +8851,26 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
     cleanups.push(
       window.electronAPI.onIntelligenceSuggestedAnswer((data) => {
-        if (activeDirectAssistRef.current) return;
-        if (legacyIntelligenceTombstonedRef.current) return;
+        if (endOlderLiveAnswer(data)) return;
+        const named = kindOfNamedLiveAnswer(data);
+        if (named) {
+          if (!showsNamedLiveAnswer(named)) return;
+        } else {
+          const retired = isRetiredLiveAnswer((data as { generationId?: number }).generationId);
+          if (activeDirectAssistRef.current) return;
+          if (retired) return;
+        }
         // Phase 4 defense-in-depth (forensic-report §6b): drop a final answer
         // belonging to a generation that's already been superseded by a newer
         // one — same supersession guard the streaming token path applies via
         // resolveLiveAnswerBatch. Id-less final answers (legacy answerLLM,
         // code-hint, brainstorm) are always accepted.
-        const decision = resolveLiveAnswerBatch(
-          liveAnswerGenIdRef.current,
-          (data as { generationId?: number }).generationId,
-        );
+        const generationId = (data as { generationId?: number }).generationId;
+        const generationBefore = liveAnswerGenIdRef.current;
+        const decision = resolveLiveAnswerBatch(generationBefore, generationId);
         liveAnswerGenIdRef.current = decision.activeId;
         if (!decision.accept) return;
+        makeRoomForLiveAnswer(generationBefore, generationId);
         takeBackWhatToSayNotice(data.answer);
         // Staleness bound (2026-07-31): generation supersession is WTA-relative
         // only, so a slow generation stays "current" through manual turns and
@@ -8605,6 +8894,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         }
         const answerText = labelLateAnswer(liveRowId, isStale ? data.question : undefined, data.answer);
         finalizeStreamingByIntent('what_to_answer', answerText);
+        // Its card, for the result of its code check. An answer that arrived whole got its card just now.
+        const rowId = liveRowId ?? liveAnswerRowId();
+        finishedLiveAnswerRef.current = rowId != null && generationId != null ? { generationId, rowId } : null;
       }),
     );
 
@@ -8617,6 +8909,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       window.electronAPI.onIntelligenceSuggestedAnswerDiscard?.((data) => {
         if (activeDirectAssistRef.current) return;
         if (legacyIntelligenceTombstonedRef.current) return;
+        // The answer a press replaced, or Stop ended: its row is closed, and
+        // the open one belongs to the press.
+        const olderKey = typeof data?.generationId === 'number' ? olderLiveKeyOf(data) : null;
+        if (olderKey) {
+          if (parkedStreamsRef.current.get(olderKey)!.text) sealParkedStream(olderKey);
+          return;
+        }
+        if (typeof data?.generationId === 'number' && data.generationId <= endedLiveAnswersRef.current) return;
         // A late discard from a replaced run must not clear the newer answer's
         // row: the row is found by intent, not by generation (F-CTX-09).
         if (!shouldApplyLiveAnswerDiscard(liveAnswerGenIdRef.current, data?.generationId)) return;
@@ -8630,6 +8930,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           else dropParkedStream('what_to_answer');
           return;
         }
+        // Its words stand in a card of their own, above or below a press that waited: they stay.
+        // Another Auto Answer in its place takes them away, as always.
+        if (data?.reason === 'superseded' && !data.byAutoAnswer && streamingTextRef.current.trim() && isNamedPressWaiting()) return closeReplacedLiveRun();
         // A restart (#774) is still answering the same press: keep Thinking up
         // until its first words. The press's own finally clears it either way.
         if (!liveAnswerDiscardKeepsThinking(data?.reason)) setIsProcessing(false);
@@ -8652,55 +8955,32 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }) ?? (() => {}),
     );
 
-    // Verified code execution: the shown code passed its executed test cases.
-    // Attach a ✓ badge to the most recent assistant (system) message — but ONLY
-    // if it is still the LAST message. If a newer user turn arrived since (the
-    // last row is a user/interviewer message), this badge belongs to a now-
-    // superseded answer, so we drop it rather than badge the wrong row. (The
-    // engine also guards by generationId; this is the renderer-side backstop.)
+    // Verified code execution ("Verify coding answers"): a ✓ badge when the
+    // shown code passed its test cases; when it failed and a re-verified fix was
+    // produced, the fix REPLACES the wrong answer in its own card (same format),
+    // so the compact overlay doesn't grow and the user ends on the correct code.
+    // Each result goes to the card it is about (codeCheckResult.mjs): a question
+    // of the overlay says its card's id, a live answer its generation.
+    const codeCheckRow = (data: { generationId?: number; clientRequestId?: string }) => data.clientRequestId
+      ?? (data.generationId != null && data.generationId === finishedLiveAnswerRef.current?.generationId ? finishedLiveAnswerRef.current.rowId : null);
     cleanups.push(
       window.electronAPI.onIntelligenceCodeVerified?.((data) => {
-        if (activeDirectAssistRef.current) return;
-        if (legacyIntelligenceTombstonedRef.current) return;
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (!last || last.role !== 'system') return prev; // superseded by a newer turn
-          const next = [...prev];
-          next[next.length - 1] = { ...last, codeVerified: { passed: data.passed, total: data.total, language: data.language } };
-          return next;
-        });
+        const rowId = codeCheckRow(data);
+        if (rowId == null) return;
+        setCodeChecks((prev) => [...prev, { rowId, change: { codeVerified: { passed: data.passed, total: data.total, language: data.language } } }]);
       }) ?? (() => {}),
     );
-
-    // Verified code execution: the shown code FAILED and a (re-verified) fix was
-    // produced. REPLACE the wrong answer IN PLACE (same markdown coding card, same
-    // format) so the compact overlay doesn't grow — the user always ends on the
-    // CORRECT code, marked with a small "corrected" header + ✓ verified badge.
-    // Only replace when the wrong card is still the LAST message (same
-    // supersession guard as the badge); if a newer turn arrived, append instead
-    // so a genuine correction is never silently dropped.
     cleanups.push(
       window.electronAPI.onIntelligenceCodeCorrection?.((data) => {
-        if (activeDirectAssistRef.current) return;
-        if (legacyIntelligenceTombstonedRef.current) return;
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          const corrected = {
-            text: data.answer,
-            isCode: true,
-            isCorrection: true,
-            correctionNote: data.note,
-            codeVerified: data.reVerified ? { passed: 1, total: 1, language: 'verified' } : undefined,
-          };
-          if (last && last.role === 'system' && !last.isStreaming) {
-            // In-place swap: keep the same message id so React reuses the row.
-            const next = [...prev];
-            next[next.length - 1] = { ...last, ...corrected };
-            return next;
-          }
-          // Superseded / not a finalized system row → append (never lose the fix).
-          return [...prev, { id: `correction-${Date.now()}`, role: 'system', ...corrected }];
-        });
+        const rowId = codeCheckRow(data);
+        if (rowId == null) return;
+        setCodeChecks((prev) => [...prev, { rowId, change: {
+          text: data.answer,
+          isCode: true,
+          isCorrection: true,
+          correctionNote: data.note,
+          codeVerified: data.reVerified ? { passed: 1, total: 1, language: 'verified' } : undefined,
+        } }]);
       }) ?? (() => {}),
     );
 
@@ -8712,32 +8992,30 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // safety nets and only fire if some other code path emits them.
     cleanups.push(
       window.electronAPI.onIntelligenceTokenBatch((data) => {
-        if (activeDirectAssistRef.current) return;
-        const { kind, items } = data;
+        const { kind } = data;
+        const items = data.items?.filter((it) => {
+          if (kind === 'suggested_answer' && writeOlderLiveAnswer(it)) return false;
+          const press = kind === 'suggested_answer' ? kindOfNamedLiveAnswer(it) : null;
+          if (press) return showsNamedLiveAnswer(press);
+          if (kind !== 'suggested_answer') return showsAnswerOf(kind === 'refined_answer' ? it.intent : kind);
+          const retired = isRetiredLiveAnswer(it.generationId);
+          if (activeDirectAssistRef.current) return false;
+          return !retired;
+        });
         if (!items || items.length === 0) return;
         if (kind === 'suggested_answer') {
-          if (legacyIntelligenceTombstonedRef.current) return;
           pinAnswerPanel();
           for (const it of items) {
             // #3 (full): drop tokens belonging to a superseded live answer so a
             // stale batch (already queued in main when a newer answer started)
             // can't merge into the new same-intent ('what_to_answer') bubble.
             // id-less items (code-hint/brainstorm/older builds) are always kept.
-            const decision = resolveLiveAnswerBatch(
-              liveAnswerGenIdRef.current,
-              (it as any).generationId,
-            );
+            const generationId = (it as any).generationId;
+            const generationBefore = liveAnswerGenIdRef.current;
+            const decision = resolveLiveAnswerBatch(generationBefore, generationId);
             liveAnswerGenIdRef.current = decision.activeId;
             if (!decision.accept) continue;
-            // A parked live answer is one generation: a token of another
-            // (newer) one ends it, so the new answer gets its own row. Same
-            // rule as a parked chat answer's stream id.
-            const generationId = (it as any).generationId;
-            const parkedWta = parkedStreamsRef.current.get('what_to_answer');
-            if (parkedWta && typeof generationId === 'number') {
-              if (parkedWta.streamId == null) parkedWta.streamId = generationId;
-              else if (parkedWta.streamId !== generationId) sealParkedStream('what_to_answer');
-            }
+            makeRoomForLiveAnswer(generationBefore, generationId);
             queueToken('what_to_answer', (it as any).token);
           }
         } else if (kind === 'refined_answer') {
@@ -8762,13 +9040,28 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     cleanups.push(
       window.electronAPI.onIntelligenceNegotiationCoaching((data) => {
         if (activeDirectAssistRef.current) return;
-        if (legacyIntelligenceTombstonedRef.current) return;
+        // The question it answers (one asked on the phone, mostly) has a row
+        // waiting for words that will not come: the card goes there.
+        const askedRowId = [phoneChatRef.current?.msgId, newestChatRowRef.current].find((id) => id != null && isWaitingChatRow(id));
+        if (askedRowId) {
+          if (streamingMsgIdRef.current === askedRowId) releaseEmptyAnswerRow(askedRowId);
+          else clearParkedStream(boundChatKey(askedRowId));
+          if (streamingMsgIdRef.current === null) setIsProcessing(false);
+          setMessages((prev) => prev.map((m) => (m.id === askedRowId
+            ? { ...m, isStreaming: false, isNegotiationCoaching: true, negotiationCoachingData: data.payload }
+            : m)));
+          return;
+        }
         // The What to Answer this coaching replaces was parked (another answer
         // holds the slot): its own row becomes the card, and the answer still
         // painting is not flushed.
-        const parkedWtaId = streamingIntentRef.current !== 'what_to_answer' ? parkedRowIdFor('what_to_answer') : null;
-        if (parkedWtaId) {
-          clearParkedStream('what_to_answer');
+        // (The same for one still without a word when Code hint or Brainstorm was pressed.)
+        const olderRun = olderLiveKey(null);
+        const parkedWtaKey = parkedStreamsRef.current.get(olderRun)?.text === '' ? olderRun
+          : streamingIntentRef.current !== 'what_to_answer' ? 'what_to_answer' : null;
+        const parkedWtaId = parkedWtaKey && parkedRowIdFor(parkedWtaKey);
+        if (parkedWtaKey && parkedWtaId) {
+          clearParkedStream(parkedWtaKey);
           if (streamingMsgIdRef.current === null) setIsProcessing(false);
           setMessages((prev) => prev.map((m) => (m.id === parkedWtaId
             ? { ...m, text: '', isStreaming: false, isNegotiationCoaching: true, negotiationCoachingData: data.payload }
@@ -8822,7 +9115,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
     cleanups.push(
       window.electronAPI.onIntelligenceRefinedAnswer((data) => {
-        if (activeDirectAssistRef.current) return;
+        if (!showsAnswerOf(data.intent)) return;
         setIsProcessing(false);
         finalizeStreamingByIntent(data.intent, data.answer);
       }),
@@ -8838,7 +9131,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
     cleanups.push(
       window.electronAPI.onIntelligenceRecap((data) => {
-        if (activeDirectAssistRef.current) return;
+        if (!showsAnswerOf('recap')) return;
         setIsProcessing(false);
         finalizeStreamingByIntent('recap', data.summary);
       }),
@@ -8865,7 +9158,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
     cleanups.push(
       window.electronAPI.onIntelligenceFollowUpQuestionsUpdate((data) => {
-        if (activeDirectAssistRef.current) return;
+        if (!showsAnswerOf('follow_up_questions')) return;
         setIsProcessing(false);
         finalizeStreamingByIntent('follow_up_questions', data.questions);
       }),
@@ -8873,7 +9166,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
     cleanups.push(
       window.electronAPI.onIntelligenceClarify((data) => {
-        if (activeDirectAssistRef.current) return;
+        if (!showsAnswerOf('clarify')) return;
         setIsProcessing(false);
         finalizeStreamingByIntent('clarify', data.clarification);
       }),
@@ -8899,7 +9192,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
     cleanups.push(
       window.electronAPI.onIntelligenceError((data) => {
-        if (activeDirectAssistRef.current) return;
+        // Said for a press the user is waiting for, also beside a Direct
+        // answer; not for one that was stopped or replaced (2026-12-25).
+        const presses = pressesOfErrorMode(data.mode, overlayActionInFlightRef.current);
+        if (!showsForPresses(presses, mutedPressesRef.current, !activeDirectAssistRef.current)) return;
         setIsProcessing(false);
         // The engine's mode is the placeholder's intent for these three.
         if (data.mode === 'clarify' || data.mode === 'recap' || data.mode === 'follow_up_questions') {
@@ -8909,6 +9205,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           if (streamingIntentRef.current === data.mode) flushToken();
           discardEmptyPlaceholder(data.mode);
         }
+        // The same for Brainstorm, whose row is found by id: "Thinking" stayed
+        // up above the failure (2026-12-24).
+        if (data.mode === 'brainstorm' || data.mode === 'code_hint') closeAnswerRow(namedAnswerRowRef.current[data.mode]);
         // A follow-up's placeholder is named for its refinement ('shorten',
         // 'rephrase', ...), not for the engine's 'follow_up' mode: it is the
         // live stream's intent while that refinement is in flight.
@@ -9062,6 +9361,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       waitingCaptureRef.current = pendingCaptureRef.current?.path ?? waitingCaptureRef.current;
       return;
     }
+    waitingPressesRef.current.add('what_to_say');
     // Read before the first await: the shortcut clears it as soon as this
     // function has returned its promise.
     const pending = pendingCaptureRef.current;
@@ -9071,6 +9371,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     setIsProcessing(true);
     // ⌘H then ⌘Enter in one motion: wait for a screenshot still capturing.
     const lateShots = await pendingShotsRef.current.settle();
+    if (mutedPressesRef.current.has('what_to_say')) {
+      // Stopped during the wait: nothing is asked, and the screenshot waits in the tray.
+      setAttachedContext((prev) => lateShots.reduce((tray, shot) => addAttachment(tray, shot), prev));
+      endOverlayAction('what_to_say');
+      return;
+    }
     // Capture and clear attached image context.
     // Also merge in any screenshot from the capture-and-process shortcut that
     // arrived via pendingCaptureRef before the React state flush (React 18 fix).
@@ -9111,10 +9417,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
     // Create AI response placeholder AFTER user message so thinking dots + response
     // appear BELOW the question card (not above it)
+    let answerRowId = '';
     if (!directAssistEnabled) {
-      legacyIntelligenceTombstonedRef.current = false;
-      liveAnswerGenIdRef.current = null;
-      prepareIntelligenceStreamPlaceholder('what_to_answer');
+      startLiveAnswerPress('what_to_say');
+      answerRowId = prepareIntelligenceStreamPlaceholder('what_to_answer');
     }
     analytics.trackCommandExecuted('what_to_say');
 
@@ -9212,6 +9518,13 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           /* auto-context is best-effort — never block the answer */
         }
       }
+      // Stopped while the page was awaited: nothing is asked (Stop closed the
+      // row), and a page that came stays attached for the next question.
+      if (mutedPressesRef.current.has('what_to_say')) return;
+      if (!takesItsTurn('what_to_say')) {
+        dropUnansweredRow(answerRowId); // it never ran: words in its row are an Auto Answer's, still being written
+        return;
+      }
 
       // Safe to read synchronously right after the await above: the extension's
       // SW awaits the /dom POST (which fires the `dom-context-received` IPC →
@@ -9284,6 +9597,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // answer has already replaced the refusal in `result.answer`.
       setRefusalRetryNotice(result.refusalRetry ? { ...result.refusalRetry, at: Date.now() } : null);
       if (result.answer == null) {
+        // Another answer took its place, or Stop: nothing went wrong, and "No
+        // answer yet" stood under a question that was being answered (2026-12-25).
+        if (result.replaced || mutedPressesRef.current.has('what_to_say')) {
+          // Closed in the middle, that Auto Answer came a second time below.
+          if (result.gaveWay) dropUnansweredRow(answerRowId);
+          else closeAnswerRow(answerRowId);
+          return;
+        }
         // A quiet note, not a sentence at reading size where an answer would
         // be: main's own reason when it gives one, ours otherwise.
         const feedback = result.error ?? CHAT_NOTES.noneYet;
@@ -9301,25 +9622,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // By clearing refs first, any concurrent token batch sees a null ref
         // and takes the first-token branch instead (which mounts its own
         // row); the null-feedback `setMessages` is then unambiguous.
-        if (streamingNodeRef.current) streamingNodeRef.current.innerHTML = '';
-        streamingNodeRef.current = null;
-        streamingTextRef.current = '';
-        streamingMsgIdRef.current = null;
-        streamingIntentRef.current = null;
-        streamingRenderModeRef.current = 'imperative';
-        eagerCodeExpansionHoldRef.current = false;
-        if (streamingRafRef.current !== null) {
-          cancelAnimationFrame(streamingRafRef.current);
-          streamingRafRef.current = null;
-        }
-        if (streamingCodeRafRef.current !== null) {
-          cancelAnimationFrame(streamingCodeRafRef.current);
-          streamingCodeRafRef.current = null;
-        }
-        setMessages((prev) => applyWhatToAnswerNullFeedbackMessages(prev, feedback, undefined, { note: noneYet }));
+        //
+        // Words in this press's row by now are an answer still being written.
+        if (!releaseEmptyAnswerRow(answerRowId)) return;
+        setMessages((prev) => applyWhatToAnswerNullFeedbackMessages(prev, feedback, undefined, { note: noneYet }, answerRowId));
         pinAnswerPanel();
+      } else {
+        dropUnansweredRow(answerRowId);
       }
     } catch (err) {
+      closeAnswerRow(answerRowId);
       setMessages((prev) => [
         ...prev,
         {
@@ -9358,16 +9670,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       ...prev,
       { id: genMessageId(), role: 'user', text: QUICK_ACTION_LABELS[actionKey] ?? 'Follow-up', isQuickActionLabel: true },
     ]);
-    prepareIntelligenceStreamPlaceholder(intent);
+    const rowId = prepareIntelligenceStreamPlaceholder(intent);
     analytics.trackCommandExecuted('follow_up_' + intent);
 
     try {
       const result = await window.electronAPI.generateFollowUp(intent);
       // Nothing came back: cancelled, or overtaken by an answer (see
       // handleClarify). A real failure arrives as onIntelligenceError.
-      if (!result?.refined) discardEmptyPlaceholder(intent);
+      if (!result?.refined) discardEmptyPlaceholder(intent, rowId);
     } catch (err) {
-      discardEmptyPlaceholder(intent);
+      discardEmptyPlaceholder(intent, rowId);
       setMessages((prev) => [
         ...prev,
         {
@@ -9393,16 +9705,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       ...prev,
       { id: genMessageId(), role: 'user', text: QUICK_ACTION_LABELS.recap, isQuickActionLabel: true },
     ]);
-    prepareIntelligenceStreamPlaceholder('recap');
+    const rowId = prepareIntelligenceStreamPlaceholder('recap');
     analytics.trackCommandExecuted('recap');
 
     try {
       const result = await window.electronAPI.generateRecap();
       // Nothing came back: cancelled, or overtaken by an answer (see
       // handleClarify). A real failure arrives as onIntelligenceError.
-      if (!result?.summary) discardEmptyPlaceholder('recap');
+      if (!result?.summary) discardEmptyPlaceholder('recap', rowId);
     } catch (err) {
-      discardEmptyPlaceholder('recap');
+      discardEmptyPlaceholder('recap', rowId);
       setMessages((prev) => [
         ...prev,
         {
@@ -9425,16 +9737,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       ...prev,
       { id: genMessageId(), role: 'user', text: QUICK_ACTION_LABELS.follow_up_questions, isQuickActionLabel: true },
     ]);
-    prepareIntelligenceStreamPlaceholder('follow_up_questions');
+    const rowId = prepareIntelligenceStreamPlaceholder('follow_up_questions');
     analytics.trackCommandExecuted('suggest_questions');
 
     try {
       const result = await window.electronAPI.generateFollowUpQuestions();
       // Nothing came back: cancelled, or overtaken by an answer (see
       // handleClarify). A real failure arrives as onIntelligenceError.
-      if (!result?.questions) discardEmptyPlaceholder('follow_up_questions');
+      if (!result?.questions) discardEmptyPlaceholder('follow_up_questions', rowId);
     } catch (err) {
-      discardEmptyPlaceholder('follow_up_questions');
+      discardEmptyPlaceholder('follow_up_questions', rowId);
       setMessages((prev) => [
         ...prev,
         {
@@ -9465,16 +9777,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       ...prev,
       { id: genMessageId(), role: 'user', text: QUICK_ACTION_LABELS[actionKey], isQuickActionLabel: true },
     ]);
-    prepareIntelligenceStreamPlaceholder(shownAs);
+    const rowId = prepareIntelligenceStreamPlaceholder(shownAs);
     analytics.trackCommandExecuted(`live_${action}`);
 
     try {
       const result = await window.electronAPI.generateLiveHelper?.(action, action === 'catch_me_up' && sinceMs ? { sinceMs } : undefined);
       // Nothing came back: cancelled, or overtaken by an answer (see
       // handleClarify). A real failure arrives as onIntelligenceError.
-      if (!result?.text) discardEmptyPlaceholder(shownAs);
+      if (!result?.text) discardEmptyPlaceholder(shownAs, rowId);
     } catch (err) {
-      discardEmptyPlaceholder(shownAs);
+      discardEmptyPlaceholder(shownAs, rowId);
       setMessages((prev) => [
         ...prev,
         {
@@ -9497,7 +9809,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       ...prev,
       { id: genMessageId(), role: 'user', text: QUICK_ACTION_LABELS.clarify, isQuickActionLabel: true },
     ]);
-    prepareIntelligenceStreamPlaceholder('clarify');
+    const rowId = prepareIntelligenceStreamPlaceholder('clarify');
     analytics.trackCommandExecuted('clarify');
 
     try {
@@ -9505,9 +9817,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // Nothing came back: cancelled, or overtaken by an answer. Main says
       // nothing for those (a real failure arrives as onIntelligenceError), so
       // the bubble opened above is taken away here if it is still empty.
-      if (!result?.clarification) discardEmptyPlaceholder('clarify');
+      if (!result?.clarification) discardEmptyPlaceholder('clarify', rowId);
     } catch (err) {
-      discardEmptyPlaceholder('clarify');
+      discardEmptyPlaceholder('clarify', rowId);
       setMessages((prev) => [
         ...prev,
         {
@@ -9530,12 +9842,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       postChatHint('code_hint');
       return;
     }
-    legacyIntelligenceTombstonedRef.current = false;
-    liveAnswerGenIdRef.current = null;
-    // Code Hint opens no placeholder: its answer arrives through queueToken's
-    // first-token path, which keeps a held answer start in view for Auto
-    // Answer (#854). Drop an earlier answer's hold here so the hint the user
-    // asked for is followed, as it was before that setting.
+    startLiveAnswerPress('code_hint');
+    // The hint is followed to its end also with "Keep the answer's start in
+    // view" on (#854): the hold of an earlier answer goes before the question
+    // card is added, and the one its own row is given below as well.
     releaseAnswerStartHold();
     setIsExpanded(true);
     setIsProcessing(true);
@@ -9567,11 +9877,22 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       ]);
     }
 
+    // Its row, under the question card. Without one the hint was written below
+    // whatever had been asked meanwhile, or into another answer's row, and its
+    // "Thinking" went when any other answer ended (2026-12-25).
+    const answerRowId = prepareIntelligenceStreamPlaceholder('what_to_answer');
+    namedAnswerRowRef.current.code_hint = answerRowId;
+    releaseAnswerStartHold();
+
     try {
-      await window.electronAPI.generateCodeHint(
+      const result = await window.electronAPI.generateCodeHint(
         currentAttachments.length > 0 ? currentAttachments.map((s) => s.path) : undefined,
       );
+      // Nothing came back: as for Brainstorm.
+      if (result?.hint) dropUnansweredRow(answerRowId);
+      else closeAnswerRow(answerRowId);
     } catch (err) {
+      closeAnswerRow(answerRowId);
       setMessages((prev) => [
         ...prev,
         {
@@ -9591,8 +9912,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     diagramRequestAtRef.current = performance.now();
     warmDiagramRendererOnIdle();
     if (!tryBeginOverlayAction('brainstorm')) return;
-    legacyIntelligenceTombstonedRef.current = false;
-    liveAnswerGenIdRef.current = null;
+    startLiveAnswerPress('brainstorm');
     setIsExpanded(true);
     setIsProcessing(true);
     analytics.trackCommandExecuted('brainstorm');
@@ -9626,13 +9946,19 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // Create AI response placeholder AFTER the question card so thinking dots
     // + response appear BELOW it (not above it) — see handleWhatToSay for the
     // same ordering rationale.
-    prepareIntelligenceStreamPlaceholder('what_to_answer');
+    const answerRowId = prepareIntelligenceStreamPlaceholder('what_to_answer');
+    namedAnswerRowRef.current.brainstorm = answerRowId;
 
     try {
-      await window.electronAPI.generateBrainstorm(
+      const result = await window.electronAPI.generateBrainstorm(
         currentAttachments.length > 0 ? currentAttachments.map((s) => s.path) : undefined,
       );
+      // Nothing came back: cancelled, or overtaken by an answer (see
+      // handleClarify). A real failure arrives as onIntelligenceError.
+      if (result?.script) dropUnansweredRow(answerRowId);
+      else closeAnswerRow(answerRowId);
     } catch (err) {
+      closeAnswerRow(answerRowId);
       setMessages((prev) => [
         ...prev,
         {
@@ -9675,6 +10001,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // Direct Assist owns this overlay row while active. A legacy token that
         // was already queued before cancellation must never be adopted into it.
         if (activeDirectAssistRef.current) return;
+        if (isUntiedPhoneEvent(meta)) return;
         // An earlier overlay question still being answered: its words go to its
         // own card, never the newest question's (2026-12-13). Before the stale
         // guard, which drops every stream older than the newest.
@@ -9741,6 +10068,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     cleanups.push(
       window.electronAPI.onGeminiStreamDone((data) => {
         if (activeDirectAssistRef.current) return;
+        if (isUntiedPhoneEvent(data)) return;
         // An overlay question's stream ended: an earlier question's answer ends
         // in its own card (2026-12-13); the newest one's takes the path below.
         const routedDone = routeBoundChatEvent({
@@ -9901,6 +10229,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           streamingRenderModeRef.current = 'imperative';
         });
 
+        let empty: ReturnType<typeof emptyAnswerLine> | null = null; // reported once, however often React runs the update
         setMessages((prev) => {
           const idx =
             pendingMsgIdSnapshot != null
@@ -9909,7 +10238,13 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           const target = idx !== -1 ? prev[idx] : prev[prev.length - 1];
           if (target && target.role === 'system') {
             const text = withDiagramRepairs(finalText || target.text || pendingTextSnapshot);
-            if (!text) return prev;
+            // The AI returned nothing: said in the row, which stayed on
+            // "Thinking" for good (2026-12-25).
+            if (!text) {
+              return idx !== -1 && target.isStreaming
+                ? prev.map((m) => (m.id === target.id ? { ...m, isStreaming: false, ...(empty ??= emptyAnswerLine()) } : m))
+                : prev;
+            }
             const isCode =
               text.includes('```') || text.includes('def ') || text.includes('function ');
             if (idx !== -1) {
@@ -9968,6 +10303,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
             chatStreamIdRef.current = null;
             chatStreamSourceRef.current = null;
           }
+          // Its own card says so: it stayed on "Thinking" (2026-12-25). Main
+          // reports the newest phone question's failure only.
+          const phone = phoneChatRef.current;
+          if (phone && chatRowByStreamRef.current.get(phone.streamId) === phone.msgId) {
+            endBoundChatRow(phone.msgId);
+            failChatRow(phone.msgId, failedLine(error));
+            if (streamingMsgIdRef.current === null) setIsProcessing(false);
+          }
           return;
         }
         // An earlier overlay question failed: its own card is marked, the
@@ -10022,7 +10365,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           if (streamingMsgIdRef.current === null) setIsProcessing(false);
           return;
         }
+        // The failed question's own row, which need not be the last one: a
+        // button pressed since stands below it (2026-12-25).
+        const ownRowId = streamingIntentRef.current === 'chat' ? streamingMsgIdRef.current : null;
         flushToken();
+        if (ownRowId) releaseEmptyAnswerRow(ownRowId);
         setIsProcessing(false);
         requestStartTimeRef.current = null; // Clear timer on error
         // Symmetry with the done handler: release the adopted chat stream id so the
@@ -10035,14 +10382,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           // Let's add a new error block if the previous one confusing,
           // or just update status.
           // Ideally we want to show the partial response AND the error.
-          const lastMsg = prev[prev.length - 1];
+          const ownIdx = ownRowId ? prev.findLastIndex((m) => m.id === ownRowId) : -1;
+          const lastMsg = prev[ownIdx];
           const failed = failedLine(error);
-          if (lastMsg && lastMsg.isStreaming) {
+          if (lastMsg) {
             const updated = [...prev];
             // An answer that had begun keeps its text and is marked cut off;
             // one that had not is replaced by the reason. Either way the
             // error is no longer written INTO the answer as "[Error: …]".
-            updated[prev.length - 1] = lastMsg.text.trim()
+            updated[ownIdx] = lastMsg.text.trim()
               ? { ...lastMsg, isStreaming: false, failure: { ...failed.failure, partial: true } }
               : { ...lastMsg, isStreaming: false, ...failed };
             return updated;
@@ -10058,19 +10406,38 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // Phone-initiated chat: main process streams tokens via gemini-stream-*; this
     // event adds the user turn + streaming placeholder before tokens arrive.
     cleanups.push(
-      window.electronAPI.onPhoneMirrorIncomingChat(({ message }) => {
+      window.electronAPI.onPhoneMirrorIncomingChat(({ message, streamId }) => {
         // Main sent the attached screenshots with this question (the phone
         // shows the same tray), so it takes them as a question typed here
         // does, even while a Direct answer keeps the question off this chat.
         const shots = attachedContextRef.current;
         if (shots.length) setAttachedContext([]);
         if (activeDirectAssistRef.current) return;
+        // The phone's newer question replaces its older one, and main says
+        // nothing more of that: its card is closed as it stands.
+        const older = phoneChatRef.current;
+        if (older && desktopChatRowsRef.current.has(older.msgId)) {
+          sealParkedStream(boundChatKey(older.msgId));
+          if (streamingMsgIdRef.current === older.msgId) { flushToken(); dropEmptySlotRow(); }
+          endBoundChatRow(older.msgId);
+        }
+        // A question typed or spoken here goes on in its own card, as with a
+        // second question asked here.
         sealParkedStream('chat');
-        parkActiveStream('chat');
+        parkChatForNewQuestion();
         flushToken();
+        dropEmptySlotRow();
         requestStartTimeRef.current = Date.now();
         const userId = genMessageId();
         const placeholderId = `${userId}-reply`;
+        const phoneStreamId = Number(streamId);
+        phoneChatRef.current = { msgId: placeholderId, streamId: phoneStreamId };
+        chatRowByStreamRef.current.set(phoneStreamId, placeholderId);
+        desktopChatRowsRef.current.add(placeholderId);
+        // The slot is this question's now: an earlier one's claim on it would
+        // turn its words away.
+        chatStreamIdRef.current = null;
+        chatStreamSourceRef.current = 'phone';
         streamingMsgIdRef.current = placeholderId;
         streamingIntentRef.current = 'chat';
         streamingTextRef.current = '';
@@ -10101,189 +10468,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         scrollToLatest();
       }),
     );
-
-    // JIT RAG Stream listeners (for live meeting RAG responses)
-    //
-    // Same deterministic-reveal treatment as the main streaming path (see
-    // the "Deterministic reveal" comment block above queueToken) — rate-
-    // capped, word-aware, provider-independent — adapted to the fact that
-    // this bubble commits through normal React state (lastMsg.text) rather
-    // than a direct DOM ref: committing the revealed prefix to state IS the
-    // paint step, no separate render call needed.
-    const cancelRagChunkRaf = () => {
-      if (ragChunkRafRef.current !== null) {
-        cancelAnimationFrame(ragChunkRafRef.current);
-        ragChunkRafRef.current = null;
-      }
-    };
-    // Sets the bubble's text to exactly `revealedText` (the full revealed
-    // PREFIX so far, not a delta to append) — the cursor-over-accumulated-
-    // text shape means each tick recomputes the whole visible slice, not an
-    // incremental splice.
-    const commitRagText = (revealedText: string) => {
-      setMessages((prev) => {
-        const lastMsg = prev[prev.length - 1];
-        if (lastMsg && lastMsg.isStreaming && lastMsg.role === 'system') {
-          if (lastMsg.text === revealedText) return prev; // no-op, skip a redundant re-render
-          const updated = [...prev];
-          updated[prev.length - 1] = { ...lastMsg, text: revealedText, isCode: revealedText.includes('```') };
-          return updated;
-        }
-        return prev;
-      });
-    };
-    const ragRevealTick = (ts: number) => {
-      ragChunkRafRef.current = null;
-      const fullText = ragArrivedTextRef.current;
-      const pacer = ragPacerRef.current;
-      const deltaMs = ragLastTsRef.current === null ? 1000 / 60 : Math.max(0, ts - ragLastTsRef.current);
-      ragLastTsRef.current = ts;
-      const prevLen = pacer.revealedLen;
-      tickPacer(pacer, fullText, ts, deltaMs, { reducedMotion: prefersReducedMotionRef.current });
-      if (pacer.revealedLen !== prevLen) {
-        commitRagText(fullText.slice(0, pacer.revealedLen));
-      }
-      if (pacer.revealedLen < fullText.length) {
-        ragChunkRafRef.current = requestAnimationFrame(ragRevealTick);
-        return;
-      }
-      // Caught up to everything that has arrived. If the provider hasn't
-      // signaled done yet (ragDoneRef false), self-terminate — onRAGStreamChunk's
-      // ensureRagRevealTicker restarts this the moment more text arrives.
-      // If the provider HAS signaled done, per
-      // STREAM_RENDER_CONFIG.flushImmediatelyOnComplete (default false) THIS
-      // is the moment to actually commit isStreaming:false — deferred all
-      // the way until the reveal genuinely caught up, not the instant the
-      // network finished (see onRAGStreamComplete below).
-      if (ragDoneRef.current) {
-        ragDoneRef.current = false;
-        setMessages((prev) => {
-          const lastMsg = prev[prev.length - 1];
-          if (lastMsg && lastMsg.isStreaming && lastMsg.role === 'system') {
-            return [...prev.slice(0, -1), { ...lastMsg, isStreaming: false }];
-          }
-          if (lastMsg && lastMsg.isStreaming) {
-            const updated = [...prev];
-            updated[prev.length - 1] = { ...lastMsg, isStreaming: false };
-            return updated;
-          }
-          return prev;
-        });
-        ragArrivedTextRef.current = '';
-        ragPacerRef.current = createPacerState();
-        ragLastTsRef.current = null;
-      }
-    };
-    const ensureRagRevealTicker = () => {
-      if (ragChunkRafRef.current === null) {
-        ragChunkRafRef.current = requestAnimationFrame(ragRevealTick);
-      }
-    };
-    // Stream-end flush: any backlog still un-revealed must appear INSTANTLY,
-    // not paced — used for the error path (always instant — see
-    // onRAGStreamError below) and for the flushImmediatelyOnComplete=true
-    // config branch of onRAGStreamComplete. Also resets the pacer/
-    // accumulator/done-flag for the NEXT RAG answer, so a fresh stream never
-    // inherits stale state from this one.
-    const flushRagChunkBuffer = () => {
-      cancelRagChunkRaf();
-      const fullText = ragArrivedTextRef.current;
-      if (ragPacerRef.current.revealedLen < fullText.length) {
-        commitRagText(fullText);
-      }
-      ragArrivedTextRef.current = '';
-      ragPacerRef.current = createPacerState();
-      ragLastTsRef.current = null;
-      ragDoneRef.current = false;
-    };
-
-    if (window.electronAPI.onRAGStreamChunk) {
-      cleanups.push(
-        window.electronAPI.onRAGStreamChunk((data: { chunk: string }) => {
-          if (activeDirectAssistRef.current) return;
-          ragArrivedTextRef.current += data.chunk;
-          ensureRagRevealTicker();
-        }),
-      );
-    }
-
-    if (window.electronAPI.onRAGStreamComplete) {
-      cleanups.push(
-        window.electronAPI.onRAGStreamComplete(() => {
-          if (activeDirectAssistRef.current) return;
-          setIsProcessing(false);
-          requestStartTimeRef.current = null;
-          if (STREAM_RENDER_CONFIG.flushImmediatelyOnComplete) {
-            // Flush any chunk(s) still buffered for the current frame BEFORE
-            // marking the stream as done, so the final commit never drops
-            // the last few characters of the answer.
-            flushRagChunkBuffer();
-            setMessages((prev) => {
-              const lastMsg = prev[prev.length - 1];
-              if (lastMsg && lastMsg.isStreaming && lastMsg.role === 'system') {
-                return [...prev.slice(0, -1), { ...lastMsg, isStreaming: false }];
-              }
-              if (lastMsg && lastMsg.isStreaming) {
-                const updated = [...prev];
-                updated[prev.length - 1] = { ...lastMsg, isStreaming: false };
-                return updated;
-              }
-              return prev;
-            });
-            return;
-          }
-          // Deferred (default): the provider is done, but the ANIMATION
-          // keeps draining at the same deterministic rate all the way to
-          // the last character — mark it and let ragRevealTick's own
-          // catch-up branch perform the actual isStreaming:false commit.
-          // ensureRagRevealTicker guarantees at least one more tick runs
-          // even if the ticker had already self-terminated (the reveal
-          // fully caught up to whatever had arrived BEFORE this done event
-          // — without this, nothing would ever wake it to notice
-          // ragDoneRef and finalize).
-          ragDoneRef.current = true;
-          ensureRagRevealTicker();
-        }),
-      );
-    }
-
-    if (window.electronAPI.onRAGStreamError) {
-      cleanups.push(
-        window.electronAPI.onRAGStreamError((data: { error: string }) => {
-          if (activeDirectAssistRef.current) return;
-          flushRagChunkBuffer();
-          // Errors are always instant, never deferred — flushRagChunkBuffer
-          // resets ragDoneRef/accumulator/pacer so a still-running ticker
-          // (if any) can't later overwrite the error text appended below
-          // with a stale `fullText.slice(0, revealedLen)` commit.
-          setIsProcessing(false);
-          requestStartTimeRef.current = null;
-          setMessages((prev) => {
-            const lastMsg = prev[prev.length - 1];
-            if (lastMsg && lastMsg.isStreaming) {
-              const updated = [...prev];
-              // As for a chat stream: the error is not written INTO the
-              // answer as "[RAG Error: …]". What had arrived is kept and
-              // marked cut off; an answer that had not begun is replaced by
-              // the reason.
-              const failed = failedLine(data.error);
-              updated[prev.length - 1] = lastMsg.text.trim()
-                ? { ...lastMsg, isStreaming: false, failure: { ...failed.failure, partial: true } }
-                : { ...lastMsg, isStreaming: false, ...failed };
-              return updated;
-            }
-            return prev;
-          });
-        }),
-      );
-    }
-    // Cleanup: cancel any pending RAF and drop buffered (unflushed) text if
-    // this effect tears down mid-stream (component unmount, deps change).
-    cleanups.push(() => {
-      cancelRagChunkRaf();
-      ragArrivedTextRef.current = '';
-      ragDoneRef.current = false;
-    });
 
     return () => cleanups.forEach((fn) => fn());
   }, [currentModel, queueToken, flushToken, scrollToLatest]); // Ensure tracking captures correct model
@@ -10353,9 +10537,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         window.electronAPI?.phoneMirrorSetRecording?.(false);
         setManualTranscript('');
 
-        const currentAttachments = attachedContext;
-        setAttachedContext([]);
-
         const question = mergeTranscriptChunks(
           voiceInputRef.current,
           manualTranscriptRef.current,
@@ -10367,6 +10548,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // The recording is consumed: the next Speak/Stop may start now, even
         // while this question's answer is still arriving.
         releaseAnswerLock();
+
+        // The tray as it is now, not as it was at the Stop press: a screenshot
+        // taken during the wait above was removed from it and never sent
+        // (2026-12-24). With nothing said and none attached at the press it
+        // stays there: What to Answer, below, takes it along.
+        let currentAttachments = question || attachedContext.length > 0 ? attachedContextRef.current : [];
 
         if (!question && currentAttachments.length === 0) {
           if (sttUserStatus === 'failed' && sttUserError) {
@@ -10403,6 +10590,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
             void handlersRef.current.handleWhatToSay();
           }
           return;
+        }
+
+        // Only what goes with this question leaves the tray, and one still
+        // capturing goes along, as in the other two send paths.
+        const sentPaths = currentAttachments.map((shot) => shot.path);
+        setAttachedContext((prev) => prev.filter((shot) => !sentPaths.includes(shot.path)));
+        for (const shot of await pendingShotsRef.current.settle()) {
+          currentAttachments = addAttachment(currentAttachments, shot);
         }
 
         const userMessageId = genMessageId();
@@ -10448,10 +10643,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           return;
         }
 
-        // A previous turn's RAG answer may still be deferred-draining (see
-        // forceFinalizeStaleRagStream's declaration) — force it to its final
-        // state before this new placeholder can become "the last message".
-        forceFinalizeStaleRagStream();
         // The answer still arriving for an earlier overlay question keeps going
         // in its own card (2026-12-13); an answer of another intent still
         // arriving keeps its own row; a legacy parked chat (a phone turn) ends.
@@ -10502,6 +10693,29 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
         setIsProcessing(true);
 
+        // R-17: claim the desktop surface BEFORE the round-trip. The stream's
+        // id does not exist until main allocates it, so without a claim a
+        // phone turn still streaming owns the guard and swallows this whole
+        // answer (see chatStreamGuard.mjs). Claiming also evicts that phone
+        // stream from the bubble, which is correct: the user just chose this
+        // surface. The desktop done/error handlers both clear it again.
+        // Only while this is still the newest question: a question asked
+        // during the transcript search below owns the claim, and re-arming
+        // the wait for it would drop its whole answer (2026-12-13).
+        const claimDesktopChat = () => {
+          if (newestChatRowRef.current !== placeholderId) return;
+          // Not from a phone question asked during the search: this card is
+          // parked then and gets its words by its stream's id.
+          if (streamingMsgIdRef.current === placeholderId) {
+            chatStreamIdRef.current = null;
+            chatStreamSourceRef.current = 'desktop';
+          }
+          // As for a typed question: older desktop streams' events are dropped
+          // until main names this one's (isStaleDesktopChatEvent).
+          awaitingChatStreamStartRef.current = true;
+          requestStartTimeRef.current = Date.now();
+        };
+
         try {
           let prompt = '';
           // A follow-up skipped past live RAG goes the way typed chat does (V3:
@@ -10535,9 +10749,11 @@ Instructions:
             // an interview question read out wants an answer, not a summary
             // of the meeting (spokenTurnAsksAboutMeeting, 2026-12-12).
             if (!followUpViaChat && spokenTurnAsksAboutMeeting(question)) {
-              const ragResult = await window.electronAPI.ragQueryLive?.(question);
-              if (ragResult?.success) {
-                // Answered from the transcript: no chat stream will start for this card.
+              claimDesktopChat();
+              const ragResult = await window.electronAPI.ragQueryLive?.(question, placeholderId);
+              // Answered from the transcript, or stopped during the search
+              // (its card is untied then): no chat stream will start for it.
+              if (ragResult?.success || !desktopChatRowsRef.current.has(placeholderId)) {
                 endBoundChatRow(placeholderId);
                 return;
               }
@@ -10554,23 +10770,7 @@ ${conversationContextForSubmit ? `\nPrior conversation context:\n${conversationC
 Provide only the answer, nothing else.`;
           }
 
-          // R-17: claim the desktop surface BEFORE the round-trip. The stream's
-          // id does not exist until main allocates it, so without a claim a
-          // phone turn still streaming owns the guard and swallows this whole
-          // answer (see chatStreamGuard.mjs). Claiming also evicts that phone
-          // stream from the bubble, which is correct: the user just chose this
-          // surface. The desktop done/error handlers both clear it again.
-          // Only while this is still the newest question: a question asked
-          // during the transcript search above owns the claim, and re-arming
-          // the wait for it would drop its whole answer (2026-12-13).
-          if (newestChatRowRef.current === placeholderId) {
-            chatStreamIdRef.current = null;
-            chatStreamSourceRef.current = 'desktop';
-            // As for a typed question: older desktop streams' events are dropped
-            // until main names this one's (isStaleDesktopChatEvent).
-            awaitingChatStreamStartRef.current = true;
-            requestStartTimeRef.current = Date.now();
-          }
+          claimDesktopChat();
           await window.electronAPI.streamGeminiChat(
             question,
             currentAttachments.length > 0 ? currentAttachments.map((s) => s.path) : undefined,
@@ -10778,10 +10978,6 @@ Provide only the answer, nothing else.`;
       return;
     }
 
-    // A previous turn's RAG answer may still be deferred-draining (see
-    // forceFinalizeStaleRagStream's declaration) — force it to its final
-    // state before this new placeholder can become "the last message".
-    forceFinalizeStaleRagStream();
     // Add placeholder for streaming response — wire queueToken to this row so
     // the first gemini-stream-token does not spawn a second streaming bubble.
     const placeholderId = genMessageId();
@@ -10908,9 +11104,11 @@ Provide only the answer, nothing else.`;
     ]);
     analytics.trackCommandExecuted(button.screenshot ? 'custom_button_screenshot' : 'custom_button');
 
+    let rowId: string | undefined;
     try {
       const imagePaths: string[] = [];
       if (button.screenshot) {
+        waitingPressesRef.current.add(actionKey);
         try {
           const shot = await window.electronAPI.takeScreenshot();
           if (shot?.path) imagePaths.push(shot.path);
@@ -10918,14 +11116,15 @@ Provide only the answer, nothing else.`;
           console.warn('[custom-button] screenshot failed; asking without it:', err);
         }
       }
-      prepareIntelligenceStreamPlaceholder('recap');
+      if (mutedPressesRef.current.has(actionKey) || !takesItsTurn(actionKey)) return; // stopped while the screen was read, or a later press is being answered
+      rowId = prepareIntelligenceStreamPlaceholder('recap');
       // A button saved before its contract was written runs on the user's own words.
       // The description always goes too: the contract is short and can drop details.
       const instruction = button.instruction || button.prompt;
       const result = await window.electronAPI.generateCustomButton?.({ name: button.name, instruction, description: button.prompt, imagePaths, readMinutes: overlayCustomReadMinutes(button.prompt) });
-      if (!result?.text) discardEmptyPlaceholder('recap');
+      if (!result?.text) discardEmptyPlaceholder('recap', rowId);
     } catch (err) {
-      discardEmptyPlaceholder('recap');
+      if (rowId) discardEmptyPlaceholder('recap', rowId);
       setMessages((prev) => [
         ...prev,
         {
@@ -11216,9 +11415,6 @@ Provide only the answer, nothing else.`;
         }
         // Handoff gap after flushToken(): imperative ref cleared but React has
         // not yet reconciled — keep showing accumulated text instead of blank.
-        // Also the ENTIRE-duration render path for the JIT-RAG/meeting-recall
-        // stream (commitRagText commits paced text via plain setMessages,
-        // never registering streamingMsgIdRef — see ragRevealTick above).
         if (msg.text) {
           return (
             <div key="streaming" className="w-full ai-response-card my-2.5 transition-opacity duration-200 markdown-content whitespace-pre-wrap text-ov-14 leading-relaxed">
@@ -11864,19 +12060,30 @@ Provide only the answer, nothing else.`;
     }
   };
 
+  // Reset / Cancel: stops what is being written, else starts over. Whether
+  // something is, is looked up: `isProcessing` goes off with ANY answer that
+  // ends and is never on for an Auto Answer, so the key wiped the chat, the
+  // session, the attachments and a half-typed question while an answer was
+  // still being written (2026-12-25).
+  const resetCancel = async () => {
+    const pressRunning = [...overlayActionInFlightRef.current]
+      .some((actionKey) => answerKindOfPress(actionKey) !== null && !mutedPressesRef.current.has(actionKey));
+    if (isProcessing || pressRunning || streamingTextRef.current !== ''
+      || parkedStreamsRef.current.size > 0 || desktopChatRowsRef.current.size > 0
+      || messages.some((m) => m.isStreaming)) {
+      stopAnswers();
+      return;
+    }
+    await window.electronAPI.resetIntelligence();
+    resetChatState();
+    setAttachedContext([]);
+    setInputValue('');
+  };
+
   const generalHandlersRef = useRef({
     toggleVisibility: () => window.electronAPI.toggleWindow(),
     processScreenshots: handleWhatToSay,
-    resetCancel: async () => {
-      if (isProcessing) {
-        cancelActiveChatStream();
-      } else {
-        await window.electronAPI.resetIntelligence();
-        resetChatState();
-        setAttachedContext([]);
-        setInputValue('');
-      }
-    },
+    resetCancel,
     toggleMousePassthrough: () => requestMousePassthrough(!isMousePassthrough),
     takeScreenshot: async () => {
       try {
@@ -11908,16 +12115,7 @@ Provide only the answer, nothing else.`;
   generalHandlersRef.current = {
     toggleVisibility: () => window.electronAPI.toggleWindow(),
     processScreenshots: handleWhatToSay,
-    resetCancel: async () => {
-      if (isProcessing) {
-        cancelActiveChatStream();
-      } else {
-        await window.electronAPI.resetIntelligence();
-        resetChatState();
-        setAttachedContext([]);
-        setInputValue('');
-      }
-    },
+    resetCancel,
     toggleMousePassthrough: () => requestMousePassthrough(!isMousePassthrough),
     takeScreenshot: async () => {
       try {
@@ -12161,8 +12359,6 @@ Provide only the answer, nothing else.`;
       const handlers = handlersRef.current;
       const generalHandlers = generalHandlersRef.current;
 
-      isStealthRef.current = true;
-
       if (action === 'whatToAnswer') handlers.handleWhatToSay();
       else if (action === 'shorten') handlers.handleFollowUp('shorten');
       else if (action === 'followUp') handlers.handleFollowUpQuestions();
@@ -12191,11 +12387,6 @@ Provide only the answer, nothing else.`;
       else if (action === 'takeScreenshot') generalHandlers.takeScreenshot();
       else if (action === 'selectiveScreenshot') generalHandlers.selectiveScreenshot();
       else if (action === 'activeWindowScreenshot') generalHandlers.activeWindowScreenshot();
-
-      // Safety reset if it didn't trigger an expansion
-      setTimeout(() => {
-        isStealthRef.current = false;
-      }, 500);
     });
     return unsubscribe;
   }, []);
@@ -12235,7 +12426,6 @@ Provide only the answer, nothing else.`;
         // Auto-expand the overlay so the user can see what they're
         // typing. We do NOT call .focus() — the whole point of the
         // tap is to avoid window-level focus.
-        isStealthRef.current = true;
         setIsExpanded(true);
         setStealthPermissionMissing(false);
         escSuppressUntilNextActive = false;
@@ -13687,7 +13877,6 @@ Provide only the answer, nothing else.`;
               <ChromeFold show={!!(showTranscript && rollingTranscript)} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} testId="fold-transcript">
                 <RollingTranscript
                   text={rollingTranscript}
-                  isActive={isInterviewerSpeaking}
                   surfaceStyle={appearance.transcriptStyle}
                   interviewerChannel={{
                     status: interviewerSttIndicatorStatus,
@@ -14224,8 +14413,14 @@ Provide only the answer, nothing else.`;
                     and closed with the card instead of jumping it. */}
                 <ScreenshotTray
                   shots={attachedContext}
-                  onRemove={(path) => setAttachedContext((prev) => prev.filter((shot) => shot.path !== path))}
-                  onClear={() => setAttachedContext([])}
+                  onRemove={(path) => {
+                    setAttachedContext((prev) => prev.filter((shot) => shot.path !== path));
+                    discardShots([path]);
+                  }}
+                  onClear={() => {
+                    discardShots(attachedContext.map((shot) => shot.path));
+                    setAttachedContext([]);
+                  }}
                   overlayVisible={isExpanded}
                   requestHeightMotion={requestChromeHeightMotion}
                   surfaceClassName={subtleSurfaceClass}
@@ -14299,6 +14494,9 @@ Provide only the answer, nothing else.`;
                       })();
                     }}
                     onKeyDown={(e) => {
+                      // An IME (Japanese, Chinese, Korean) confirms its text with
+                      // Return: that Return sent the question (2026-12-24).
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       if (filteredSkills.length > 0 && skillPickerQuery !== null) {
                         if (e.key === 'ArrowUp') {
                           e.preventDefault();

@@ -28,8 +28,9 @@ import { LiveMeetingJournal, type LiveJournalSnapshot, type MeetingRecoveryMeta 
 import { getUserDictionary } from './audio/userDictionary';
 import { bioForNotes, isProOrTrialActive } from './services/proAccess';
 import { isArchivableEarlierNotes, isArchivableNotes } from './services/meeting/notesVersions';
-import { applyResumeCarry, fitResumedCallNames, isNotesPendingStatus, resumedPartAddedNothing, isResumePart, isSavedPartLine, mergeResumedMeeting, resumeMergeSuggestions, resumeBaseFrom, resumeCarryFrom, resumedSharedScreens, resumeMetadata, savedPartSpeakerIds, type MeetingSurfaceKind, type ResumeBase, type ResumeCarry, type ResumePart } from './services/meeting/meetingResume';
+import { applyResumeCarry, attachedPictures, fitResumedCallNames, isNotesPendingStatus, resumedPartAddedNothing, isResumePart, isSavedPartLine, mergeResumedMeeting, resumeMergeSuggestions, resumeBaseFrom, resumeCarryFrom, resumedSharedScreens, resumeMetadata, savedPartSpeakerIds, type MeetingSurfaceKind, type ResumeBase, type ResumeCarry, type ResumePart } from './services/meeting/meetingResume';
 import { applyNoteTemplate, noteTemplateById, type NoteTemplate } from './services/meeting/noteTemplates';
+import { setScreenshotMeeting, storeScreenshotTexts } from './services/screen/ScreenshotDescriptionStore';
 const crypto = require('crypto');
 
 /** Longest a derived fallback title may be: the same bound as a generated one. */
@@ -286,16 +287,17 @@ function formatDuration(durationMs: number): string {
  * the caller passed one. Undefined when the list is empty, so the prompts stay
  * exactly as before for users without a dictionary.
  */
-/** The notes' SHARED SCREENS block for a meeting's saved descriptions; undefined for none. */
-function attachedImagesBlockFor(raw: unknown): string | undefined {
+/** What the notes read of the pictures attached to them; undefined for none. */
+function attachedImagesBlockFor(raw: unknown, onDevice: boolean): string | undefined {
     const { formatAttachedImagesBlock } = require('./services/meeting/meetingNotesContext') as typeof import('./services/meeting/meetingNotesContext');
-    return formatAttachedImagesBlock(raw) || undefined;
+    return formatAttachedImagesBlock(raw, { onDevice }) || undefined;
 }
 
-function sharedScreensBlockFor(raw: unknown): string | undefined {
+/** The notes' SHARED SCREENS block for a meeting's saved descriptions; undefined for none. */
+function sharedScreensBlockFor(raw: unknown, onDevice: boolean): string | undefined {
     let timeZone: string | undefined;
     try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* UTC */ }
-    return formatSharedScreensBlock(raw, { timeZone }) || undefined;
+    return formatSharedScreensBlock(raw, { timeZone, onDevice }) || undefined;
 }
 
 function notesVocabulary(explicit?: string[]): string[] | undefined {
@@ -307,7 +309,8 @@ function notesVocabulary(explicit?: string[]): string[] | undefined {
 /**
  * Thrown inside processAndSaveMeeting when another writer took the meeting
  * over (a Resume, 2026-11-02): it stops before writing anything, and the
- * newer writer saves the meeting.
+ * newer writer saves the meeting. Also when the user deleted the meeting
+ * meanwhile (2026-12-24): nobody saves it.
  */
 /** The title Stop's placeholder row carries until the notes are written. */
 const PLACEHOLDER_TITLE = 'Processing...';
@@ -315,7 +318,7 @@ const PLACEHOLDER_TITLE = 'Processing...';
 const UNTITLED_TITLE = 'Untitled Session';
 
 class SupersededWrite extends Error {
-    constructor(meetingId: string) { super(`notes for ${meetingId} are written by a newer pass`); }
+    constructor(meetingId: string, why = 'resumed before its notes were saved; the resumed Stop writes them.') { super(`${meetingId}: ${why}`); }
 }
 
 /** What processAndSaveMeeting reads from the session's metadata (Stop's snapshot, or a recovery's). */
@@ -332,7 +335,7 @@ type ProcessMetadata = {
     /** Whether the meeting app showed itself recording the call (read-only, callFacts.recordingFromTree). */
     callRecording?: boolean;
     /** Pictures the user attached to their notes during the meeting, each described for the notes. */
-    attachedImages?: Array<{ path: string; name?: string; description: string; at: number }>;
+    attachedImages?: Array<{ name?: string; description: string; at: number }>;
     /** What others shared on screen, described (ScreenShareContext): context for the notes. */
     sharedScreens?: import('./services/meeting/ScreenShareContext').SharedScreenEntry[];
     /** The user's own notes typed during the meeting; the notes are built around them when present. */
@@ -385,6 +388,8 @@ export function recoveryMetadataFor(
     if (saved?.callRoster && Array.isArray(saved.callRoster.participants) && Array.isArray(saved.callRoster.spans)) metadata.callRoster = saved.callRoster;
     if (typeof saved?.callSelfName === 'string' && saved.callSelfName.trim()) metadata.callSelfName = saved.callSelfName;
     if (Array.isArray(saved?.sharedScreens) && saved.sharedScreens.length > 0) metadata.sharedScreens = saved.sharedScreens;
+    const pictures = attachedPictures(saved?.attachedImages);
+    if (pictures.length > 0) metadata.attachedImages = pictures;
     // The user's notes from the meeting: the live copy's, else the meeting row's.
     const userNotes = typeof saved?.userNotes === 'string' && saved.userNotes.trim() ? saved.userNotes : details.userNotes;
     if (typeof userNotes === 'string' && userNotes.trim()) metadata.userNotes = userNotes;
@@ -573,6 +578,7 @@ export class MeetingPersistence {
             this.claimWriter(this.resumeBase.meetingId);
         }
         this.liveJournal.begin(id, startedAt);
+        setScreenshotMeeting(id);
         // AI interactions past what memory keeps go to disk once each, so a
         // meeting with thousands of answers loses none (2026-10-16). Same
         // privacy rule as the journal: nothing is written for a meeting that
@@ -620,11 +626,51 @@ export class MeetingPersistence {
         this.notesSavedListener = listener;
     }
 
+    // Told of each meeting recovery wrote. Stop puts a meeting's transcript in
+    // search itself; one cut off by a crash or a quit never had a Stop.
+    private recoveredListener: ((meetingId: string) => void) | null = null;
+
+    public setRecoveredListener(listener: ((meetingId: string) => void) | null): void {
+        this.recoveredListener = listener;
+    }
+
     private notifyNotesSaved(meetingId: string): void {
         try {
             this.notesSavedListener?.(meetingId);
         } catch (e: any) {
             console.warn('[MeetingPersistence] notes-saved listener threw (non-fatal):', e?.message);
+        }
+    }
+
+    /**
+     * The notes about to be saved with the speaker names on the meeting's row: a
+     * speaker renamed while the notes were written is on the row only, and the
+     * final save replaced it (2026-12-24). The user's name wins, in the notes
+     * too, as a rename made after the save puts it there (IPC
+     * update-meeting-speaker-labels). Never throws.
+     */
+    private withNamesGivenMeanwhile(meetingId: string, notes: any, transcript: Array<{ speaker: string; speakerId?: string }>): any {
+        try {
+            const row = DatabaseManager.getInstance().getMeetingDetailedSummary(meetingId)?.detailedSummary as any;
+            const given: Record<string, string> | undefined = row?.speakerLabels;
+            if (!given || typeof given !== 'object' || Object.keys(given).length === 0) return notes;
+            const names = { ...given };
+            // The call has since put every line of the other side under one person's
+            // id: the name the user gave "Speaker 1" is that person's.
+            const { isOtherSide } = require('./services/meetingDetection/attributeSpeakers') as typeof import('./services/meetingDetection/attributeSpeakers');
+            const others = new Set(transcript.filter((l) => isOtherSide(l.speaker)).map((l) => l.speakerId));
+            const [only] = others;
+            if (names.speaker_1 && others.size === 1 && only && !names[only]) names[only] = names.speaker_1;
+
+            const next = { ...(notes.speakerLabels || {}), ...names };
+            const { SpeakerLabelService } = require('./services/meeting/SpeakerLabelService') as typeof import('./services/meeting/SpeakerLabelService');
+            const renamed = isIntelligenceFlagEnabled('speakerLabelsV1')
+                ? new SpeakerLabelService().applyRenamesToSummary(notes, notes.speakerLabels, next)
+                : notes;
+            return { ...renamed, speakerLabels: next };
+        } catch (e: any) {
+            console.warn('[MeetingPersistence] names given while the notes were written not kept:', e?.message);
+            return notes;
         }
     }
 
@@ -781,9 +827,10 @@ export class MeetingPersistence {
     }
 
     /**
-     * After a meeting is saved: who it was with, the folders its rules file it
-     * into, and (when the notes may be written) the titles and companies people
-     * stated, kept as suggestions. Never awaited by the save; never throws.
+     * After a meeting is saved: who it was with and the folders its rules file it
+     * into. No model is passed: the titles and companies it would propose are shown
+     * only on the People page, which is not in the app (one call per meeting until
+     * 2026-12-25). Never awaited by the save; never throws.
      */
     /**
      * Settings › Connectors: the meeting's notes are ready, so webhooks, Zapier
@@ -818,10 +865,7 @@ export class MeetingPersistence {
     protected organiseAfterSave(input: Omit<import('./services/organise/organiseService').AfterSaveInput, 'call'>, afterOrganised?: () => void): void {
         try {
             const { afterMeetingSaved } = require('./services/organise/organiseService') as typeof import('./services/organise/organiseService');
-            void afterMeetingSaved({
-                ...input,
-                call: (system, context) => this.llmHelper.generateMeetingSummary(system, context, system, { timeoutMs: 25_000, purpose: 'extraction' }),
-            }).then((r) => {
+            void afterMeetingSaved(input).then((r) => {
                 if (r.folders.length || r.facts) console.log(`[MeetingPersistence] organise: ${r.people} people, ${r.folders.length} folder(s), ${r.facts} suggested fact(s)`);
                 if (r.folders.length || r.facts) {
                     try { require('electron').BrowserWindow.getAllWindows().forEach((w: any) => w.webContents.send('meetings-updated')); } catch { /* a closed window is not a failure */ }
@@ -876,6 +920,9 @@ export class MeetingPersistence {
     public async stopMeeting(): Promise<{ meetingId: string; memoryEligibleCount: number } | null> {
         console.log('[MeetingPersistence] Stopping meeting and queueing save...');
 
+        // The texts of the screenshots read in it reach the disk with the meeting (below), or not at all.
+        setScreenshotMeeting(null);
+
         // 0. Force-save any pending interim transcript
         this.session.flushInterimTranscript();
 
@@ -929,17 +976,18 @@ export class MeetingPersistence {
             return resumed ? { meetingId: resumed.meetingId, memoryEligibleCount: 0 } : null;
         }
 
-        // A resumed part that added nothing (no line, answer or shared screen,
-        // the notes as they were): the saved meeting and its notes stay exactly
+        // A resumed part that added nothing (no line, answer, shared screen or
+        // attached picture, the notes as they were): the saved meeting and its notes stay exactly
         // as they were, as if Resume had not been pressed (2026-11-03).
         if (resumed) {
             let addedNothing = false;
             try {
-                const screens = (this.session.getMeetingMetadata() as any)?.sharedScreens;
+                const { sharedScreens: screens, attachedImages } = (this.session.getMeetingMetadata() ?? {}) as any;
                 addedNothing = resumedPartAddedNothing({
                     lines: this.session.getPersistableTranscript().length,
                     answers: this.session.getPersistableUsage().length + this.liveUsageOverflow().length,
                     sharedScreens: Array.isArray(screens) ? screens.length : 0,
+                    attachedImages: attachedPictures(attachedImages).length,
                     userNotes,
                     savedUserNotes: resumed.userNotes,
                     noteTemplatePicked: noteTemplateId !== undefined,
@@ -1097,6 +1145,7 @@ export class MeetingPersistence {
             // The older answers are in the saved meeting now (read into the
             // snapshot above), whether or not a live row was ever written.
             DatabaseManager.getInstance().removeLiveUsageOverflow(meetingId);
+            storeScreenshotTexts(meetingId);
             // Auto Answer training data (premium/electron/autoAnswer/training/TrainingTranscriptUploader.ts):
             // shared only if Auto Answer ran in this meeting and the user agreed.
             try {
@@ -1175,6 +1224,8 @@ export class MeetingPersistence {
             if (metadata.source === 'manual' || metadata.source === 'calendar') meta.source = metadata.source;
             if (typeof metadata.callSelfName === 'string' && metadata.callSelfName) meta.callSelfName = metadata.callSelfName;
             if (Array.isArray(metadata.sharedScreens) && metadata.sharedScreens.length > 0) meta.sharedScreens = metadata.sharedScreens;
+            const pictures = attachedPictures(metadata.attachedImages);
+            if (pictures.length > 0) meta.attachedImages = pictures;
             if (noteTemplateById(metadata.noteTemplateId)) meta.noteTemplateId = metadata.noteTemplateId;
             if (metadata.resumeCarry && typeof metadata.resumeCarry === 'object') meta.resumeCarry = metadata.resumeCarry;
             if (isResumePart(metadata.resumePart)) meta.resumePart = metadata.resumePart;
@@ -1224,7 +1275,9 @@ export class MeetingPersistence {
      * Heavy lifting: LLM Title, Summary, and DB Write
      */
     private async processAndSaveMeeting(
-        data: { transcript: TranscriptSegment[], usage: any[] | undefined, startTime: number, durationMs: number, context: string, memoryEligibleCount?: number },
+        // endedAt: when the meeting ended, for one written later (recovery). Without
+        // it a meeting is dated now, which for a Stop is when it ended.
+        data: { transcript: TranscriptSegment[], usage: any[] | undefined, startTime: number, durationMs: number, context: string, memoryEligibleCount?: number, endedAt?: string },
         meetingId: string,
         // BUG-04 fix: accept metadata snapshot so calendar info is not lost after session.reset()
         metadata?: ProcessMetadata | null,
@@ -1235,7 +1288,17 @@ export class MeetingPersistence {
         writer?: number,
     ): Promise<void> {
         const superseded = () => writer !== undefined && !this.isWriter(meetingId, writer);
-        const stillWriter = () => { if (superseded()) throw new SupersededWrite(meetingId); };
+        // Deleted (or all data cleared) while its notes were written (2026-12-24):
+        // saveMeeting inserts a row that is gone, so the deleted meeting came back,
+        // and its webhooks and automatic sends went out. Only a row that was there
+        // at the start counts: when Stop's placeholder could not be saved, this
+        // pass is the meeting's only save. A read that fails is no deletion either.
+        const hasRow = () => { try { return DatabaseManager.getInstance().getMeetingDetailedSummary(meetingId) !== null; } catch { return undefined; } };
+        const hadRow = hasRow() === true;
+        const stillWriter = () => {
+            if (superseded()) throw new SupersededWrite(meetingId);
+            if (hadRow && hasRow() === false) throw new SupersededWrite(meetingId, 'deleted while its notes were being written; nothing is saved.');
+        };
         // A resumed meeting: the notes are written from both parts' screens.
         const resumeCarry = metadata?.resumeCarry;
         // A resumed meeting: where the resumed part starts, and the speaker ids the saved part uses.
@@ -1287,7 +1350,7 @@ export class MeetingPersistence {
             const finalMeeting: Meeting = {
                 id: meetingId,
                 title: metadata?.title || 'Chat session',
-                date: new Date().toISOString(),
+                date: data.endedAt || new Date().toISOString(),
                 duration: `${mins}:${Number(secs) < 10 ? '0' : ''}${secs}`,
                 summary: '',
                 detailedSummary: applyResumeCarry({ actionItems: [], keyPoints: [] }, resumeCarry),
@@ -1375,6 +1438,14 @@ export class MeetingPersistence {
                 const { SpeakerLabelService } = require('./services/meeting/SpeakerLabelService');
                 calendarLabels = { ...(calendarLabels || {}), ...resumeCarry.speakerLabels };
                 llmTranscript = new SpeakerLabelService().applyLabels(data.transcript, calendarLabels);
+                // In the resumed part an id on the other side is the transcription
+                // provider's voice number, not one of the people the saved part names.
+                if (resumePart) {
+                    llmTranscript = llmTranscript.map((seg, i) => {
+                        const raw = data.transcript[i];
+                        return raw.speakerId && raw.speaker !== 'user' && !isSavedPartLine(raw, resumePart) ? raw : seg;
+                    });
+                }
             } catch (e: any) {
                 console.warn('[MeetingPersistence] saved speaker names skipped:', e?.message);
             }
@@ -1499,14 +1570,17 @@ export class MeetingPersistence {
             const { awaitPendingImageDescriptions } = require('./services/screen/screenTranscription') as typeof import('./services/screen/screenTranscription');
             await awaitPendingImageDescriptions(metadata?.attachedImages);
         }
+        // Read after that wait, which fills the descriptions in; with a resumed meeting's earlier ones.
+        const pictures = attachedPictures(resumeCarry?.attachedImages, metadata?.attachedImages);
+        const onDevice = this.llmHelper.notesStayOnDevice?.() === true;
         const notesContextParams = {
             meetingContextBlock: notesInputs?.meetingContextBlock,
             lastTimeBlock: notesInputs?.lastTimeBlock,
             userNotes: notesInputs?.userNotes,
             vocabulary: notesInputs?.vocabulary,
             // What others shared on screen ("Snapshot shared screens"), described.
-            sharedScreensBlock: notesInputs ? sharedScreensBlockFor(metadata?.sharedScreens) : undefined,
-            attachedImagesBlock: notesInputs ? attachedImagesBlockFor(metadata?.attachedImages) : undefined,
+            sharedScreensBlock: notesInputs ? sharedScreensBlockFor(metadata?.sharedScreens, onDevice) : undefined,
+            attachedImagesBlock: notesInputs ? attachedImagesBlockFor(pictures, onDevice) : undefined,
         };
 
         try {
@@ -1673,9 +1747,7 @@ export class MeetingPersistence {
                     modeNoteSections,
                     modeContextBlock,
                     modeMeta: {
-                        ...(modeSnapshot?.id ? { selectedModeId: modeSnapshot.id } : {}),
-                        ...(modeSnapshot?.name ? { selectedModeName: modeSnapshot.name } : {}),
-                        ...(modeSnapshot?.templateType ? { selectedTemplateType: modeSnapshot.templateType } : {}),
+                        ...selectedModeMeta(modeSnapshot),
                         ...(detectedMode ? {
                             ...(detectedMode.modeId ? { detectedModeId: detectedMode.modeId } : {}),
                             detectedModeName: detectedMode.modeName || detectedMode.templateType,
@@ -1807,7 +1879,9 @@ export class MeetingPersistence {
                 ? {
                     ...summaryData,
                     coachingInsights: postCallEnhancements.coachingInsights,
-                    actionItemsStructured: Array.isArray(summaryData.actionItemsStructured) && summaryData.actionItemsStructured.length > 0
+                    // An empty list is an answer too: the page shows no tasks. The word patterns stood in for it
+                    // ("I will be honest with you"), and only a shared copy or a brief showed them (2026-12-25).
+                    actionItemsStructured: Array.isArray(summaryData.actionItemsStructured)
                         ? summaryData.actionItemsStructured
                         : postCallEnhancements.actionItemsStructured,
                     // No follow-up draft: it is written only when the user asks
@@ -1872,8 +1946,8 @@ export class MeetingPersistence {
             }
         } catch (e) {
             if (e instanceof SupersededWrite) {
-                // Not a failure: the meeting was resumed, and its Stop writes the notes.
-                console.log(`[MeetingPersistence] ${meetingId}: resumed before its notes were saved; the resumed Stop writes them.`);
+                // Not a failure: the meeting was resumed (its Stop writes the notes) or deleted.
+                console.log(`[MeetingPersistence] ${e.message}`);
                 return;
             }
             console.error("Error generating meeting metadata", e);
@@ -1897,11 +1971,27 @@ export class MeetingPersistence {
                 if (callLabels) summaryData = { ...summaryData, speakerLabels: { ...callLabels, ...(summaryData.speakerLabels || {}) } };
                 if (callConfidence && Object.keys(callConfidence).length > 0) summaryData = { ...summaryData, speakerConfidence: callConfidence };
                 if (callParticipants.length > 0) summaryData = { ...summaryData, callParticipants };
-                // Kept with the meeting so Regenerate writes from the same screens.
+                // Kept with the meeting so Regenerate writes from the same screens, and from the
+                // same attached pictures (until 2026-12-25 only the first notes knew those).
                 const screens = sharedScreenEntries(metadata?.sharedScreens);
                 if (screens.length > 0) summaryData = { ...summaryData, sharedScreens: screens };
+                if (pictures.length > 0) summaryData = { ...summaryData, attachedImages: pictures };
                 // A resumed meeting keeps what its saved notes had (names, people, a follow-up draft).
                 summaryData = applyResumeCarry(summaryData, resumeCarry);
+                summaryData = this.withNamesGivenMeanwhile(meetingId, summaryData, storedTranscript);
+                // Failed notes keep the mode and template they were asked for: Try
+                // again reads them here. Without them (until 2026-12-24) it wrote
+                // the notes in the active mode, or in General for a custom one.
+                if (!generationSucceeded && data.transcript.length > 2) {
+                    summaryData = {
+                        ...summaryData,
+                        mode: {
+                            ...selectedModeMeta(modeSnapshot),
+                            summaryModeUsed: modeSnapshot?.templateType || 'general',
+                            ...noteTemplateMeta(noteTemplateById(metadata?.noteTemplateId)),
+                        },
+                    };
+                }
                 // Voices on the mic that came back under a new number: the meeting
                 // page offers to join each to someone from the saved part.
                 const merges = resumeMergeSuggestions(storedTranscript, resumePart, summaryData.speakerLabels);
@@ -1912,7 +2002,7 @@ export class MeetingPersistence {
             const meetingData: Meeting = {
                 id: meetingId,
                 title: title,
-                date: new Date().toISOString(),
+                date: data.endedAt || new Date().toISOString(),
                 duration: durationStr,
                 summary: "See detailed summary",
                 detailedSummary: summaryData,
@@ -1943,10 +2033,9 @@ export class MeetingPersistence {
                 void this.suggestSpeakerNamesAfterSave(meetingId, storedTranscript, summaryData?.speakerLabels, callParticipants, calendarEvent);
             }
 
-            // People, folder rules, proposed titles (services/organise). After the
-            // speaker suggestion is queued, so a name it applies is picked up
-            // the next time the People view syncs; the model call here is the
-            // same data scope as the notes.
+            // People and folder rules (services/organise). After the speaker
+            // suggestion is queued, so a name it applies is picked up the next
+            // time the People view syncs.
             this.organiseAfterSave({
                 meetingId,
                 detectedTemplateType,
@@ -1991,6 +2080,7 @@ export class MeetingPersistence {
                                 : JSON.stringify(summaryData?.keyPoints ?? []));
                         // Per-install scope id (isolates two installs sharing one Cloud
                         // account); mode tag scopes by meeting mode.
+                        _hm.noteMeetingRetained(meetingId);
                         ltm.retainMeetingSummary(meetingId, summaryText, { userId: _hm.localUserId(), meetingId }, modeSnapshot?.templateType);
                         _hindsightRetainQueued = true;
                         console.log('[Hindsight] queued post-meeting summary retain', { meetingId, provider: ltm.providerName });
@@ -2063,8 +2153,8 @@ export class MeetingPersistence {
 
         } catch (error) {
             if (error instanceof SupersededWrite) {
-                // Not a failure: the meeting was resumed, and its Stop writes the notes.
-                console.log(`[MeetingPersistence] ${meetingId}: resumed before its notes were saved; the resumed Stop writes them.`);
+                // Not a failure: the meeting was resumed (its Stop writes the notes) or deleted.
+                console.log(`[MeetingPersistence] ${error.message}`);
                 return;
             }
             console.error('[MeetingPersistence] Failed to save meeting:', error);
@@ -2192,6 +2282,8 @@ export class MeetingPersistence {
                 durationMs: durationMs,
                 context: context,
                 memoryEligibleCount: countMemoryEligible(transcript),
+                // Its own day, not the day the app was opened again.
+                endedAt: details.date,
             };
 
             const { metadata, mode } = recoveryMetadataFor(details, saved);
@@ -2203,6 +2295,11 @@ export class MeetingPersistence {
                 if (this.isWriter(meetingId, writer)) this.processing.delete(meetingId);
             }
             console.log(`[MeetingPersistence] Recovered meeting ${meetingId}${saved ? ' (with its saved calendar, call and mode details)' : ''}`);
+            try {
+                this.recoveredListener?.(meetingId);
+            } catch (e: any) {
+                console.warn('[MeetingPersistence] recovered-meeting listener threw (non-fatal):', e?.message);
+            }
 
         } catch (e) {
             console.error(`[MeetingPersistence] Failed to recover meeting ${meetingId}`, e);
@@ -2573,6 +2670,7 @@ export class MeetingPersistence {
         try {
             const startedMs = Date.now();
             const assembler = new MeetingContextAssembler(this.llmHelper);
+            const onDevice = this.llmHelper.notesStayOnDevice?.() === true;
             const assembled = await assembler.assembleSummary({
                 transcript,
                 title: details.title,
@@ -2595,7 +2693,8 @@ export class MeetingPersistence {
                 lastTimeBlock: regenInputs?.lastTimeBlock,
                 userNotes: regenInputs?.userNotes,
                 vocabulary: regenInputs?.vocabulary,
-                sharedScreensBlock: regenInputs ? sharedScreensBlockFor((details.detailedSummary as any)?.sharedScreens) : undefined,
+                sharedScreensBlock: regenInputs ? sharedScreensBlockFor((details.detailedSummary as any)?.sharedScreens, onDevice) : undefined,
+                attachedImagesBlock: regenInputs ? attachedImagesBlockFor((details.detailedSummary as any)?.attachedImages, onDevice) : undefined,
             });
 
             if (resumedSince()) {
@@ -2630,7 +2729,11 @@ export class MeetingPersistence {
             } else if (regenerated.title) {
                 console.log(`[MeetingPersistence] regenerate: keeping the existing title "${existingTitle}" over the note-derived fallback.`);
             }
-            const detailedSummary = buildV3DetailedSummary(v3, details.detailedSummary);
+            // What the new notes carry on, and the version they replace, as they are
+            // now: a speaker renamed, an edit or a follow-up made while the model was
+            // writing would otherwise be undone.
+            const replaced = (db.getMeetingDetailedSummary(meetingId)?.detailedSummary ?? details.detailedSummary) as any;
+            const detailedSummary = buildV3DetailedSummary(v3, replaced);
             // "Capture key points" used to be erased by Regenerate: neither the
             // "From earlier meetings" recall nor the structured memory record was
             // carried into the rebuilt blob. The recall is recomputed against the
@@ -2639,14 +2742,16 @@ export class MeetingPersistence {
             // is kept as saved.
             const recall = computeCrossMeetingRecall(meetingId, v3);
             if (recall) detailedSummary.crossMeeting = recall;
-            const prevMemory = (details.detailedSummary as any)?.meetingMemory;
+            const prevMemory = replaced?.meetingMemory;
             if (prevMemory) detailedSummary.meetingMemory = prevMemory;
-            const prevScreens = sharedScreenEntries((details.detailedSummary as any)?.sharedScreens);
+            const prevScreens = sharedScreenEntries(replaced?.sharedScreens);
             if (prevScreens.length > 0) detailedSummary.sharedScreens = prevScreens;
+            const prevPictures = attachedPictures(replaced?.attachedImages);
+            if (prevPictures.length > 0) detailedSummary.attachedImages = prevPictures;
             // The notes being replaced stay as a version the meeting page shows
             // in its own tab (bounded; DatabaseManager.archiveNotesVersion).
             if (resumedSince()) { settleTakenOver(); return false; }
-            if (isArchivableNotes(details.detailedSummary)) db.archiveNotesVersion(meetingId, details.detailedSummary);
+            if (isArchivableNotes(replaced)) db.archiveNotesVersion(meetingId, replaced);
             // processed: a Try again on notes that failed at Stop left the meeting
             // unprocessed, and recovery wrote it over at the next launch.
             const ok = db.replaceDetailedSummary(meetingId, detailedSummary, { title: v3.title, summaryStatus: 'completed', processed: true });
@@ -2719,7 +2824,12 @@ export class MeetingPersistence {
                 // NATIVELY_FOLLOWUP_DRAFT_V2=0 kill switch: the template draft, no LLM call.
                 deterministicOnly: !llmDraft,
             });
-            const ok = db.replaceDetailedSummary(meetingId, { ...detailed, followUpDraft: draft });
+            // Onto the notes as they are NOW: writing the draft takes seconds, and
+            // an edit, a rename or a Regenerate made meanwhile must stand. The copy
+            // read above used to be written back whole (reproduced 2026-12-24).
+            const latest = db.getMeetingDetailedSummary(meetingId)?.detailedSummary as any;
+            if (!latest || typeof latest !== 'object') return false;
+            const ok = db.replaceDetailedSummary(meetingId, { ...latest, followUpDraft: draft });
             try {
                 const wins = require('electron').BrowserWindow.getAllWindows();
                 wins.forEach((w: any) => w.webContents.send('meetings-updated'));
@@ -2793,6 +2903,15 @@ function styleGuideReader(llmDraft: boolean, llmHelper: any): (modeId: string) =
     };
 }
 type FollowUpToneArg = 'professional' | 'warm' | 'concise' | 'friendly' | 'your_style';
+
+/** The mode the notes are asked for in, as the saved notes record it (summary.mode). */
+function selectedModeMeta(mode: { id: string; name: string; templateType: string } | null | undefined): { selectedModeId?: string; selectedModeName?: string; selectedTemplateType?: string } {
+    return {
+        ...(mode?.id ? { selectedModeId: mode.id } : {}),
+        ...(mode?.name ? { selectedModeName: mode.name } : {}),
+        ...(mode?.templateType ? { selectedTemplateType: mode.templateType } : {}),
+    };
+}
 
 /** The template's identity as the saved notes record it (summary.mode). */
 function noteTemplateMeta(template: NoteTemplate | null): { noteTemplateId?: string; noteTemplateName?: string } {
@@ -2904,6 +3023,9 @@ function buildV3DetailedSummary(v3: import('./services/meeting/types').MeetingSu
         ...(prev && typeof prev === 'object' ? { speakerLabels: prev.speakerLabels } : {}),
         // A resumed meeting's offers to join a voice to someone from its first part.
         ...(prev && typeof prev === 'object' && Array.isArray(prev.speakerMerges) ? { speakerMerges: prev.speakerMerges } : {}),
+        // Who was in the call: the next Regenerate and the People view read it here.
+        ...(prev && typeof prev === 'object' && Array.isArray(prev.callParticipants) && prev.callParticipants.length > 0 ? { callParticipants: prev.callParticipants } : {}),
+        ...(prev && typeof prev === 'object' && prev.speakerConfidence ? { speakerConfidence: prev.speakerConfidence } : {}),
         schemaVersion: 3,
         title: v3.title,
         tldr: v3.tldr,

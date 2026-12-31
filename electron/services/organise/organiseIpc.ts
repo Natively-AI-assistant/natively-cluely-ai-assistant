@@ -14,6 +14,7 @@
 
 import { BrowserWindow } from 'electron';
 import type { AppState } from '../../main';
+import { observeMeetingDeletes } from '../../db/meetingDeleteObservers';
 import { organiseStore, indexMeetingPeople, syncPeopleIndex, indexRemainingPeopleInBackground, ruleFactsFor, currentUser, PEOPLE_INDEX_BATCH } from './organiseService';
 import { companyDomainForEmail, isFreeMailDomain } from './people';
 import { draftCompanyDescription } from './companyDescription';
@@ -79,6 +80,9 @@ function userCompanyDomain(): string | null {
 }
 
 export function registerOrganiseIpc(appState: AppState, safeHandle: SafeHandle): void {
+  // Who a deleted meeting was with goes with it, not only once another meeting is saved.
+  observeMeetingDeletes(() => ({ commit: () => organiseStore()?.prunePeople(), abort: () => {} }));
+
   // ── Folders ──
   safeHandle('organise:folders:list', async () => organiseStore()?.listFolders() ?? []);
 

@@ -219,6 +219,11 @@ const TopSearchPill: React.FC<TopSearchPillProps> = ({
         onExpansionChange?.(state !== 'idle');
     }, [state, onExpansionChange]);
 
+    // A question may follow: the first one waited 0.2 s for the answer path to be compiled.
+    useEffect(() => {
+        if (state !== 'idle') void window.electronAPI?.prepareFirstAnswer?.().catch(() => {});
+    }, [state]);
+
     useLayoutEffect(() => {
         if (state === 'idle') return;
         const bar = containerRef.current?.offsetParent;
@@ -375,6 +380,11 @@ const TopSearchPill: React.FC<TopSearchPillProps> = ({
             }
 
             if (state === 'idle') return;
+
+            // An IME (Japanese, Chinese, Korean) picks and confirms its text with Return, the
+            // arrows and Escape: those keys belong to it until it is done. The Return that
+            // confirmed the text started the search (2026-12-24).
+            if (e.isComposing || e.keyCode === 229) return;
 
             // ESC to close
             if (e.key === 'Escape') {

@@ -303,7 +303,10 @@ export interface TurnDecision {
   modePolicyVersion: string;
 
   rawQuestion: string;
+  /** The question as the routing rules read it: of a heard one, without its fillers. */
   resolvedQuestion: string;
+  /** Set when the filler rules above took real words with them: what the model and the retriever read instead. */
+  askedQuestion?: string;
   isFollowUp: boolean;
   followUpTarget?: string;
 

@@ -132,12 +132,15 @@ const DIAGRAM = 'Put a queue between them.\n\n```mermaid\nflowchart LR\n  a["Pro
 const stream = (o, text, picks) => o.page.evaluate(async ({ KEY, text, picks }) => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   let n = 0;
+  // As main sends them: in batches, every answer with its number. The next one starts
+  // here before the last one is typed out, and must not take its row.
+  const generationId = window.__answers = (window.__answers ?? 0) + 1;
   for (let i = 0; i < text.length; i += 10) {
-    window.__emit('onIntelligenceSuggestedAnswerToken', { token: text.slice(i, i + 10) });
+    window.__emit('onIntelligenceTokenBatch', { kind: 'suggested_answer', items: [{ token: text.slice(i, i + 10), generationId }] });
     if (picks.length && i % 30 === 0) { const size = picks[n++ % picks.length]; localStorage.setItem(KEY, String(size)); window.__emit('onOverlayTextSizeChanged', size); }
     await wait(12);
   }
-  window.__emit('onIntelligenceSuggestedAnswer', { answer: text });
+  window.__emit('onIntelligenceSuggestedAnswer', { answer: text, generationId });
 }, { KEY, text, picks });
 const hammer = (theme) => async () => {
   const end = [];

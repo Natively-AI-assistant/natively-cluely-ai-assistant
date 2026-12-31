@@ -54,16 +54,16 @@ describe('Default is Lavender in light and dark mode', () => {
 });
 
 describe('every window paints the resolved style', () => {
-  test('App: the overlay and the popup windows it hosts', () => {
-    const app = read('App.tsx');
-    assert.match(app, /const paintedInterfaceTheme = resolveMeetingInterfaceTheme\(meetingInterfaceTheme, isLight \? 'light' : 'dark'\)/);
-    assert.match(app, /interfaceThemeAttribute = paintedInterfaceTheme === 'default'/);
-    assert.match(app, /<NativelyInterface[\s\S]{0,200}?interfaceTheme=\{paintedInterfaceTheme\}/);
+  test('OverlayRoot: the overlay, through the hook the small windows use too', () => {
+    const overlay = read('OverlayRoot.tsx');
+    assert.match(read('hooks/useInterfaceTheme.ts'), /return resolveMeetingInterfaceTheme\(theme, appTheme\)/);
+    assert.match(overlay, /const theme = useInterfaceTheme\(\)/);
+    assert.match(overlay, /<NativelyInterface[\s\S]{0,200}?interfaceTheme=\{theme\}/);
   });
 
   test('AuxRoot: the panel shell around the split popup routes', () => {
     const aux = read('AuxRoot.tsx');
-    assert.match(aux, /const painted = resolveMeetingInterfaceTheme\(theme, useResolvedTheme\(\)\)/);
+    assert.match(aux, /const painted = useInterfaceTheme\(\)/);
     assert.match(aux, /data-interface-theme=\{painted === 'default' \? undefined : painted\}/);
   });
 

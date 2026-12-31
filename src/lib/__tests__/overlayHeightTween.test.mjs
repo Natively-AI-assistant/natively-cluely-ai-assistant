@@ -9,6 +9,7 @@ import {
   decideHeightCommit,
   shouldReportTweenHeight,
   HEIGHT_TWEEN_EPSILON_PX,
+  windowHeightInWidthRun,
 } from '../overlayHeightTween.mjs';
 
 const base = {
@@ -126,4 +127,59 @@ test('an unchanged integer height issues no redundant blur re-raster', () => {
 test('a zero/negative height is never reported — the window has a 1px floor', () => {
   assert.equal(shouldReportTweenHeight({ ...rep, height: 0 }), false);
   assert.equal(shouldReportTweenHeight({ ...rep, height: -5 }), false);
+});
+
+// Until 2026-12-29 the window followed a shrinking panel at ~30fps: nine sizes in
+// the 0.3 s an answer takes to be cleared, and two or three lost frames.
+test('a panel that gets shorter does not take the window down with it; the end of the tween does, once', () => {
+  let lastReported = 822, lastReportAt = 0; const asked = [];
+  [822, 760, 687, 600, 523, 460, 412, 370, 344, 330, 325, 319, 317, 316, 315].forEach((height, i) => {
+    const now = 1000 + i * 16.7;
+    if (shouldReportTweenHeight({ now, lastReportAt, lastReported, height })) { asked.push(height); lastReported = height; lastReportAt = now; }
+  });
+  assert.deepEqual(asked, []);
+});
+
+// ── The window's height while the panel's WIDTH is moving ────────────────────
+// The text re-wraps, so the panel's height changes on every frame of the run.
+// Until 2026-12-29 the window followed a shrinking panel down to its exact
+// height, and the next frame found less than half the headroom left and added
+// it again: 830, 760, 830, 721, 807, ... some 25 sizes in one run, each a new
+// surface for the window, and about one lost frame in six.
+const BUFFER = 96;
+/** What the window is asked for over a run, and what it is afterwards. An ask is there for the next frame. */
+function widthRun(panel) {
+  let committed = panel[0] + BUFFER, applied = committed;
+  const asked = [committed];
+  let clipped = 0;
+  for (const height of panel) {
+    if (height > applied) clipped += 1;
+    const next = windowHeightInWidthRun({ panelHeight: height, committedHeight: committed, bufferPx: BUFFER });
+    if (next !== null) { committed = next; asked.push(next); }
+    applied = committed;
+  }
+  return { asked, clipped };
+}
+
+test('a panel that gets shorter while its width moves: the window is not touched until the end of the run', () => {
+  const shrinking = [830, 822, 808, 791, 760, 745, 721, 711, 696, 689, 674, 670, 662, 660, 656, 655, 654, 653, 652, 651, 650, 650];
+  assert.deepEqual(widthRun(shrinking), { asked: [830 + BUFFER], clipped: 0 });
+});
+
+test('a panel that gets taller: the window stays ahead of it, in few steps', () => {
+  const growing = Array.from({ length: 26 }, (_, i) => Math.round(439 + 320 * (1 - (1 - i / 25) ** 3)));
+  const { asked, clipped } = widthRun(growing);
+  assert.equal(clipped, 0, 'never a sliced footer');
+  assert.ok(asked.length <= 8, `${asked.length} sizes`);
+  assert.deepEqual(asked, [...asked].sort((a, b) => a - b), 'only ever upwards');
+});
+
+test('a panel whose height goes up and down with the wrapping: the window does not follow it down', () => {
+  const { asked, clipped } = widthRun([600, 622, 600, 644, 622, 600, 622, 644, 622, 600]);
+  assert.equal(clipped, 0);
+  assert.equal(asked.length, 1);
+});
+
+test('no panel to measure: nothing is asked for', () => {
+  assert.equal(windowHeightInWidthRun({ panelHeight: 0, committedHeight: 500, bufferPx: BUFFER }), null);
 });

@@ -70,7 +70,9 @@ test('a newer stream of the same kind ends the parked one instead of merging int
   const chatToken = between('window.electronAPI.onGeminiStreamToken((token, meta) => {', "queueToken('chat', token);");
   assert.match(chatToken, /parkedChat\.streamId !== meta\.streamId\) sealParkedStream\('chat'\)/);
   const batch = between('window.electronAPI.onIntelligenceTokenBatch((data) => {', "} else if (kind === 'refined_answer') {");
-  assert.match(batch, /parkedWta\.streamId !== generationId\) sealParkedStream\('what_to_answer'\)/);
+  // One rule for its words and for an answer in one piece (OverlayAnswersSideBySide2026_12_25.test.mjs runs it).
+  assert.ok(batch.indexOf('makeRoomForLiveAnswer(') > 0 && batch.indexOf('makeRoomForLiveAnswer(') < batch.indexOf("queueToken('what_to_answer'"));
+  assert.match(between('const makeRoomForLiveAnswer = (', '\n    };'), /parked\.streamId !== generationId\) sealParkedStream\('what_to_answer'\)/);
 });
 
 test('Stop and a new meeting leave no parked stream behind', () => {
@@ -91,22 +93,24 @@ test('every way to take the slot keeps a parked row open or ends it (advisor rev
   assert.match(code, /sealStreamingRowsExcept\(prev, parkedRowIds\(parkedStreamsRef\.current\)\)/);
   assert.doesNotMatch(code, /prev\.map\(\(m\) => \(m\.isStreaming \? \{ \.\.\.m, isStreaming: false \} : m\)\)/);
 
-  // Direct Assist silences every legacy stream, so parked ones end first.
+  // Direct Assist silences every legacy stream no press is waiting for, so those end first
+  // (the others go on in their cards: OverlayAnswersSideBySide2026_12_25.test.mjs).
   const direct = between('const beginDirectAssist = useCallback(', 'const requestId = createDirectAssistRequestId();');
-  assert.ok(direct.indexOf('sealAllParkedStreams()') >= 0 && direct.indexOf('sealAllParkedStreams()') < direct.indexOf('flushToken();'));
+  const sealed = direct.search(/for \(const kind of \[\.\.\.parkedStreamsRef\.current\.keys\(\)\]\) \{\s*if \(kind === 'what_to_answer' \|\| !showsAnswerOf\(kind, false\)\) sealParkedStream\(kind\);\s*\}/);
+  assert.ok(direct.indexOf("parkActiveStream('chat');") >= 0 && direct.indexOf("parkActiveStream('chat');") < sealed && sealed < direct.indexOf('flushToken();'));
 
   // A coaching card replacing a parked What to Answer takes over its row.
   const coaching = between('window.electronAPI.onIntelligenceNegotiationCoaching((data) => {', 'const coaching = data.payload;');
   assert.ok(coaching.indexOf("parkedRowIdFor('what_to_answer')") < coaching.indexOf('flushToken();'));
 
   // A quick action that fails while parked closes or removes its own row.
-  const discard = between('const discardEmptyPlaceholder = useCallback((intent: string) => {', 'const displayMessages = useMemo(');
+  const discard = between('const discardEmptyPlaceholder = useCallback((intent: string, rowId?: string) => {', 'const displayMessages = useMemo(');
   assert.ok(discard.indexOf('dropParkedStream(intent)') < discard.indexOf('dropSealedEmptyByIntentMessages'));
 });
 
 test('a parked stream always ends: an idle parked stream is sealed', () => {
   const block = between('const PARKED_STREAM_IDLE_MS = ', 'const parkActiveStream = useCallback(');
-  assert.match(block, /setTimeout\(\(\) => \{[\s\S]*sealParkedStream\(intent\)[\s\S]*\}, PARKED_STREAM_IDLE_MS\)/);
+  assert.match(block, /setTimeout\(\(\) => \{[\s\S]*sealParkedStream\(intent\)[\s\S]*\}, parked\.text \? PARKED_STREAM_IDLE_MS : PARKED_FIRST_WORD_MS\)/);
   const append = between('const appendParkedToken = useCallback(', 'const dropParkedStream = useCallback(');
   assert.match(append, /touchParked\(intent, parked\)/);
 });

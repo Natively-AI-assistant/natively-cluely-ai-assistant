@@ -108,6 +108,11 @@ export interface GenieModalProps {
    * in the bottom-right corner slides in from the right edge instead.
    */
   placement?: 'center' | 'bottom-right';
+  /**
+   * Opened by a click, not by the app. A click is answered at once: the first
+   * open after a start does not wait to be drawn unseen first (useGenieCard).
+   */
+  answersClick?: boolean;
   zIndex?: number;
 
   backdropId?: string;
@@ -138,6 +143,7 @@ export interface GenieModalProps {
 export const GenieModal: React.FC<GenieModalProps> = ({
   open, label, children, onBackdropClick, onOpened, onClosed, closeInstantly = false, zIndex = 300,
   snapshotKey, openingView, snapshotPaused = false, keepPictures = true, modal = true, placement = 'center',
+  answersClick = false,
   backdropId, backdropClassName, backdropStyle, padding,
   wrapClassName, wrapStyle,
   cardRef, cardClassName, cardStyle, cardProps,
@@ -199,9 +205,10 @@ export const GenieModal: React.FC<GenieModalProps> = ({
     snapshots,
     onOpened: () => { landedRef.current = true; onOpened?.(); },
     motion: placement === 'bottom-right' ? 'slide' : undefined,
+    answersClick,
   });
   genieRef.current = genie;
-  const { shown, closing, closeThen, scrim, wrapRef, bandsRef, shadowRef } = genie;
+  const { shown, closing, drawing, closeThen, scrim, wrapRef, bandsRef, shadowRef } = genie;
 
   // No genie (off in Settings → Advanced, or the OS asks for reduced motion):
   // no picture is drawn, so none is decoded ahead of time or taken while the
@@ -321,12 +328,16 @@ export const GenieModal: React.FC<GenieModalProps> = ({
             position: 'fixed', inset: 0, zIndex,
             ...backdropStyle,
             opacity: scrim,
-            // While the card drains away the app behind it is already live again.
+            willChange: 'opacity', // its own layer: faded, not drawn anew with the page on every frame
+            // While the card drains away the app behind it is already live again,
+            // and while the card is only being drawn, unseen, it still is. Opened
+            // by a click it is not: the dim is the answer to that click, and takes
+            // a second one without closing a card nobody has seen.
             // Otherwise the host's own class decides (Settings' opacity preview
             // turns pointer events off on the scrim).
-            ...(closing ? { pointerEvents: 'none' } : null),
+            ...(closing || (drawing && !answersClick) ? { pointerEvents: 'none' } : null),
           } as MotionStyle}
-          onClick={e => { if (e.target === e.currentTarget && !closing) onBackdropClick?.(); }}
+          onClick={e => { if (e.target === e.currentTarget && !closing && !drawing) onBackdropClick?.(); }}
         />
       )}
       {/* The card's layer: clicks outside the card fall through to the dim,
@@ -343,7 +354,7 @@ export const GenieModal: React.FC<GenieModalProps> = ({
         <div
           ref={wrapRef}
           className={wrapClassName}
-          style={{ position: 'relative', pointerEvents: closing ? 'none' : 'auto', ...wrapStyle }}
+          style={{ position: 'relative', pointerEvents: closing || drawing ? 'none' : 'auto', ...wrapStyle }}
         >
           {/* The card's shadow, standing in for it mid-genie. */}
           <div
@@ -352,7 +363,7 @@ export const GenieModal: React.FC<GenieModalProps> = ({
             style={{
               display: 'none', position: 'absolute', inset: 0,
               borderRadius: radius, transformOrigin: '50% 0', pointerEvents: 'none',
-              boxShadow: shadow,
+              boxShadow: shadow, willChange: 'transform, opacity',
             }}
           />
           <div

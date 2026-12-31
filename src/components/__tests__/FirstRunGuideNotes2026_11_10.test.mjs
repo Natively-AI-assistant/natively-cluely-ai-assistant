@@ -43,7 +43,7 @@ test('step 9 points at the page: the placeholder glows while the step waits', ()
   assert.ok(page.includes("notesGuide.live === 'notepad' ? ' guide-write' : ''"));
   const css = read('src/components/guide/guide.css');
   assert.ok(css.includes('.notepad .guide-write .notes-editor p.is-editor-empty:first-child::before {'));
-  assert.ok(read('src/components/notes/NotesEditor.tsx').includes("placeholder: 'Write notes'"), 'the words the line names');
+  assert.ok(read('src/components/notes/notesMarkdown.ts').includes("placeholder: 'Write notes'"), 'the words the line names');
 });
 
 // Evin, 2026-11-15: What to answer is pressed by the guide 15 s into the film.
@@ -51,7 +51,7 @@ test('the guide presses What to answer 15 s after the film is first heard, once,
   const g = read('src/components/guide/OverlayGuide.tsx');
   assert.ok(g.includes('heardAt + DEMO_FILM_ANSWER_AFTER_MS - Date.now()'));
   assert.ok(g.includes("if (step === 'overlay') { dispatch({ type: 'overlay_next' }); return; }"), 'step 2 moves on first');
-  assert.ok(g.includes('autoAnswered.current = true;') && g.includes('if (filmFrom === null'), 'once, and only in the film meeting');
+  assert.ok(g.includes('answeredRun.current = run;') && g.includes('if (filmFrom === null'), 'once per run of the guide, and only in the film meeting');
   assert.ok(read('src/components/NativelyInterface.tsx').includes('useOverlayGuide({ whatToAnswer: () => handlersRef.current.handleWhatToSay() })'), 'the chip\'s own handler');
   assert.ok(read('src/lib/demoVideoUrl.ts').includes('DEMO_FILM_ANSWER_AFTER_MS = 15_000'));
 });

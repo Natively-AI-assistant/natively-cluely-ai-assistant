@@ -1,8 +1,8 @@
 // electron/llm/__tests__/GeminiPromptCacheNonBlocking.test.mjs
 //
 // Perf regression: getCachedOrWarmInBackground must NEVER block on caches.create.
-// A cache MISS returns null synchronously and kicks off the create in the
-// background; a subsequent HIT returns the name synchronously. This is the fix
+// A cache MISS returns null synchronously and, when the prompt was seen before
+// (GeminiPromptCacheRules2026_12_29), kicks off the create in the background; a HIT returns the name synchronously. This is the fix
 // for "first token blocked 2.4s on inline caches.create".
 
 import assert from 'node:assert/strict';
@@ -26,12 +26,19 @@ function makeSlowClient() {
   return { client, createStarted, finishCreate: () => resolveCreate?.({ name: 'cachedContents/test123' }) };
 }
 
-const BIG_PROMPT = 'x'.repeat(20000); // well above MIN_PROMPT_CHARS
+const BIG_PROMPT = 'x'.repeat(20000); // well above the minimum of Gemini 3
+
+/** A cache that has seen the prompt once: the next question with it makes one. */
+function seenOnce(client) {
+  const cache = new GeminiPromptCache();
+  assert.equal(cache.getCachedOrWarmInBackground(client, 'gemini-3.7-flash', BIG_PROMPT), null);
+  return cache;
+}
 
 describe('GeminiPromptCache.getCachedOrWarmInBackground', () => {
   test('returns null SYNCHRONOUSLY on a miss (does not await create)', () => {
-    const cache = new GeminiPromptCache();
     const { client, createStarted } = makeSlowClient();
+    const cache = seenOnce(client);
     const result = cache.getCachedOrWarmInBackground(client, 'gemini-3.7-flash', BIG_PROMPT);
     // Synchronous return value is null (miss) — even though create hasn't resolved.
     assert.equal(result, null);
@@ -40,25 +47,25 @@ describe('GeminiPromptCache.getCachedOrWarmInBackground', () => {
   });
 
   test('returns the cached name on a subsequent HIT after the background create resolves', async () => {
-    const cache = new GeminiPromptCache();
     const { client, finishCreate } = makeSlowClient();
+    const cache = seenOnce(client);
     // First call: miss → null, warms in background.
-    assert.equal(cache.getCachedOrWarmInBackground(client, 'm', BIG_PROMPT), null);
+    assert.equal(cache.getCachedOrWarmInBackground(client, 'gemini-3.7-flash', BIG_PROMPT), null);
     // Let the background create finish.
     finishCreate();
     await new Promise((r) => setTimeout(r, 10));
     // Second call: hit → synchronous name.
-    const second = cache.getCachedOrWarmInBackground(client, 'm', BIG_PROMPT);
+    const second = cache.getCachedOrWarmInBackground(client, 'gemini-3.7-flash', BIG_PROMPT);
     assert.equal(second, 'cachedContents/test123');
   });
 
   test('does not start a second create while one is in-flight for the same key', () => {
-    const cache = new GeminiPromptCache();
     let createCount = 0;
     const client = { caches: { create: async () => { createCount++; await new Promise(() => {}); } } };
-    cache.getCachedOrWarmInBackground(client, 'm', BIG_PROMPT);
-    cache.getCachedOrWarmInBackground(client, 'm', BIG_PROMPT);
-    cache.getCachedOrWarmInBackground(client, 'm', BIG_PROMPT);
+    const cache = seenOnce(client);
+    cache.getCachedOrWarmInBackground(client, 'gemini-3.7-flash', BIG_PROMPT);
+    cache.getCachedOrWarmInBackground(client, 'gemini-3.7-flash', BIG_PROMPT);
+    cache.getCachedOrWarmInBackground(client, 'gemini-3.7-flash', BIG_PROMPT);
     assert.equal(createCount, 1, 'concurrent calls must dedupe to one create');
   });
 
@@ -66,20 +73,20 @@ describe('GeminiPromptCache.getCachedOrWarmInBackground', () => {
     const cache = new GeminiPromptCache();
     let createCount = 0;
     const client = { caches: { create: async () => { createCount++; return { name: 'x' }; } } };
-    const result = cache.getCachedOrWarmInBackground(client, 'm', 'too small');
+    const result = cache.getCachedOrWarmInBackground(client, 'gemini-3.7-flash', 'too small');
     assert.equal(result, null);
     assert.equal(createCount, 0, 'must not attempt to cache a tiny prompt');
   });
 
   test('a failed background create does not throw to the caller', async () => {
-    const cache = new GeminiPromptCache();
     const client = { caches: { create: async () => { throw new Error('403 billing'); } } };
+    const cache = seenOnce(client);
     // Must not throw synchronously.
-    assert.doesNotThrow(() => cache.getCachedOrWarmInBackground(client, 'm', BIG_PROMPT));
+    assert.doesNotThrow(() => cache.getCachedOrWarmInBackground(client, 'gemini-3.7-flash', BIG_PROMPT));
     // Let the rejected promise settle; the .catch in the impl swallows it.
     await new Promise((r) => setTimeout(r, 10));
     // Next call is still null (sentinel cooldown), still no throw.
-    assert.equal(cache.getCachedOrWarmInBackground(client, 'm', BIG_PROMPT), null);
+    assert.equal(cache.getCachedOrWarmInBackground(client, 'gemini-3.7-flash', BIG_PROMPT), null);
   });
 });
 

@@ -57,7 +57,8 @@ export class RateLimiter {
     private readonly liveReserve: number;
     private readonly liveQuietMs: number;
     private lastLiveAcquireAt = Number.NEGATIVE_INFINITY;
-    private refillTimer: ReturnType<typeof setInterval> | null = null;
+    /** Runs only while somebody waits, until the moment the first of them can go on. */
+    private refillTimer: ReturnType<typeof setTimeout> | null = null;
 
     // Hard cap on pending waiters — beyond this depth, new callers get an immediate
     // rejection instead of queuing. Prevents memory explosion during rate-limit storms.
@@ -76,15 +77,25 @@ export class RateLimiter {
         this.lastRefillTime = Date.now();
         this.liveReserve = Math.max(1, Math.ceil(maxTokens * LIVE_RESERVE_FRACTION));
         this.liveQuietMs = Math.max(0, opts.liveQuietMs ?? DEFAULT_LIVE_QUIET_MS);
+    }
 
-        // Refill tokens periodically. unref() so the timer does not keep the
-        // event loop alive — important for unit tests that create a limiter
-        // without explicitly destroy()ing it (otherwise `node --test` hangs
-        // forever waiting for the interval to drain).
-        this.refillTimer = setInterval(() => this.refill(), 1000);
-        if (this.refillTimer && typeof this.refillTimer.unref === 'function') {
-            this.refillTimer.unref();
-        }
+    /**
+     * Wakes when the next waiter can go on. An acquire refills by the clock itself, so without
+     * a waiter there is nothing to do: twelve limiters used to tick every second for the whole
+     * life of the app, and a waiter went on at the next tick, up to a second late (2026-12-29).
+     */
+    private wakeForWaiters(): void {
+        if (this.refillTimer) { clearTimeout(this.refillTimer); this.refillTimer = null; }
+        if (this.waitQueue.length === 0 && this.backgroundQueue.length === 0) return;
+        const now = Date.now();
+        const nextToken = this.lastRefillTime + 1000 / this.refillRatePerSecond - now;
+        const quiet = this.lastLiveAcquireAt + this.liveQuietMs - now;
+        const forToken = this.waitQueue.length > 0 || this.tokens < 1 + this.liveReserve;
+        // At least once a second, as before: the wall clock can be set back while somebody waits.
+        const wait = Math.min(1000, Math.max(1, Math.ceil(forToken ? nextToken : quiet)));
+        this.refillTimer = setTimeout(() => { this.refillTimer = null; this.refill(); }, wait);
+        // unref() so a limiter nobody destroyed does not keep a test process alive.
+        this.refillTimer.unref?.();
     }
 
     /**
@@ -111,6 +122,7 @@ export class RateLimiter {
         // Wait for a token to become available
         return new Promise<void>((resolve, reject) => {
             this.waitQueue.push({ resolve, reject });
+            this.wakeForWaiters();
         });
     }
 
@@ -134,6 +146,7 @@ export class RateLimiter {
         }
         return new Promise<void>((resolve, reject) => {
             this.backgroundQueue.push({ resolve, reject });
+            this.wakeForWaiters();
         });
     }
 
@@ -154,16 +167,17 @@ export class RateLimiter {
             }
         }
         // Background waiters, only from what live does not need. Checked on every
-        // tick, not only on a refill, so they resume when live work goes quiet.
+        // wake, not only on a refill, so they resume when live work goes quiet.
         while (this.backgroundQueue.length > 0 && this.backgroundMayTake()) {
             this.tokens -= 1;
             this.backgroundQueue.shift()!.resolve();
         }
+        this.wakeForWaiters();
     }
 
     public destroy(): void {
         if (this.refillTimer) {
-            clearInterval(this.refillTimer);
+            clearTimeout(this.refillTimer);
             this.refillTimer = null;
         }
         // BUG-4 fix: reject (not resolve) all queued waiters on destroy.

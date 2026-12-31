@@ -1,15 +1,18 @@
-import { BrowserWindow, screen, app } from "electron"
+import { BrowserWindow, screen, app, autoUpdater } from "electron"
 import path from "node:path"
 import { DEV_SERVER_URL } from './devServerUrl';
 import { attachNoActivate } from "./utils/windowsFocusPolicy"
 import {
     applyNotesWindowPlatformBehaviour,
     buildNotesWindowOptions,
+    notesWindowArea,
     resolveNotesWindowBounds,
     NOTES_WINDOW_LAYOUT,
     showNotesWindow,
     type NotesWindowBounds,
 } from "./utils/notesWindowPolicy"
+import { WindowReadiness } from "./utils/windowReadiness"
+import { allowRespawn, onRendererGone } from "./utils/rendererLiveness"
 
 // Same isDev predicate as the other window helpers: a packaged launch never
 // points at a dev server.
@@ -32,17 +35,23 @@ const startUrl = isDev
  */
 export class NotesWindowHelper {
     private window: BrowserWindow | null = null
+    private readiness: WindowReadiness | null = null
     private contentProtection = false
     private quitting = false
     private saveTimer: NodeJS.Timeout | null = null
+    private readonly respawnHistory: number[] = []
     private visibilityListener: ((visible: boolean) => void) | null = null
     private closedByUserListener: (() => void) | null = null
 
     constructor() {
-        app.once('before-quit', () => {
+        const quit = (): void => {
             this.quitting = true
             this.saveState()
-        })
+        }
+        app.once('before-quit', quit)
+        // "Restart and update" on macOS closes every window first and says before-quit after
+        // that. This one only hid, so the app neither quit nor updated (2026-12-25).
+        autoUpdater?.once('before-quit-for-update', quit)
     }
 
     public getWindow(): BrowserWindow | null {
@@ -52,6 +61,11 @@ export class NotesWindowHelper {
     public isVisible(): boolean {
         const win = this.getWindow()
         return !!win && win.isVisible()
+    }
+
+    /** Asked for and still loading: it comes up once it is painted. */
+    public isOpening(): boolean {
+        return this.readiness?.isPending === true
     }
 
     public onVisibilityChange(listener: ((visible: boolean) => void) | null): void {
@@ -70,7 +84,7 @@ export class NotesWindowHelper {
      * Returns whether the window is now open (a new one shows once painted, so ask here, not isVisible()).
      */
     public toggle(): boolean {
-        if (this.isVisible()) {
+        if (this.isVisible() || this.isOpening()) {
             this.hide(true)
             return false
         }
@@ -87,19 +101,25 @@ export class NotesWindowHelper {
             showNotesWindow(win, { platform: process.platform, contentProtection: this.contentProtection, activate: opts.activate })
             this.saveState({ open: true })
         }
+        // The screen it was on may be gone since it was hidden.
+        if (existing && !existing.isVisible()) {
+            const areas = screen.getAllDisplays().map((d) => d.workArea)
+            if (!notesWindowArea(win.getBounds(), areas)) win.setBounds(resolveNotesWindowBounds(null, areas))
+        }
         // A new window is shown once painted, after the macOS panel attributes
         // (ready-to-show below), so the first show cannot activate the app.
-        if (existing) show()
-        else win.once('ready-to-show', show)
+        if (this.readiness) this.readiness.whenReady(show)
+        else show()
     }
 
     /** `byUser`: the user closed it, so the next meeting does not reopen it. */
     public hide(byUser: boolean): void {
         const win = this.getWindow()
-        if (!win || !win.isVisible()) return
+        const opening = this.readiness?.cancelPending() === true
+        if (!win || !(opening || win.isVisible())) return
         // A session typing into it ends with it (the hook swallows keys).
         this.stealthTyping()?.stopIfTarget('notes')
-        win.hide()
+        if (win.isVisible()) win.hide()
         if (byUser) {
             this.saveState({ open: false })
             this.closedByUserListener?.()
@@ -117,7 +137,7 @@ export class NotesWindowHelper {
      * surface, or the user left it open).
      */
     public reopenForMeeting(open: boolean): void {
-        if (this.isVisible() || !open) return
+        if (this.isVisible() || this.isOpening() || !open) return
         this.open({ activate: false })
     }
 
@@ -180,6 +200,28 @@ export class NotesWindowHelper {
         this.saveTimer = setTimeout(() => { this.saveTimer = null; this.saveState() }, 500)
     }
 
+    /**
+     * The page is gone (crash, out of memory). Nothing reloads it, and the
+     * window stayed up empty, also when it was closed and opened again, until
+     * the app was restarted (2026-12-25). The notes are in main, so a window
+     * that was up comes back with them, without focus; one that was hidden is
+     * built at its next open. At most three times a minute, never while quitting.
+     */
+    private discardDeadWindow(win: BrowserWindow): void {
+        if (this.window !== win || win.isDestroyed()) return
+        const wasUp = win.isVisible() || this.isOpening()
+        // A session typing into it ends with it (the hook swallows keys).
+        this.stealthTyping()?.stopIfTarget('notes')
+        this.saveState()
+        this.readiness?.dispose()
+        this.readiness = null
+        this.window = null
+        win.destroy()
+        if (!wasUp) return
+        if (!this.quitting && allowRespawn(this.respawnHistory, Date.now())) this.open({ activate: false })
+        else this.visibilityListener?.(false)
+    }
+
     private createWindow(): BrowserWindow | null {
         const saved = this.readState()
         const bounds: NotesWindowBounds = resolveNotesWindowBounds(saved, screen.getAllDisplays().map((d) => d.workArea))
@@ -197,6 +239,9 @@ export class NotesWindowHelper {
             isLight,
         }) as Electron.BrowserWindowConstructorOptions)
         this.window = win
+        const readiness = new WindowReadiness()
+        this.readiness = readiness
+        onRendererGone(win, () => this.discardDeadWindow(win))
         const applied = applyNotesWindowPlatformBehaviour(win, process.platform, this.contentProtection)
         // Windows: never activated by a click, as the overlay (WS_EX_NOACTIVATE
         // via windowsFocusPolicy). Typing goes through the keyboard hook. Skipped
@@ -209,6 +254,9 @@ export class NotesWindowHelper {
 
         win.loadURL(`${startUrl}?window=notes`).catch((e) => {
             console.error('[NotesWindowHelper] Failed to load the notes window:', e)
+            // Not shown empty and not kept: the next open builds it again.
+            // (Aborted = a reload took over.)
+            if (e?.code !== 'ERR_ABORTED' && !win.isDestroyed()) win.destroy()
         })
 
         win.once('ready-to-show', () => {
@@ -226,6 +274,9 @@ export class NotesWindowHelper {
                     console.error('[NotesWindowHelper] applyStealthToWindow failed:', e)
                 }
             }
+            // Its page reports nothing: painted is all there is to wait for.
+            readiness.markPainted()
+            readiness.markPageReady()
         })
 
         // Focused anyway (no hook to type through, so typing is by focus):
@@ -247,7 +298,10 @@ export class NotesWindowHelper {
         win.on('show', () => this.visibilityListener?.(true))
         win.on('hide', () => this.visibilityListener?.(false))
         win.on('closed', () => {
-            if (this.window === win) this.window = null
+            readiness.dispose()
+            if (this.window !== win) return
+            this.window = null
+            this.readiness = null
         })
         return win
     }

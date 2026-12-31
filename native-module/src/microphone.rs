@@ -54,6 +54,22 @@ pub fn default_input_device_name() -> String {
     .unwrap_or_default()
 }
 
+/// The devices that can be recorded from.
+///
+/// cpal asks every device about some 65 formats to find out: 0.2-0.3 s on the JS
+/// thread with one microphone on a Windows laptop, at every opening of Settings
+/// (2026-12-29). There the device's own format answers it: cpal's list starts from
+/// that one and is empty without it.
+#[cfg(target_os = "windows")]
+fn input_devices(host: &cpal::Host) -> Result<impl Iterator<Item = cpal::Device>, cpal::DevicesError> {
+    Ok(host.devices()?.filter(|device| device.default_input_config().is_ok()))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn input_devices(host: &cpal::Host) -> Result<impl Iterator<Item = cpal::Device>, cpal::DevicesError> {
+    host.input_devices()
+}
+
 /// List available input devices
 pub fn list_input_devices() -> Result<Vec<(String, String)>> {
     let mut list = Vec::new();
@@ -63,7 +79,7 @@ pub fn list_input_devices() -> Result<Vec<(String, String)>> {
     // of this listing; the next poll lists again.
     let names = without_cpal_panic("input device list", || {
         let mut names = Vec::new();
-        if let Ok(devices) = cpal::default_host().input_devices() {
+        if let Ok(devices) = input_devices(&cpal::default_host()) {
             for device in devices {
                 if let Ok(name) = device.name() {
                     names.push(name);
@@ -114,7 +130,7 @@ fn resolve_input_device(host: &cpal::Host, device_id: Option<&str>) -> Result<cp
         let mut best: Option<(u8, cpal::Device, String)> = None;
         let mut available_devices = Vec::new();
 
-        for device in host.input_devices()? {
+        for device in input_devices(host)? {
             let name = device
                 .name()
                 .unwrap_or_else(|_| "<unknown input>".to_string());
@@ -695,5 +711,37 @@ mod cpal_panic_guard_tests {
         assert!(body("pub fn default_input_device_name()").contains("without_cpal_panic("));
         assert!(body("pub fn list_input_devices()").contains("without_cpal_panic("));
         assert!(body("pub fn new(device_id: Option<String>) -> Result<Self>").contains("without_cpal_panic("));
+    }
+
+    /// Listing the devices must not open one: an input unit asks macOS for the
+    /// microphone, and the JS thread then stands still until the user has answered
+    /// (8 to 177 s at the first opening of Settings, 2026-12-29).
+    #[test]
+    fn asking_a_mac_device_about_its_formats_opens_no_input_unit() {
+        let src = include_str!("../vendor/cpal/src/host/coreaudio/macos/mod.rs");
+        for name in ["    fn supported_configs(", "    fn default_config("] {
+            let start = src.find(name).unwrap_or_else(|| panic!("{name} not found"));
+            let body = &src[start..start + src[start..].find("\n    }").expect("end of the function")];
+            assert!(body.contains("AudioObjectGetPropertyData("), "{name} asks the device");
+            assert!(!body.contains("audio_unit_from_device("), "{name} opens an input unit");
+        }
+    }
+
+    /// The short way and cpal's own name the same devices in the same order.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_short_list_is_cpals_list() {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let host = cpal::default_host();
+        let names = |devices: Vec<cpal::Device>| devices.iter().filter_map(|d| d.name().ok()).collect::<Vec<_>>();
+        // A build machine without an audio service has no list at all.
+        let (Ok(short), Ok(long)) = (super::input_devices(&host), host.input_devices()) else { return };
+        let started = std::time::Instant::now();
+        let short = names(short.collect());
+        let short_ms = started.elapsed().as_millis();
+        let started = std::time::Instant::now();
+        let long = names(long.collect());
+        println!("{} devices, {} ms instead of {} ms", short.len(), short_ms, started.elapsed().as_millis());
+        assert_eq!(short, long);
     }
 }

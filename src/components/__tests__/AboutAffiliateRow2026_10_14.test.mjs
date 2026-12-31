@@ -17,7 +17,7 @@ const read = (rel) => readFileSync(join(HERE, rel), 'utf8');
 const live = (src) => src.replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/[^\n]*/gm, '');
 
 const ABOUT = live(read('../AboutSection.tsx'));
-const I18N = read('../../i18n.tsx');
+const I18N = read('../../i18n.tables.ts');
 
 describe('About: the affiliate row', () => {
     test('the row points at the website /affiliate page on the live domain', () => {

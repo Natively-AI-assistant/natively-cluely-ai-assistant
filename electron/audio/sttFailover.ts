@@ -49,6 +49,8 @@ export interface LiveStt {
     start(): void;
     write(chunk: Buffer): void;
     notifySpeechEnded?(): void;
+    setRecognitionLanguage?(key: string): void;
+    finalize?(): unknown;
     stop(): void;
 }
 
@@ -57,6 +59,8 @@ export interface LiveSegment {
     isFinal: boolean;
     confidence?: number;
     speakerId?: string;
+    /** Handed out because its connection is gone: no sign that the provider works. */
+    cut?: boolean;
 }
 
 export type FailoverPhase = 'primary' | 'fallback';
@@ -270,7 +274,7 @@ export class SttFailover {
             }
             return !repeatsLiveText(text, this.recentTexts());
         }
-        if (!seg.isFinal || !text) return false;
+        if (!seg.isFinal || !text || seg.cut) return false;
         const recent = this.recentTexts();
         this.disengage('recovered');
         // Kept for the flush that follows (above).
@@ -307,6 +311,19 @@ export class SttFailover {
         }
     }
 
+    /** The user picked another language: the one that transcribes now has to know. */
+    setRecognitionLanguage(key: string): void {
+        if (this.fallback) {
+            try { this.fallback.stt.setRecognitionLanguage?.(key); } catch { /* the next one is made with it */ }
+        }
+    }
+
+    /** Answer was pressed: what was just said is written now. True when a final is on its way. */
+    finalize(): boolean {
+        if (!this.fallback) return false;
+        try { return this.fallback.stt.finalize?.() === true; } catch { return false; }
+    }
+
     /**
      * The meeting is ending while a stand-in leads: its audio is over, so it
      * is told so and its last words are waited for (an upload in flight, a
@@ -330,7 +347,7 @@ export class SttFailover {
         fb.stt.on('transcript', onSeg);
         try {
             try { fb.stt.notifySpeechEnded?.(); } catch { /* optional */ }
-            try { finalAnnounced = (fb.stt as { finalize?: () => unknown }).finalize?.() === true; } catch { /* optional */ }
+            try { finalAnnounced = fb.stt.finalize?.() === true; } catch { /* optional */ }
             const start = this.now();
             const canSay = typeof (fb.stt as { hasPendingWork?: unknown }).hasPendingWork === 'function';
             const busy = () => (canSay ? providerHasPendingWork(fb.stt) : finalAnnounced && !finalSeen);

@@ -297,8 +297,7 @@ impl Device {
             let ranges: *mut AudioValueRange = ranges.as_mut_ptr() as *mut _;
             let ranges: &'static [AudioValueRange] = slice::from_raw_parts(ranges, n_ranges);
 
-            let audio_unit = audio_unit_from_device(self, true)?;
-            let buffer_size = get_io_buffer_frame_size_range(&audio_unit)?;
+            let buffer_size = device_buffer_frame_size_range(self.audio_device_id)?;
 
             // Collect the supported formats for the device.
             let mut fmts = vec![];
@@ -399,8 +398,7 @@ impl Device {
                 }
             };
 
-            let audio_unit = audio_unit_from_device(self, true)?;
-            let buffer_size = get_io_buffer_frame_size_range(&audio_unit)?;
+            let buffer_size = device_buffer_frame_size_range(self.audio_device_id)?;
 
             let config = SupportedStreamConfig {
                 sample_rate: SampleRate(asbd.mSampleRate as _),
@@ -932,6 +930,40 @@ impl StreamTrait for Stream {
         }
         Ok(())
     }
+}
+
+/// NATIVELY PATCH (2026-12-29): the same range as `get_io_buffer_frame_size_range`, asked
+/// of the device itself. An input unit made only to read it asks macOS for the microphone,
+/// and the calling thread waits until the user has answered.
+fn device_buffer_frame_size_range(
+    device_id: AudioDeviceID,
+) -> Result<SupportedBufferSize, coreaudio::Error> {
+    let property_address = AudioObjectPropertyAddress {
+        mSelector: kAudioDevicePropertyBufferFrameSizeRange,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMaster,
+    };
+    let mut range = AudioValueRange {
+        mMinimum: 0.0,
+        mMaximum: 0.0,
+    };
+    let mut data_size = mem::size_of::<AudioValueRange>() as u32;
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            device_id,
+            &property_address,
+            0,
+            null(),
+            &mut data_size,
+            &mut range as *mut _ as *mut _,
+        )
+    };
+    coreaudio::Error::from_os_status(status)?;
+
+    Ok(SupportedBufferSize::Range {
+        min: range.mMinimum as u32,
+        max: range.mMaximum as u32,
+    })
 }
 
 fn get_io_buffer_frame_size_range(

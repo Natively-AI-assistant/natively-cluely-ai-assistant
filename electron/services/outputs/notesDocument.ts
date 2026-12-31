@@ -8,6 +8,8 @@
 // action items, which every output offers explicitly. Older notes (before
 // schema 3) give their overview, key points and action items.
 
+import { notesAsText } from '../../../src/lib/notesText.mjs';
+
 export interface InlineSpan {
     text: string;
     bold?: boolean;
@@ -194,7 +196,8 @@ export function buildNotesDocument(meeting: MeetingLike, opts: BuildNotesOptions
         const templated = v3.some((s: any) => Array.isArray(s?.bullets) && s.bullets.length > 0);
         const decisions = (Array.isArray(d.decisions) ? d.decisions : []).map((x: any) => clean(typeof x === 'string' ? x : x?.text)).filter(Boolean);
         if (!templated && decisions.length) sections.push({ heading: 'Decisions', bullets: decisions });
-        const items = Array.isArray(d.actionItemsV3) && d.actionItemsV3.length
+        // Empty is an answer: notes saved before 2026-12-25 hold guessed tasks in the other list.
+        const items = Array.isArray(d.actionItemsV3)
             ? d.actionItemsV3
             : (Array.isArray(d.actionItemsStructured) ? d.actionItemsStructured : []);
         for (const a of items) {
@@ -245,6 +248,8 @@ export function buildNotesDocument(meeting: MeetingLike, opts: BuildNotesOptions
     }
 
     const dateIso = clean(meeting.date) || new Date(0).toISOString();
+    // The notepad's Markdown carries escapes ("foo\_bar", "R&amp;D"); outputs show the notes as typed.
+    const userNotes = clean(notesAsText(clean(meeting.userNotes)));
     return {
         meetingId: meeting.id,
         title: plainTitle(meeting.title),
@@ -256,7 +261,7 @@ export function buildNotesDocument(meeting: MeetingLike, opts: BuildNotesOptions
         sections,
         actionItems,
         transcript,
-        ...(clean(meeting.userNotes) ? { userNotes: clean(meeting.userNotes) } : {}),
+        ...(userNotes ? { userNotes } : {}),
     };
 }
 

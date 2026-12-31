@@ -52,6 +52,18 @@ const LIFE_RE = /\b(?:did you (?:catch|watch|see) (?:the|that|last)(?: [\w'-]+){
  */
 export const DRAFT_PERSONAL_RE = /\b(?:I(?:'ve| have| had)\b(?! to\b)|I (?:built|ran|led|shipped|used|wrote|worked|designed|migrated|managed|owned|spent|learned|picked up|started|joined|left|chose|tried|set up|rolled out|cut|reduced|tested|ended up|got into|came (?:to|into|from))\b|in my (?:experience|last|previous|current|work|team|role|job|project|lab|own work)|at my (?:last|previous|current|old)|my (?:team|last|previous|current|side projects?|coursework|thesis|advisor|co-?authors?|lab|group|manager|old)\b|we (?:used|built|ran|shipped|chose|migrated|tried|went with|ended up|set up|rolled out)\b|on my (?:team|last|side))/i;
 
+/**
+ * NO SECOND CALL READS A FINISHED ANSWER ANY MORE (2026-12-30, owner's decision: "we can't use a claim checker, so the
+ * answer generated should be correct"). Whole conversations on the real service: on typed answers in five modes the pass
+ * changed next to nothing, and in Seminar it left every invented "No, we didn't control for caffeine" standing, for 0.5
+ * to 1.4 s before the answer was final and one more request each. The first answer is made right instead (workAsked.ts).
+ * NATIVELY_CLAIM_VERIFIER=1 brings the pass back for a comparison. The clean-ups that need no call (denyUnbackedYes,
+ * dropClosingFiller, dropUnlinkedWork) are not behind this switch; NATIVELY_CLAIM_VERIFIER=0 still turns those off too.
+ */
+export function claimVerifierEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.NATIVELY_CLAIM_VERIFIER === '1';
+}
+
 /** Which verification (if any) a heard what-to-answer turn gets. Code answers are never touched. */
 /** A draft stating the user's own setup as fact: "we're on GitHub Actions", "our sprints run two weeks", "I report to my lead". */
 export const OWN_SIDE_FACT_RE = /\b(?:we(?:'re| are)? (?:on|using|use|run|ship|deploy|follow)|we'?ve (?:always |mostly |usually )?(?:worked|run|used|been|stretched|gone)|I(?:'m| am)? (?:on|using|use|run)|I(?:'m| am) used to|I work (?:mostly |mainly |primarily )?(?:with|in|around|on)|I report (?:in)?to|where I (?:work|am now)|on my (?:current )?team)\b|\bour (?:sprints?|team|stack|deploys?|pipeline|rotation|on-?call|ci|tooling|process|reviews?|dashboards?|analytics|crm)\b|\bmy (?:manager|lead|team lead|tech lead|engineering lead|boss|director)\b|\b(?:on|at) (?:our|my) (?:side|end)\b|\bwhere we are\b/i;
@@ -565,6 +577,31 @@ export function claimVerifierStandaloneMessage(material: string, draftBody: stri
   return `MATERIAL:\n${String(material ?? '').slice(0, CLAIM_VERIFIER_MATERIAL_MAX_CHARS)}\n\n---\n${claimVerifierDraftMessage(draftBody)}`;
 }
 
+/**
+ * The check on a TYPED answer (2026-12-30, owner's decision): the answer's own system prompt and user message first,
+ * as on a press (claimVerifierInlineMessage), so the provider reuses what the answer sent a second earlier. Before, it
+ * went out under its own system prompt and the documents were billed twice. The same switch restores the old form.
+ */
+export function claimVerifierTypedCall(
+  input: { answerSystem: string; material: string; verifierSystem: string; draft: string },
+  env: Record<string, string | undefined> = process.env,
+): { message: string; system: string } {
+  if (!claimVerifierSharesAnswerPrefix(env)) return { message: claimVerifierStandaloneMessage(input.material, input.draft), system: input.verifierSystem };
+  return {
+    message: `${String(input.material ?? '').slice(0, CLAIM_VERIFIER_MATERIAL_MAX_CHARS)}\n\n---\n${claimVerifierInlineMessage(input.verifierSystem, input.draft)}`,
+    system: input.answerSystem,
+  };
+}
+
+/**
+ * Whether a TYPED answer is checked at all: only with a document attached (2026-12-30, owner's decision, as on a press
+ * since 2026-11-13). Without one the final text comes about a second sooner; an invented claim may stay, which was the
+ * accepted cost. NATIVELY_CLAIM_VERIFIER_NO_DOCS=1 restores it for a comparison.
+ */
+export function claimVerifierRunsOnTyped(material: string, env: Record<string, string | undefined> = process.env): boolean {
+  return env.NATIVELY_CLAIM_VERIFIER_NO_DOCS === '1' || materialHasAttachedDocuments(material);
+}
+
 // ── acceptance rails ────────────────────────────────────────────────────────
 
 /** The spoken body and the [[GIST]] chip line, split by the shared display helper. */
@@ -681,6 +718,10 @@ export const isClosingFiller = (sentence: string): boolean => CLOSING_FILLER_RE.
  */
 export { denyUnbackedYes, dropUnlinkedWork, verdictNoticeOf, verdictQuestion };
 
+/** Where a sentence starts, in any script. With A to Z only, a Russian, Hindi or Chinese answer was one long sentence
+ *  to the experience gate, and nothing of it was shown before it was finished (2026-12-26). */
+export const SENTENCE_START_RE = /(?<=[.!?।])\s+(?=[*"'(«„“\p{Lu}\p{Lo}])|(?<=[。！？])(?=[^」』”）\s])/gu;
+
 export function dropClosingFiller(question: string, answer: string): string {
   if (!isToolExperienceQuestion(question)) return answer;
   const text = String(answer ?? '');
@@ -689,7 +730,7 @@ export function dropClosingFiller(question: string, answer: string): string {
   const tail = gistAt >= 0 ? text.slice(gistAt) : '';
   const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
   for (let pass = 0; pass < 2; pass++) {
-    const starts = [...body.matchAll(/(?<=[.!?])\s+(?=[*"'(A-Z])/g)].map((m) => (m.index ?? 0) + m[0].length);
+    const starts = [...body.matchAll(SENTENCE_START_RE)].map((m) => (m.index ?? 0) + m[0].length);
     const lastStart = starts.length ? starts[starts.length - 1] : 0;
     const last = body.slice(lastStart);
     const hit = CLOSING_FILLER_RE.exec(last);

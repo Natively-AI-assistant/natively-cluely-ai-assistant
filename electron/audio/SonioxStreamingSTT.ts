@@ -26,6 +26,7 @@ import { shouldReviveExhaustedReconnect, DEFAULT_REVIVE_COOLDOWN_MS } from './st
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { nextVoiceEpoch, runsByVoice } from './sttDiarization';
 import { SttReopenMark } from './sttReopen';
+import { ServerDoor } from './serverDoor';
 
 const SONIOX_WEBSOCKET_URL = 'wss://stt-rt.soniox.com/transcribe-websocket';
 
@@ -54,6 +55,9 @@ const RECONNECT_MAX_DELAY_MS = 30000;
 // retries indefinitely at its 30s ceiling on the same 'streaming STT is
 // meeting-critical' rationale.
 const RECONNECT_MAX_ATTEMPTS = 10;
+// A session that lived this long worked, so its end starts the ladder afresh
+// (as ElevenLabs, Deepgram and NVIDIA NIM do).
+const SONIOX_HEALTHY_SESSION_MS = 5000;
 const KEEPALIVE_INTERVAL_MS = 5000;
 
 // Endpoint tuning — Soniox's own starting point for voice-AI turn-taking
@@ -131,6 +135,7 @@ export class SonioxStreamingSTT extends EventEmitter {
     private configSent = false;
     /** Why the next session opens, for the diagnostics (sttReopen.ts). */
     private readonly reopen = new SttReopenMark();
+    private readonly door = new ServerDoor(() => SONIOX_WEBSOCKET_URL, () => this.dialNow());
 
     private sampleRate = 16000;
     private numChannels = 1;
@@ -140,6 +145,8 @@ export class SonioxStreamingSTT extends EventEmitter {
     private diarize = false;
 
     private reconnectAttempts = 0;
+    /** When the current socket opened, 0 before that. */
+    private openedAt = 0;
     private reconnectTimer: NodeJS.Timeout | null = null;
     private keepAliveTimer: NodeJS.Timeout | null = null;
     // Timestamp (ms) when automatic reconnect was exhausted and latched off, or
@@ -376,6 +383,7 @@ export class SonioxStreamingSTT extends EventEmitter {
         this.silenceTail.cancel();
         this.reconnectExhaustedAt = null; // state hygiene: no stale exhaustion marker across stop
         this.clearTimers();
+        this.door.leave();
 
         if (this.ws) {
             try {
@@ -462,10 +470,12 @@ export class SonioxStreamingSTT extends EventEmitter {
     private connect(): void {
         if (this.isConnecting) return;
         this.isConnecting = true;
+        this.door.watch();
         
         console.log(`[SonioxStreaming] Connecting (rate=${this.sampleRate}, ch=${this.numChannels})...`);
 
         this.configSent = false;
+        this.openedAt = 0;
         // Soniox numbers voices afresh on every connection: this one's lines
         // carry its own window number, even ones that arrive after it closes.
         const voiceEpoch = nextVoiceEpoch();
@@ -490,6 +500,7 @@ export class SonioxStreamingSTT extends EventEmitter {
             // Guard: stop() may have been called while the WS handshake was in flight.
             // shouldReconnect is set to false by stop() before ws is nulled, so it's a
             // reliable signal that we should abort here without crashing.
+            this.door.leave();
             if (!this.shouldReconnect || !this.isActive) {
                 this.ws?.close();
                 this.ws = null;
@@ -497,7 +508,9 @@ export class SonioxStreamingSTT extends EventEmitter {
                 return;
             }
 
-            this.reconnectAttempts = 0;
+            // Not a fresh ladder yet: Soniox opens the socket first and refuses
+            // the session after (429, 5xx). See resetLadderIfItWorked().
+            this.openedAt = Date.now();
             this.reconnectExhaustedAt = null; // healthy again — clear the exhaustion marker
             this.lastAudioSentAt = 0;
             this.lastServerErrorCode = null;
@@ -647,6 +660,7 @@ export class SonioxStreamingSTT extends EventEmitter {
             this.clearKeepAlive();
             console.log(`[SonioxStreaming] Closed (code=${code}, reason=${reason.toString()})`);
             this.reopen.lost(code);
+            this.resetLadderIfItWorked();
 
             const action = sonioxCloseAction(this.shouldReconnect, code, this.lastServerErrorCode);
             if (action === 'backoff') {
@@ -664,10 +678,36 @@ export class SonioxStreamingSTT extends EventEmitter {
     // Reconnection
     // =========================================================================
 
+    /**
+     * The session ended. Resetting the ladder at 'open' retried a session that
+     * was refused each time once a second for the rest of the meeting, and never
+     * came to the give-up below (2026-12-24).
+     */
+    private resetLadderIfItWorked(): void {
+        if (this.openedAt && Date.now() - this.openedAt >= SONIOX_HEALTHY_SESSION_MS) this.reconnectAttempts = 0;
+    }
+
+    /** The network is back (serverDoor.ts): dial now, not at the end of the wait. */
+    private dialNow(): void {
+        if (!this.shouldReconnect || this.ws?.readyState === WebSocket.OPEN) return;
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        // A dial made while packets vanished would hang on until its own limit.
+        // Its handlers ignore a socket that is not this.ws any more.
+        const hanging = this.ws;
+        this.ws = null;
+        hanging?.terminate();
+        this.isConnecting = false;
+        this.reconnectAttempts = 0;
+        this.connect();
+    }
+
     private scheduleReconnect(): void {
         if (!this.shouldReconnect) return;
+        this.door.watch();
 
-        if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
+        // Not while the network is away: that is no reason to give up on Soniox.
+        if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS && !this.door.shut) {
             console.error(`[SonioxStreaming] Max reconnect attempts (${RECONNECT_MAX_ATTEMPTS}) reached — giving up`);
             // Latch off the reconnect path so write()'s lazy-connect cannot
             // resurrect the storm on the next audio chunk. Record WHEN we gave
@@ -742,6 +782,7 @@ export class SonioxStreamingSTT extends EventEmitter {
     private closeFinishedSession(): void {
         if (!this.ws) return;
         this.reopen.because('planned');   // Soniox said it was finished
+        this.resetLadderIfItWorked();
         this.ws.close();
         this.clearKeepAlive();
         this.ws = null;

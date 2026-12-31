@@ -6,13 +6,15 @@ import { QueryIntent } from './RAGRetriever';
 
 /**
  * Intent-specific hints to append to prompts
- * These guide the LLM to respond appropriately based on query type
+ * These guide the LLM to respond appropriately based on query type.
+ * They stand AFTER the transcript, next to the question (2026-12-30): a provider reuses a prompt only up to the first
+ * difference, and before it another kind of question paid for the whole transcript again.
  */
 const INTENT_HINTS: Record<QueryIntent, string> = {
-    decision_recall: '\nFOCUS: Look for decisions, agreements, conclusions, or what was settled.',
-    speaker_lookup: '\nFOCUS: Identify who said what. Attribute statements clearly to speakers.',
-    action_items: '\nFOCUS: List action items, tasks, next steps, or assignments. Be specific about who and what.',
-    summary: '\nFOCUS: Provide a brief overview of the key points. Keep it high-level.',
+    decision_recall: '\n\nFOCUS: Look for decisions, agreements, conclusions, or what was settled.',
+    speaker_lookup: '\n\nFOCUS: Identify who said what. Attribute statements clearly to speakers.',
+    action_items: '\n\nFOCUS: List action items, tasks, next steps, or assignments. Be specific about who and what.',
+    summary: '\n\nFOCUS: Provide a brief overview of the key points. Keep it high-level.',
     open_question: '' // No special hint for open questions
 };
 
@@ -52,10 +54,9 @@ CRITICAL RULES:
 - NEVER mention "retrieval", "chunks", or technical details
 - Use speaker labels to attribute statements when relevant
 ${ANSWER_SHAPE}
-{intentHint}
 
 MEETING (notes and transcript, or excerpts of a long one):
-{context}
+{context}{intentHint}
 
 USER QUESTION: {query}`;
 
@@ -74,10 +75,9 @@ CRITICAL RULES:
 - NEVER invent meetings or conversations
 - NEVER mention "database", "search", or "retrieval"
 ${ANSWER_SHAPE}
-{intentHint}
 
 MEETING EXCERPTS:
-{context}
+{context}{intentHint}
 
 USER QUESTION: {query}`;
 
@@ -114,8 +114,8 @@ export function buildRAGPrompt(
 
     const intentHint = INTENT_HINTS[intent] || '';
 
-    return systemPrompt
-        .replace('{intentHint}', intentHint)
-        .replace('{context}', context)
-        .replace('{query}', query);
+    // One pass with a function: chained replaces read `$&` and `$'` in the user's
+    // words as patterns, and put the question into a "{query}" someone had said.
+    const slots: Record<string, string> = { '{intentHint}': intentHint, '{context}': context, '{query}': query };
+    return systemPrompt.replace(/\{(?:intentHint|context|query)\}/g, (slot) => slots[slot]);
 }

@@ -268,7 +268,8 @@ async function bundle(contents, plugins = [], premium = hasPremium) {
   const noPremium = { name: 'no-premium', setup(b) { b.onResolve({ filter: /^(?:\.\.\/)+premium(?:\/|$)/ }, (a) => ({ path: a.path, external: true })); } };
   const out = await build({ stdin: { contents, resolveDir: ROOT, loader: 'ts' }, bundle: true, format: 'cjs', platform: 'node', write: false, logLevel: 'silent', external: ['better-sqlite3', 'keytar', 'sqlite-vec', 'onnxruntime-node', 'onnxruntime-node-decider', 'pdfjs-dist', 'pdf-parse', 'mammoth', 'sharp', '@vectorize-io/hindsight-client', '@huggingface/transformers', 'node-llama-cpp', '@napi-rs/canvas'], plugins: [...plugins, ...(premium ? [] : [noPremium])] });
   fs.mkdirSync(CACHE, { recursive: true });
-  const dir = fs.mkdtempSync(path.join(CACHE, 'identity-'));
+  // The real path: require.cache is keyed by it, and node_modules is a link in a worktree.
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(CACHE, 'identity-')));
   bundles.push(dir);
   const file = path.join(dir, 'bundle.cjs');
   fs.writeFileSync(file, out.outputFiles[0].text);

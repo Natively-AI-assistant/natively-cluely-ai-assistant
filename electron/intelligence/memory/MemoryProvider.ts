@@ -55,6 +55,8 @@ export interface RecalledMemory {
   tags?: string[];
   /** Only with includeProvenance: when the fact happened or was mentioned (ISO). */
   date?: string;
+  /** The meeting it was saved from, when the server returns its tags. */
+  meetingId?: string;
 }
 
 export interface MemoryProvider {

@@ -10,6 +10,7 @@
 // No I/O, no LLM. Inspects an error object and/or the produced text.
 
 import { redactSecretsOnly } from '../utils/redactForLog';
+import { PROVIDER_CIRCUIT_OPEN_CODE } from './providerCallBudget';
 
 export type ProviderErrorKind =
   | 'rate_limit'        // 429 / RESOURCE_EXHAUSTED / "rate limit"
@@ -143,6 +144,21 @@ export function isProvidersExhaustedError(err: unknown): boolean {
   return !!err && typeof err === 'object' && (err as { code?: unknown }).code === PROVIDERS_EXHAUSTED_CODE;
 }
 
+/**
+ * What really failed. "All configured AI providers failed" and "not calling it again for 20s" only
+ * say that something did; the error inside says that the key was rejected, the trial is over or
+ * there is no network.
+ */
+export function errorBehind(err: unknown): unknown {
+  let e = err;
+  for (let i = 0; i < 4; i++) {
+    const { code, cause } = (e ?? {}) as { code?: unknown; cause?: { message?: unknown } };
+    if ((code !== PROVIDERS_EXHAUSTED_CODE && code !== PROVIDER_CIRCUIT_OPEN_CODE) || !cause?.message) break;
+    e = cause;
+  }
+  return e;
+}
+
 /** Same opening as the transport line below, so the overlay's
  *  PROVIDER_FAILURE_SENTENCE_STARTS already recognises it. */
 const PROVIDERS_UNREACHABLE_LINE = "The AI provider is unreachable or overloaded right now, so I couldn't generate an answer. Try again in a moment.";
@@ -166,11 +182,9 @@ export function providerFailureUserMessage(err: unknown): string | null {
   // Every configured provider was tried and failed (F-ACC-10). Say what the last
   // one said when that is specific (a key, a rate limit), else that the
   // providers are not answering — never "set one up".
-  if (isProvidersExhaustedError(err)) {
-    const cause = (err as { cause?: unknown }).cause;
-    const specific = cause && !isProvidersExhaustedError(cause) ? providerFailureUserMessage(cause) : null;
-    return specific ?? PROVIDERS_UNREACHABLE_LINE;
-  }
+  const behind = errorBehind(err);
+  if (behind !== err) return providerFailureUserMessage(behind) ?? PROVIDERS_UNREACHABLE_LINE;
+  if (isProvidersExhaustedError(err)) return PROVIDERS_UNREACHABLE_LINE;
   const rejection = providerRejectionUserMessage(err);
   if (rejection) return rejection;
   const c = classifyProviderError(err);
@@ -216,7 +230,7 @@ export function providerFailureUserMessage(err: unknown): string | null {
 // PROVIDER_FAILURE_SENTENCE_STARTS lists these openings (checked by test).
 const NATIVELY_SOURCE_RE = /\bNatively API\b/i;
 const NATIVELY_PLAN_LIMIT_RE = /\b(?:[a-z]+_)?(?:quota_exceeded|plan_limit|limit_exceeded|lifetime_exceeded)\b/;
-const NATIVELY_PLAN_EXPIRED_RE = /\b(?:subscription_expired|license_expired)\b/;
+const NATIVELY_PLAN_EXPIRED_RE = /\b(?:subscription_expired|subscription_inactive|license_expired)\b/;
 const TRIAL_ENDED_RE = /\btrial[_ ](?:has[_ ])?(?:expired|ended)\b/i;
 const NO_PROVIDER_RE = /\bNo AI provider configured\b/;
 

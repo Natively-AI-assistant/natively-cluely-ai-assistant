@@ -59,13 +59,19 @@ export interface SkillUploadPreview {
   totalBytes: number;
   fileTree: string[];
   /**
-   * The top-level folder segment for `kind: 'folder'` payloads whose files
-   * all share one root (e.g. `my-skill/SKILL.md`, `my-skill/references/...`).
-   * Lets SkillInstaller (step 2) recreate the on-disk folder name without
-   * re-parsing the file tree. Undefined for `kind: 'file'` payloads and for
+   * The folder that holds SKILL.md, for `kind: 'folder'` payloads whose files
+   * all share one root (`my-skill` for `my-skill/SKILL.md`,
+   * `my-skill/references/...`). Undefined for `kind: 'file'` payloads and for
    * folder payloads whose top-level segments are mixed.
    */
   sourceFolderName?: string;
+  /**
+   * The path of that folder inside the payload, with the last slash
+   * (`my-skill/`, or `repo/skills/my-skill/` from a whole repository), or ''.
+   * `fileTree` holds only what is in it. SkillInstaller takes it off, because
+   * SkillsManager looks for SKILL.md directly in the installed folder.
+   */
+  skillFolder: string;
 }
 
 export type SkillValidationResult =
@@ -153,13 +159,14 @@ function parseFrontmatterRaw(
     const key = keyMatch[1].trim();
     let value = keyMatch[2].trim();
 
-    if (value === '>' || value === '|') {
+    // Also ">-", "|+", ">2": how to treat line ends and indentation.
+    if (/^[>|][-+\d]{0,2}$/.test(value)) {
       const block: string[] = [];
-      while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) {
+      while (i + 1 < lines.length && /^(?:\s|$)/.test(lines[i + 1])) {
         i += 1;
         block.push(lines[i].trim());
       }
-      value = block.join(value === '|' ? '\n' : ' ');
+      value = block.join(value.startsWith('|') ? '\n' : ' ');
     }
 
     metadata[key] = value.replace(/^['"]|['"]$/g, '').trim();
@@ -300,8 +307,9 @@ interface ExtractedSkillMd {
 interface ExtractedPayload {
   files: Array<{ relPath: string; content: string; bytes: number }>;
   errors: SkillValidationError[];
-  /** Top-level folder segment, if a folder payload's files share one root. */
+  /** See SkillUploadPreview.sourceFolderName and skillFolder. */
   folderName?: string;
+  skillFolder?: string;
   /**
    * True when stage-1 attempted to push more than MAX_ERRORS errors. The
    * `too_many_errors` sentinel is emitted by `finalize()` on the public
@@ -513,7 +521,16 @@ function extractFolderPayload(
     return { files: [], errors, overflowed: overflow.tooMany, folderName };
   }
 
-  return { files, errors, overflowed: overflow.tooMany, folderName };
+  // The skill is the folder with the SKILL.md. In a whole repository
+  // (`repo/skills/my-skill/SKILL.md`) what lies around it is not part of it.
+  const skillFolder = skillMdLocs[0].relPath.slice(0, -'skill.md'.length);
+  return {
+    files: files.filter(f => f.relPath.startsWith(skillFolder)),
+    errors,
+    overflowed: overflow.tooMany,
+    folderName: folderName && (skillFolder.split('/').at(-2) ?? folderName),
+    skillFolder,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -796,6 +813,7 @@ export function validateSkillPayload(
       totalBytes,
       fileTree,
       sourceFolderName: extracted.folderName,
+      skillFolder: extracted.skillFolder ?? '',
     },
   };
 }

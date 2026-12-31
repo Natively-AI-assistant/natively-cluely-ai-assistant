@@ -146,7 +146,10 @@ function makeWindow({ clampTo = null, initial } = {}) {
     webContents: { send: () => {} },
     setContentProtection: () => {},
     setOpacity: () => {},
-    show: () => {},
+    shownAt: null,
+    show() { this.shownAt = this.getBounds(); },
+    showInactive() { this.shownAt = this.getBounds(); },
+    moveTop: () => {},
     hide: () => {},
     focus: () => {},
     destroy: () => {},
@@ -204,5 +207,6 @@ test('a setBounds the OS honors logs no error (guards against a vacuously passin
     0,
     'a compliant window must not be reported as misplaced',
   );
-  assert.deepEqual(win.getBounds(), COMBINED, 'the refit must still land the window on the combined bounds');
+  // While it is shown: on macOS a hidden one is made small again (waitingBounds).
+  assert.deepEqual(win.shownAt, COMBINED, 'the refit must still land the window on the combined bounds');
 });

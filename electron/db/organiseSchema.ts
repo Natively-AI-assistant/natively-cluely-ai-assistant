@@ -15,9 +15,10 @@
 //
 // Every table that names a meeting cascades from `meetings` (foreign_keys is
 // ON for the app's connection), so deleting a meeting takes its folder
-// membership, tags, people links and proposed facts with it. People, folders,
-// tags and companies outlive a meeting on purpose: they carry the user's own
-// notes. clearAllData empties them explicitly.
+// membership, tags, people links and proposed facts with it. Folders and tags
+// outlive a meeting on purpose, and so do people and companies the user wrote
+// about; the others go with their last meeting (OrganiseStore.prunePeople).
+// clearAllData empties them explicitly.
 //
 // Pure SQL on a handle passed in: no Electron, no paths, nothing that differs
 // between macOS and Windows.

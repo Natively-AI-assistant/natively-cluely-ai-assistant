@@ -1,6 +1,7 @@
 import { app, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
+import { throughLockSync, writeFileAtomicSync } from './outputs/atomicFile';
 
 export type SkillSource = 'userData' | 'builtin';
 
@@ -25,6 +26,7 @@ export interface SkillDetails extends SkillSummary {
 const MAX_SKILL_FILE_BYTES = 100 * 1024;
 const SKILL_FILE_NAME = 'SKILL.md';
 const SKILLS_STATE_FILE_NAME = '.skills-state.json';
+const NOT_SAVED = { success: false, error: 'Could not update this skill.' };
 
 interface SkillsState {
   disabledFolders: string[];
@@ -562,13 +564,14 @@ function parseSkillMarkdown(content: string, fallbackId: string, source: SkillSo
     const key = keyMatch[1].trim();
     let value = keyMatch[2].trim();
 
-    if (value === '>' || value === '|') {
+    // Also ">-", "|+", ">2": how to treat line ends and indentation.
+    if (/^[>|][-+\d]{0,2}$/.test(value)) {
       const block: string[] = [];
-      while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) {
+      while (i + 1 < lines.length && /^(?:\s|$)/.test(lines[i + 1])) {
         i += 1;
         block.push(lines[i].trim());
       }
-      value = block.join(value === '|' ? '\n' : ' ');
+      value = block.join(value.startsWith('|') ? '\n' : ' ');
     }
 
     metadata[key] = value.replace(/^['"]|['"]$/g, '').trim();
@@ -624,7 +627,25 @@ export class SkillsManager {
   }
 
   public listSkills(): SkillSummary[] {
-    return this.loadSkills().map(({ instructions: _instructions, filePath: _filePath, ...summary }) => summary);
+    const skills = this.loadSkills();
+    const sent = this.everyAnswerBlocks(skills);
+    this.keepOffWhatIsShownOff(skills.filter(s => s.alwaysOn && s.enabled && !sent.has(s.id)));
+    return skills.map(({ instructions: _instructions, filePath: _filePath, ...summary }) => ({
+      ...summary,
+      // The switch shows what happens: off for a skill the size limit leaves out.
+      alwaysOn: summary.alwaysOn && (!summary.enabled || sent.has(summary.id)),
+    }));
+  }
+
+  /**
+   * A skill the size limit leaves out is shown off, and off is saved: left in the file, it came back into every
+   * answer as soon as another skill made room, with nobody switching it on (2026-12-29).
+   */
+  private keepOffWhatIsShownOff(leftOut: SkillDetails[]): void {
+    const state = leftOut.length > 0 ? this.savedSkillsState(false) : null;
+    if (!state) return;
+    const folders = new Set(leftOut.map(s => path.basename(path.dirname(s.filePath ?? ''))));
+    this.writeSkillsState({ ...state, alwaysOnFolders: state.alwaysOnFolders.filter(f => !folders.has(f)) });
   }
 
   public getSkill(id: string): SkillDetails | null {
@@ -728,7 +749,8 @@ ${skill.instructions}
   // present so the sidecar array doesn't accumulate orphan entries.
   private pruneDeletedFolder(folderName: string): void {
     try {
-      const state = this.readSkillsState();
+      const state = this.savedSkillsState(true);
+      if (!state) return;
       // Both sets: a skill installed later into the same folder name must not
       // inherit "disabled" or "Use in every answer" from the one deleted.
       if (state.disabledFolders.includes(folderName) || state.alwaysOnFolders.includes(folderName)) {
@@ -754,23 +776,12 @@ ${skill.instructions}
     if (!skill.filePath) return { success: false, error: 'Skill has no on-disk location.' };
 
     const folderName = path.basename(path.dirname(skill.filePath));
-    const state = this.readSkillsState();
-    const currentlyDisabled = state.disabledFolders.includes(folderName);
-
-    if (enabled && currentlyDisabled) {
-      this.writeSkillsState({
-        ...state,
-        disabledFolders: state.disabledFolders.filter(f => f !== folderName),
-      });
-    } else if (!enabled && !currentlyDisabled) {
-      this.writeSkillsState({
-        ...state,
-        disabledFolders: [...state.disabledFolders, folderName],
-      });
-    }
+    const state = this.savedSkillsState(true);
+    if (!state) return NOT_SAVED;
     // If the desired state already matches what's persisted, no-op (don't write).
-
-    return { success: true };
+    if (enabled === !state.disabledFolders.includes(folderName)) return { success: true };
+    const disabledFolders = enabled ? state.disabledFolders.filter(f => f !== folderName) : [...state.disabledFolders, folderName];
+    return this.writeSkillsState({ ...state, disabledFolders }) ? { success: true } : NOT_SAVED;
   }
 
   /** The "Use in every answer" switch. Keyed by folder, like the disabled set. */
@@ -779,14 +790,23 @@ ${skill.instructions}
     if (!skill) return { success: false, error: `Skill "${id}" not found.` };
     if (!skill.filePath) return { success: false, error: 'Skill has no on-disk location.' };
     const folderName = path.basename(path.dirname(skill.filePath));
-    const state = this.readSkillsState();
-    const current = state.alwaysOnFolders.includes(folderName);
-    if (alwaysOn && !current) {
-      this.writeSkillsState({ ...state, alwaysOnFolders: [...state.alwaysOnFolders, folderName] });
-    } else if (!alwaysOn && current) {
-      this.writeSkillsState({ ...state, alwaysOnFolders: state.alwaysOnFolders.filter(f => f !== folderName) });
+    const state = this.savedSkillsState(true);
+    if (!state) return NOT_SAVED;
+    if (alwaysOn) {
+      // Refused here, where the user sees it. It used to be left out of every answer with the switch on.
+      const others = [...this.everyAnswerBlocks(this.loadSkills().filter(s => s.id !== skill.id)).values()].join('').length;
+      const size = this.buildPromptBlock(skill).length;
+      if (others + size > ALWAYS_ON_MAX_CHARS) {
+        const n = (chars: number) => chars.toLocaleString('en-US');
+        return {
+          success: false,
+          error: `Too long to use in every answer: ${n(size)} characters${others ? `, with ${n(others)} already switched on` : ''}. The limit is ${n(ALWAYS_ON_MAX_CHARS)}. Type /${skill.id} to use it.`,
+        };
+      }
     }
-    return { success: true };
+    if (alwaysOn === state.alwaysOnFolders.includes(folderName)) return { success: true };
+    const alwaysOnFolders = alwaysOn ? [...state.alwaysOnFolders, folderName] : state.alwaysOnFolders.filter(f => f !== folderName);
+    return this.writeSkillsState({ ...state, alwaysOnFolders }) ? { success: true } : NOT_SAVED;
   }
 
   /**
@@ -798,19 +818,24 @@ ${skill.instructions}
     // Runs on every answer: with nothing switched on (the common case) answer
     // from the small state file instead of loading every SKILL.md from disk.
     if (this.readSkillsState().alwaysOnFolders.length === 0) return '';
-    const blocks: string[] = [];
+    return [...this.everyAnswerBlocks(this.loadSkills().filter(skill => skill.id !== excludeId)).values()].join('\n\n');
+  }
+
+  /** Prompt block by id of each enabled always-on skill, in list order, as far as ALWAYS_ON_MAX_CHARS reaches. */
+  private everyAnswerBlocks(skills: SkillDetails[]): Map<string, string> {
+    const blocks = new Map<string, string>();
     let total = 0;
-    for (const skill of this.loadSkills()) {
-      if (!skill.alwaysOn || skill.enabled === false || skill.id === excludeId) continue;
+    for (const skill of skills) {
+      if (!skill.alwaysOn || skill.enabled === false) continue;
       const block = this.buildPromptBlock(skill);
       if (total + block.length > ALWAYS_ON_MAX_CHARS) {
         console.warn(`[SkillsManager] always-on skill "${skill.id}" left out: the always-on skills pass ${ALWAYS_ON_MAX_CHARS} chars`);
         continue;
       }
-      blocks.push(block);
+      blocks.set(skill.id, block);
       total += block.length;
     }
-    return blocks.join('\n\n');
+    return blocks;
   }
 
   private ensureSkillsDir(): void {
@@ -835,39 +860,35 @@ ${skill.instructions}
     }
   }
 
-  // Sidecar persistence for non-destructive per-skill state (currently just
-  // "disabled" flag). Stored as JSON next to the skill folders. Defensive
-  // reader: a missing/corrupt file is treated as empty rather than throwing,
-  // matching the console.warn-on-fail style used throughout this file.
-  private readSkillsState(): SkillsState {
-    const statePath = path.join(this.skillsDir, SKILLS_STATE_FILE_NAME);
+  // Sidecar persistence for non-destructive per-skill state (disabled, "Use in
+  // every answer"). Stored as JSON next to the skill folders. A missing or
+  // damaged file is no state. Null: it is there but another program holds it,
+  // so nothing may be saved over switches this could not see. Only a change
+  // waits for the file; an answer does not.
+  private savedSkillsState(toChange: boolean): SkillsState | null {
+    const read = () => fs.readFileSync(path.join(this.skillsDir, SKILLS_STATE_FILE_NAME), 'utf8');
     try {
-      if (!fs.existsSync(statePath)) return { disabledFolders: [], alwaysOnFolders: [] };
-      const raw = fs.readFileSync(statePath, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return { disabledFolders: [], alwaysOnFolders: [] };
+      const parsed = JSON.parse(toChange ? throughLockSync(read) : read());
       const strings = (v: unknown): string[] => Array.isArray(v) ? v.filter((x: unknown): x is string => typeof x === 'string') : [];
-      return {
-        disabledFolders: strings(parsed.disabledFolders),
-        alwaysOnFolders: strings(parsed.alwaysOnFolders),
-      };
+      return { disabledFolders: strings(parsed?.disabledFolders), alwaysOnFolders: strings(parsed?.alwaysOnFolders) };
     } catch (error: any) {
-      console.warn('[SkillsManager] Failed to read skills state file, defaulting to empty:', error?.message || error);
-      return { disabledFolders: [], alwaysOnFolders: [] };
+      if (error?.code !== 'ENOENT') console.warn('[SkillsManager] Failed to read skills state file:', error?.message || error);
+      return error?.code && error.code !== 'ENOENT' ? null : { disabledFolders: [], alwaysOnFolders: [] };
     }
   }
 
-  // Atomic write: tmp file + rename, so a crash mid-write can't leave a
-  // half-written JSON file that subsequent reads would have to defend against.
-  private writeSkillsState(state: SkillsState): void {
-    const statePath = path.join(this.skillsDir, SKILLS_STATE_FILE_NAME);
-    const tmpPath = statePath + '.tmp';
+  private readSkillsState(): SkillsState {
+    return this.savedSkillsState(false) ?? { disabledFolders: [], alwaysOnFolders: [] };
+  }
+
+  /** False when it was not saved. */
+  private writeSkillsState(state: SkillsState): boolean {
     try {
-      fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
-      fs.renameSync(tmpPath, statePath);
+      writeFileAtomicSync(path.join(this.skillsDir, SKILLS_STATE_FILE_NAME), JSON.stringify(state, null, 2));
+      return true;
     } catch (error: any) {
       console.warn('[SkillsManager] Failed to write skills state file:', error?.message || error);
-      try { fs.rmSync(tmpPath, { force: true }); } catch { /* best effort */ }
+      return false;
     }
   }
 

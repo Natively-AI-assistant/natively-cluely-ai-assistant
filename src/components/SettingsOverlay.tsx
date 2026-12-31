@@ -33,9 +33,12 @@ import { LocalWhisperModelPanel, type ChannelConfig as LocalWhisperChannelConfig
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { isLinux, isMac, isWindows } from '../utils/platformUtils';
+import { macRunsAppleSpeech } from '../lib/audio/appleSpeechSupport';
+import { playTestSound } from '../lib/audio/testSound';
 import { SettingsToggle } from './settings/SettingsToggle';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { useXmasTheme } from '../hooks/useXmasTheme';
+import { useLauncherCover } from '../hooks/useLauncherCover';
 import {
     clampOverlayOpacity,
     getOverlayAppearance,
@@ -904,6 +907,17 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         }
     }, [isOpen]);
 
+    // A plan bought or a key entered while Settings is open changes who may run Auto Answer
+    // (2026-12-24: someone who had just paid was still asked to share their transcripts).
+    useEffect(() => {
+        if (!isOpen) return;
+        const offs = [
+            window.electronAPI?.onLicenseStatusChanged?.(() => refreshAutoAnswerAccess()),
+            window.electronAPI?.onCredentialsChanged?.(() => refreshAutoAnswerAccess()),
+        ];
+        return () => offs.forEach((off) => off?.());
+    }, [isOpen, refreshAutoAnswerAccess]);
+
 
 
     useEffect(() => {
@@ -1045,6 +1059,16 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     // and no transfer size, so the bar is a percentage — there is no MB figure
     // to show (Progress.totalUnitCount is 1, not bytes).
     const [appleInstall, setAppleInstall] = useState<{ locale: string; fraction: number } | null>(null);
+    // Apple Speech needs macOS 26; on an older Mac it can only fail.
+    const [appleSpeechRuns, setAppleSpeechRuns] = useState(true);
+    useEffect(() => {
+        if (!isMac) return;
+        let cancelled = false;
+        window.electronAPI?.getOsVersion?.()
+            .then((v) => { if (!cancelled) setAppleSpeechRuns(macRunsAppleSpeech(v)); })
+            .catch(() => { /* stays offered; the main process checks again */ });
+        return () => { cancelled = true; };
+    }, []);
     const [appleInstallError, setAppleInstallError] = useState<string>('');
 
     // AI Response Language
@@ -1073,6 +1097,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
     // Live preview state — true while the user is holding down the slider
     const [isPreviewingOpacity, setIsPreviewingOpacity] = useState(false);
+    const coversLauncher = useLauncherCover('settings', isOpen, isPreviewingOpacity);
     const [previewOverlayOpacity, setPreviewOverlayOpacity] = useState(overlayOpacity);
 
     // Ref to hold the latest opacity value without triggering renders during drag
@@ -1721,6 +1746,17 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     };
     const [sttTestStatus, setSttTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
     const [sttTestError, setSttTestError] = useState('');
+    /**
+     * Main refuses a region or server it will not send the key to by resolving
+     * { success: false }. The reason goes in the section's note line, as for a refused
+     * key (2026-12-24: the field said "Saved" while the old one stayed in use).
+     */
+    const sttFieldRefused = (result: { success: boolean; error?: string } | undefined) => {
+        const refused = result?.success === false;
+        setSttTestStatus((status) => (refused ? 'error' : status === 'error' ? 'idle' : status));
+        setSttTestError((refused && result.error) || '');
+        return refused;
+    };
     const [sttSaving, setSttSaving] = useState(false);
     const [sttSaved, setSttSaved] = useState(false);
     const [googleServiceAccountPath, setGoogleServiceAccountPath] = useState<string | null>(null);
@@ -1810,6 +1846,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     if (creds.sttModels) setSttModels((cur) => ({ ...cur, ...creds.sttModels }));
                     setHasNativelyKey(creds.hasNativelyKey || false);
                     setHasStoredSttGroqKey(creds.hasSttGroqKey);
+                    setHasStoredNvidiaNimKey(creds.hasNvidiaNimKey || false);
                     setHasStoredSttOpenaiKey(creds.hasSttOpenaiKey);
                     setHasStoredDeepgramKey(creds.hasDeepgramKey);
                     setHasStoredElevenLabsKey(creds.hasElevenLabsKey);
@@ -1821,7 +1858,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             }
         });
         return () => unsubscribe();
-    }, []); // mount-once: isOpen is checked inside the callback
+        // With [] the callback kept the isOpen of the app's start, false, and never reloaded (2026-12-24).
+    }, [isOpen]);
 
     const handleSttProviderChange = async (provider: 'none' | 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'soniox' | 'qwen' | 'nvidia_nim' | 'natively' | 'local-whisper' | 'apple-speech') => {
         setSttProvider(provider);
@@ -1829,8 +1867,14 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         setSttTestStatus('idle');
         setSttTestError('');
         try {
-            // @ts-ignore
-            await window.electronAPI?.setSttProvider?.(provider);
+            const result = await window.electronAPI?.setSttProvider?.(provider);
+            if (result?.success === false) {
+                // Show the one that is in use, and why it is not the picked one (2026-12-24).
+                const creds = await window.electronAPI?.getStoredCredentials?.();
+                setSttProvider(creds?.sttProvider ?? 'none');
+                setSttTestStatus('error');
+                setSttTestError(result.message || result.error || '');
+            }
         } catch (e) {
             console.error('Failed to set STT provider:', e);
         }
@@ -1922,7 +1966,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             setSttTestStatus('success');
             setTimeout(() => setSttTestStatus('idle'), 3000);
 
-            let saveResult: { success?: boolean; error?: string } | undefined;
+            let saveResult: { success?: boolean; error?: string; message?: string } | undefined;
             if (provider === 'groq') {
                 // @ts-ignore
                 saveResult = await window.electronAPI?.setGroqSttApiKey?.(key.trim());
@@ -1956,7 +2000,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             // restart. The provider stays selected (it works this session).
             if (saveResult && saveResult.success === false) {
                 setSttTestStatus('error');
-                setSttTestError(saveResult.error || 'API key could not be saved to disk and will not survive a restart.');
+                setSttTestError(saveResult.message || saveResult.error || 'API key could not be saved to disk and will not survive a restart.');
                 setSttSaving(false);
                 return;
             }
@@ -2050,6 +2094,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             elevenlabs: sttElevenLabsKey, azure: sttAzureKey, ibmwatson: sttIbmKey,
             soniox: sttSonioxKey,
             qwen: sttQwenAsrKey,
+            nvidia_nim: sttNvidiaNimKey,
         };
         const keyToTest = keyMap[sttProvider]?.trim() || '';
 
@@ -2070,6 +2115,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                 case 'ibmwatson':  return hasStoredIbmWatsonKey;
                 case 'soniox':     return hasStoredSonioxKey;
                 case 'qwen':       return hasStoredQwenAsrKey;
+                case 'nvidia_nim': return hasStoredNvidiaNimKey;
                 default:           return false;
             }
         })();
@@ -2153,6 +2199,12 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
         return () => unsubs.forEach(unsub => unsub());
     }, [isOpen, onClose]);
+
+    // The answer to a check is heard only while Settings is open (above). Closed before it
+    // came, the button stayed on "Checking" and could not be pressed again (2026-12-24).
+    useEffect(() => {
+        if (!isOpen) setUpdateStatus((status) => (status === 'checking' ? 'idle' : status));
+    }, [isOpen]);
 
     // Escape closes Settings — except during opacity preview (slider is the
     // active gesture, dismiss-on-Escape would interrupt the drag).
@@ -2489,11 +2541,13 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             <GenieModal
                 open={isOpen}
                 label="SettingsOverlay"
+                answersClick
                 snapshotKey="settings"
                 // The tab this open lands on: activeTab only catches up in an
                 // effect after the card mounts, too late to pick its picture.
                 openingView={initialTab}
                 snapshotPaused={isPreviewingOpacity}
+                onOpened={coversLauncher}
                 closeInstantly={closeInstantly}
                 backdropId="settings-backdrop"
                 padding={32}
@@ -3177,9 +3231,14 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             checked={meetingRetention === 'never'}
                                                             label={t('Do not save meetings')}
                                                             onChange={() => {
-                                                                const nextRetention = meetingRetention === 'never' ? 'forever' : 'never';
+                                                                const was = meetingRetention;
+                                                                const nextRetention = was === 'never' ? 'forever' : 'never';
                                                                 setMeetingRetention(nextRetention);
-                                                                window.electronAPI?.setMeetingRetention?.(nextRetention);
+                                                                // Refused means nothing changed: it must not say that
+                                                                // meetings are not saved while they are (2026-12-24).
+                                                                window.electronAPI?.setMeetingRetention?.(nextRetention)
+                                                                    .then((r) => { if (!r?.success) setMeetingRetention(was); })
+                                                                    .catch(() => setMeetingRetention(was));
                                                             }}
                                                             className={`mt-2 ${meetingRetention === 'never' ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}`}
                                                         />
@@ -3319,7 +3378,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                 // Swallow rejection: a missing handler (pre-rebuild) must not
                                                                 // spam the console with unhandledrejection noise like the
                                                                 // other toggle-style settings also use optional chaining.
-                                                                window.electronAPI?.setCodeVerification?.(newState)?.catch?.(() => { });
+                                                                // Rolled back when it was not saved, like the rows above.
+                                                                window.electronAPI?.setCodeVerification?.(newState)
+                                                                    .then((r) => { if (!r?.success) setCodeVerification(!newState); })
+                                                                    .catch(() => setCodeVerification(!newState));
                                                             }}
                                                             className={codeVerification ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
                                                         />
@@ -3358,7 +3420,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             <div>
                                                                 <h3 className="settings-title text-text-primary">{t('Usage statistics')}</h3>
                                                                 <p className="text-xs text-text-secondary mt-0.5">
-                                                                    {t('Sends which features are used and how often. Never what you say, see or type.')}
+                                                                    {t('Sends which features are used, how the app is set up, and errors. Never what you say, see or type.')}
                                                                 </p>
                                                             </div>
                                                         </div>
@@ -3873,9 +3935,11 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             ...(hasNativelyKey ? [{ id: 'natively', label: 'Natively API', badge: 'Saved' as const, desc: t('Managed transcription via Natively backend'), color: 'blue', icon: <BrandMark provider="natively" />, neutralTile: true }] : []),
                                                             /* Directly under Natively API: both are turnkey — no key to paste,
                                                                nothing to configure — so they belong together at the top, ahead
-                                                               of the bring-your-own-key providers. macOS only; the mark is
+                                                               of the bring-your-own-key providers. macOS 26 and later only (an
+                                                               older Mac that has it selected still sees it, with a note to
+                                                               choose another); the mark is
                                                                Apple's because the model runs on this machine. */
-                                                            ...(isMac ? [{ id: 'apple-speech', label: 'Apple Speech', badge: null, desc: t('On-device · macOS 26+'), color: 'green', icon: <BrandMark provider="apple" />, neutralTile: true }] : []),
+                                                            ...(isMac && (appleSpeechRuns || sttProvider === 'apple-speech') ? [{ id: 'apple-speech', label: 'Apple Speech', badge: null, desc: t('On-device · macOS 26+'), color: 'green', icon: <BrandMark provider="apple" />, neutralTile: true }] : []),
                                                             { id: 'google', label: 'Google Cloud', badge: googleServiceAccountPath ? 'Saved' : null, desc: t('gRPC streaming via Service Account'), color: 'blue', icon: <BrandMark provider="google" />, neutralTile: true },
                                                             { id: 'groq', label: 'Groq Whisper', badge: hasStoredSttGroqKey ? 'Saved' : null, desc: t('Ultra-fast REST transcription'), color: 'orange', icon: <BrandMark provider="groq" />, neutralTile: true },
                                                             { id: 'nvidia_nim', label: 'Nvidia Nim', badge: hasStoredNvidiaNimKey ? 'Saved' : null, desc: t('Low-latency Nemotron / Parakeet streaming ASR'), color: 'green', icon: <BrandMark provider="nvidia_nim" />, neutralTile: true },
@@ -4121,7 +4185,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                                 const region = sttAzureRegion.trim();
                                                                                 if (!region) return;
                                                                                 // @ts-ignore
-                                                                                await window.electronAPI?.setAzureRegion?.(region);
+                                                                                if (sttFieldRefused(await window.electronAPI?.setAzureRegion?.(region))) return;
                                                                                 setSavedAzureRegion(region);
                                                                                 markSttFieldSaved('region');
                                                                             }}
@@ -4172,7 +4236,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                                 onClick={async () => {
                                                                                     const url = sttOpenaiBaseUrl.trim();
                                                                                     // @ts-ignore
-                                                                                    await window.electronAPI?.setOpenAiSttBaseUrl?.(url);
+                                                                                    if (sttFieldRefused(await window.electronAPI?.setOpenAiSttBaseUrl?.(url))) return;
                                                                                     setSavedOpenaiBaseUrl(url);
                                                                                     markSttFieldSaved('baseUrl');
                                                                                 }}
@@ -4283,7 +4347,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                             })()}
 
                                             {sttProvider === 'apple-speech' && (
-                                                <p className="text-xs text-text-secondary settings-swap-in">{t('Transcribes on this Mac. “Auto” follows your system language.')}</p>
+                                                <p className="text-xs text-text-secondary settings-swap-in">{appleSpeechRuns ? t('Transcribes on this Mac. “Auto” follows your system language.') : t('Apple Speech needs macOS 26 or later. Choose another speech provider.')}</p>
                                             )}
                                             {/* Local Whisper Model Panel */}
                                             {sttProvider === 'local-whisper' && (
@@ -4527,7 +4591,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                 (download state, slot budget) further down the panel. */}
                                             {/* An English-only Deepgram model says so; it transcribes
                                                 English whatever was stored before. */}
-                                            {deepgramLanguageCapability && (
+                                            {deepgramEnglishOnly && deepgramLanguageCapability && (
                                                 <div className="flex gap-2 items-center mt-2 px-1 settings-swap-in">
                                                     <Info size={14} className="text-text-secondary shrink-0" />
                                                     <p className="text-xs text-text-secondary">{t('This model transcribes English only.')}</p>
@@ -4570,39 +4634,15 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     clearTimeout(testSoundTimer.current);
                                                     testSoundTimer.current = setTimeout(() => setTestSoundPlaying(false), 1000);
                                                     try {
-                                                        const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
-                                                        if (!AudioContext) {
-                                                            console.error("Web Audio API not supported");
-                                                            return;
-                                                        }
-
-                                                        const ctx = new AudioContext();
-
-                                                        if (ctx.state === 'suspended') {
-                                                            await ctx.resume();
-                                                        }
-
-                                                        const oscillator = ctx.createOscillator();
-                                                        const gainNode = ctx.createGain();
-
-                                                        oscillator.connect(gainNode);
-                                                        gainNode.connect(ctx.destination);
-
-                                                        oscillator.type = 'sine';
-                                                        oscillator.frequency.setValueAtTime(523.25, ctx.currentTime);
-                                                        gainNode.gain.setValueAtTime(0.5, ctx.currentTime);
-                                                        gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 1.0);
-
-                                                        if (selectedOutput && (ctx as any).setSinkId) {
-                                                            try {
-                                                                await (ctx as any).setSinkId(selectedOutput);
-                                                            } catch (e) {
-                                                                console.warn("Error setting sink for AudioContext", e);
-                                                            }
-                                                        }
-
-                                                        oscillator.start();
-                                                        oscillator.stop(ctx.currentTime + 1.0);
+                                                        // Where a meeting listens: the picked output, or the system's own
+                                                        // when none was ever picked (the list then only shows its first).
+                                                        const picked = localStorage.getItem('preferredOutputDeviceId');
+                                                        const device = picked ? outputDevices.find((d) => d.deviceId === picked) : undefined;
+                                                        await playTestSound({
+                                                            AudioContextCtor: window.AudioContext,
+                                                            output: device ? { id: device.deviceId, name: device.label } : null,
+                                                            listDevices: () => navigator.mediaDevices.enumerateDevices(),
+                                                        });
                                                     } catch (e) {
                                                         console.error("Error playing test sound", e);
                                                     }

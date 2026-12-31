@@ -47,7 +47,7 @@ test('every string in the row is translated, and the table has no leftover rows'
     const column = table[`SCREENSHOT_SCREEN_${lang}`];
     for (const s of used) assert.ok(column[s] && column[s] !== s, `${lang} missing: ${s}`);
   }
-  const i18n = read('i18n.tsx');
+  const i18n = read('i18n.tables.ts');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.match(i18n, new RegExp(`\\.\\.\\.SCREENSHOT_SCREEN_${lang},`));
 });
 

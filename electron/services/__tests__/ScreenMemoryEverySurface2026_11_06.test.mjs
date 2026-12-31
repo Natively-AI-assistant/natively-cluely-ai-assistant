@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { helper, isolateSingletons, userData, dist, require, CRED_SLOT, setScopes } from './fakeOllamaHarness.mjs';
 
 const { transcribeScreenForMemory, getBackupScreenRead, getTranscriptionByNames } = require(dist('services/screen/screenTranscription.js'));
-const { getScreenshotDescription, hashImageSet } = require(dist('services/screen/ScreenshotDescriptionStore.js'));
+const { getScreenshotDescription, hashImageFile } = require(dist('services/screen/ScreenshotDescriptionStore.js'));
 const { SCREEN_BEING_READ, SCREEN_NOT_TRANSCRIBED } = require(dist('services/screen/screenDescription.js'));
 const { STRUCTURED_EXTRACTION_SYSTEM_PROMPT } = require(dist('services/screen/visionPrompts.js'));
 const { getConversationState, clearConversationState } = require(dist('context-intelligence/question/conversation-state-store.js'));
@@ -129,7 +129,7 @@ describe('the backup read after a failed transcription', () => {
     assert.match(text, /E4012/);
     assert.deepEqual(reads(), ['transcribe']);
     assert.equal(backupTried(), false);
-    const stored = getScreenshotDescription(hashImageSet([p]));
+    const stored = getScreenshotDescription(hashImageFile(p));
     // The store is SQLite; under plain Node its native module may not load, and then nothing is stored at all.
     if (stored) assert.match(stored.description, /E4012/);
   });
@@ -140,7 +140,7 @@ describe('the backup read after a failed transcription', () => {
     const text = await transcribeScreenForMemory([p], 'why did it fail?', { backupDescribe: 'what_to_say' });
     assert.match(text, /A build log that failed on disk quota\./);
     assert.deepEqual(reads(), ['transcribe', 'describe']);
-    assert.equal(getScreenshotDescription(hashImageSet([p])), null,
+    assert.equal(getScreenshotDescription(hashImageFile(p)), null,
       'the store holds transcriptions only, so the next capture is transcribed again');
   });
 
@@ -154,7 +154,9 @@ describe('the backup read after a failed transcription', () => {
     assert.equal(getBackupScreenRead([path.join(userData, 'elsewhere', path.basename(p))]), recorded);
     fs.unlinkSync(p);
     assert.equal(getBackupScreenRead([p]), recorded, 'the queue deletes the file; the read stays');
-    assert.equal(getBackupScreenRead([p, shot()]), '', 'a different set is a different set');
+    const beside = getBackupScreenRead([p, shot()]);
+    assert.equal(beside, `Screenshot 1 of 2:\n${recorded}\n\nScreenshot 2 of 2:\n${SCREEN_NOT_TRANSCRIBED}`,
+      'beside another screenshot it is the text of its own one only');
   });
 
   test('a slow full read still lands: the record has its own time, not the 6 s answer budget (3.6 s a rung)', async () => {
@@ -173,9 +175,9 @@ describe('the backup read after a failed transcription', () => {
     vision({ transcribe: 'Invoice INV-2207 total $4,180.00' });
     await transcribeScreenForMemory([p], 'q');
     // The store is SQLite and may not load under plain Node; then nothing is stored to find.
-    if (!getScreenshotDescription(hashImageSet([p]))) return;
+    if (!getScreenshotDescription(hashImageFile(p))) return;
     fs.unlinkSync(p);
-    assert.equal(hashImageSet([p]), null, 'by bytes: gone with the file');
+    assert.equal(hashImageFile(p), null, 'by bytes: gone with the file');
     assert.match(getTranscriptionByNames([p]), /INV-2207/);
     assert.match(getTranscriptionByNames([path.join(userData, 'renderer-side', path.basename(p))]), /INV-2207/);
     assert.equal(getTranscriptionByNames([shot()]), '');
@@ -396,13 +398,13 @@ describe('wiring', () => {
 
   test('typed chat asks for the backup only when it skipped the describe call', () => {
     assert.match(read('electron/ipcHandlers.ts'),
-      /transcribeScreenForMemory\(imagePaths, v3Question\.trim\(\) \|\| undefined,\s*v3ScreenEvidence \? \{ backupDescribe: 'manual_use_screen' \} : \{\}\)/);
+      /transcribeScreenForMemory\(imagePaths, v3Question\.trim\(\) \|\| undefined,\s*\{ \.\.\.\(v3ScreenEvidence \? \{ backupDescribe: 'manual_use_screen' as const \} : \{\}\),/);
   });
 
   test('What to answer asks for the backup only when it skipped the describe call', () => {
     const engine = read('electron/IntelligenceEngine.ts');
     assert.match(engine, /\.\.\.\(options\?\.screenFromImage \? \{ backupDescribe: 'what_to_say' as const \} : \{\}\),/);
-    assert.match(engine, /transcribeScreenForMemory\(shots, question\?\.trim\(\) \|\| undefined,\s*extra\.backupDescribe \? \{ backupDescribe: extra\.backupDescribe \} : \{\}\)/);
+    assert.match(engine, /transcribeScreenForMemory\(shots, question\?\.trim\(\) \|\| undefined, \{\s*\.\.\.\(extra\.backupDescribe \? \{ backupDescribe: extra\.backupDescribe \} : \{\}\),/);
   });
 
   test('the phone path records its answer, with its images, where it saves it', () => {

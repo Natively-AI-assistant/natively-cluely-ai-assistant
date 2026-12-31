@@ -39,6 +39,7 @@ import {
   type DumpFile,
 } from './crashReportsCore.mjs';
 import { getDiagnosticState, onDiagnosticState } from './diagnosticState';
+import { onEventTrail } from './eventTrail';
 
 export const CRASH_SEEN_FILE = 'crash-reports-seen.json';
 export const CRASH_HISTORY_FILE = 'crash-reports.json';
@@ -74,9 +75,11 @@ export function startCrashReporter(log: (line: string) => void = console.warn, i
   onDiagnosticState((s) => {
     note('natively_meeting', s.meeting ? 'yes' : 'no');
     note('natively_models', s.models.join(','));
+    note('natively_model_ids', s.modelIds.join(','));
     note('natively_phase', s.phase);
     note('natively_capture', s.audioStarting.join(','));
   });
+  onEventTrail((names) => note('natively_events', names.join(',')));
   const noteRss = () => {
     try { note('natively_rss_mb', String(Math.round(process.memoryUsage().rss / 1048576))); } catch { /* */ }
   };
@@ -100,7 +103,7 @@ export interface CrashScanDeps {
   report: (props: Record<string, unknown>, summary: MinidumpSummary) => void;
   log?: (line: string) => void;
   /** The app's state now, for a window's or helper's crash from this run (default: diagnosticState). */
-  live?: () => { meeting: boolean; models: string[] };
+  live?: () => { meeting: boolean; models: string[]; modelIds?: string[] };
 }
 
 async function listDumps(dirs: string[]): Promise<DumpFile[]> {

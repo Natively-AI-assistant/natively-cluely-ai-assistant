@@ -24,6 +24,7 @@
  *  - another date in the question is set against the two ends (NATIVELY_QUESTION_DATE_RANGE_COMPARE=0 leaves it out).
  * NATIVELY_QUESTION_DATE_RANGE=0 turns it off. Calendar arithmetic on dates: the same on macOS and Windows.
  */
+import { ASKS_THE_START_RE } from './questionDateSum';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -104,7 +105,8 @@ export function questionDateRangeNote(input: { question: string | undefined; hea
   // The live composer is not always handed a time: the user's own clock then, as questionDateSum.ts does.
   const now = input.now instanceof Date && !Number.isNaN(input.now.getTime()) ? input.now : new Date();
   const question = String(input.question ?? '').replace(/\s*\((?:referring to|follow-up to|rephrasing request):[\s\S]*\)\s*$/, '');
-  if (!now || !question.trim() || !TIMING_RE.test(question)) return '';
+  // Asked when to begin, the range from today is no answer (questionDateSum.ts).
+  if (!now || !question.trim() || !TIMING_RE.test(question) || ASKS_THE_START_RE.test(question)) return '';
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const lines = String(input.material ?? '').replace(TRANSCRIPT_EVIDENCE_RE, ' ').split('\n')
     .filter((l) => !SPEECH_LINE_RE.test(l) && !/^\s*</.test(l) && /\d\s*(?:to|-|–)\s*\d{1,3}\s+(?:\w+\s+)?(?:days?|weeks?)\b/i.test(l) && shares(question, l));

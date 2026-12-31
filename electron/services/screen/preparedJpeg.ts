@@ -11,7 +11,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import sharp from 'sharp';
+import sharp from '../../utils/lazySharp';
 import { visionImageEdge } from '../../utils/phoneImage';
 
 export interface JpegSpec {

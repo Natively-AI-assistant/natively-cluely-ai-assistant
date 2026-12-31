@@ -39,7 +39,7 @@ test('macOS: a browser is a call only with a meeting in it', () => {
     assert.equal(withTab.reads(), 0, 'no window list needed');
     // No extension: the front tab's title, as the window title.
     const byTitle = input('darwin', [CHROME_HELPER], { windows: [{ pid: 900, owner: 'Google Chrome', title: 'Meet – abc-defg-hij', path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }] });
-    assert.deepEqual(detectMeeting(byTitle.i), { id: 'browser:Google Chrome:Google Meet', app: 'Google Meet', via: 'browser' });
+    assert.deepEqual(detectMeeting(byTitle.i), { id: 'browser:Google Chrome:Google Meet', app: 'Google Meet', via: 'browser', call: 'abc-defg-hij' });
     // A voice note in a browser is not a meeting.
     const voiceNote = input('darwin', [CHROME_HELPER], { windows: [{ pid: 900, owner: 'Google Chrome', title: 'WhatsApp', path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }] });
     assert.equal(detectMeeting(voiceNote.i), null);

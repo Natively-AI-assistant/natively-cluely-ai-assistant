@@ -14,7 +14,9 @@
  * Pure text building plus one read of the meeting's own rows; no platform branch.
  */
 import type Database from 'better-sqlite3';
-import { formatChunkForContext } from './SemanticChunker';
+import { chunkTranscript, formatChunkForContext } from './SemanticChunker';
+import { estimateTokens, preprocessTranscript } from './TranscriptPreprocessor';
+import { decodeSavedOrigin, isSpokenSavedLine } from '../intelligence/savedTranscriptOrigin';
 
 /** Transcript tokens up to which the whole meeting goes to the model (about 45 minutes of talk). */
 export const WHOLE_MEETING_TOKEN_BUDGET = 12000;
@@ -87,14 +89,48 @@ export function buildWholeMeetingContext(params: {
     return `${notes ? `NOTES (written from this meeting):\n${notes}\n\n` : ''}${header}\n${transcript}`;
 }
 
-/** Reads the meeting's chunks and notes; null when it is too long, has no chunks, or cannot be read. */
+type SavedLine = { speaker: string; text: string; timestamp: number };
+
+/** What was said, from the saved transcript. Empty when the meeting has none (or the table is missing). */
+function spokenLines(db: Database.Database, meetingId: string): SavedLine[] {
+    try {
+        const rows = db.prepare('SELECT speaker, content, timestamp_ms AS timestamp, origin FROM transcripts WHERE meeting_id = ? ORDER BY timestamp_ms ASC').all(meetingId) as
+            Array<{ speaker: string | null; content: string | null; timestamp: number | null; origin: string | null }>;
+        return rows
+            .filter((r) => r.content?.trim() && isSpokenSavedLine({ speaker: r.speaker ?? '', ...decodeSavedOrigin(r.origin) }))
+            .map((r) => ({ speaker: r.speaker || 'Unknown', text: r.content!, timestamp: r.timestamp ?? 0 }));
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * The meeting as the model should read it: every line that was said, not the
+ * pieces stored for search. Those had lost words and short answers, and for
+ * Chinese, Japanese and Thai nearly everything (TranscriptPreprocessor.ts).
+ * The stored pieces only when the lines are over the budget and the pieces,
+ * which are a little shorter, still fit and hold the meeting.
+ */
+function meetingPieces(db: Database.Database, meetingId: string, budget: number, cut: boolean): WholeMeetingChunk[] {
+    const lines = spokenLines(db, meetingId);
+    const said = lines.reduce((n, l) => n + estimateTokens(l.text), 0);
+    if (lines.length > 0 && (cut || said <= budget)) {
+        const pieces = chunkTranscript(meetingId, preprocessTranscript(lines, { everyNod: true }), { overlap: false });
+        if (cut || pieces.reduce((n, c) => n + c.tokenCount, 0) <= budget) return pieces;
+    }
+    const stored = db.prepare(
+        'SELECT speaker, start_timestamp_ms AS startMs, cleaned_text AS text, token_count AS tokenCount FROM chunks WHERE meeting_id = ? ORDER BY chunk_index ASC',
+    ).all(meetingId) as Array<{ speaker: string | null; startMs: number | null; text: string; tokenCount: number }>;
+    if (stored.reduce((n, r) => n + estimateTokens(r.text), 0) * 2 < said) return [];
+    return stored.map((r) => ({ text: r.text, speaker: r.speaker || 'Unknown', startMs: r.startMs ?? 0, tokenCount: r.tokenCount }));
+}
+
+/** Reads what was said and the notes; null when it is too long, nothing was said, or it cannot be read. */
 export function loadWholeMeetingContext(db: Database.Database, meetingId: string, budget = WHOLE_MEETING_TOKEN_BUDGET, overflow: 'none' | 'cut' = 'none'): string | null {
     try {
-        const rows = db.prepare(
-            'SELECT speaker, start_timestamp_ms AS startMs, cleaned_text AS text, token_count AS tokenCount FROM chunks WHERE meeting_id = ? ORDER BY chunk_index ASC',
-        ).all(meetingId) as Array<{ speaker: string | null; startMs: number | null; text: string; tokenCount: number }>;
-        if (rows.length === 0) return null;
-        if (overflow !== 'cut' && rows.reduce((n, r) => n + (r.tokenCount || 0), 0) > budget) return null;
+        const chunks = meetingPieces(db, meetingId, budget, overflow === 'cut');
+        if (chunks.length === 0) return null;
+        if (overflow !== 'cut' && chunks.reduce((n, c) => n + (c.tokenCount || 0), 0) > budget) return null;
         const meeting = db.prepare('SELECT title, start_time AS startTime, summary_json AS summaryJson FROM meetings WHERE id = ?').get(meetingId) as
             | { title: string | null; startTime: number | null; summaryJson: string | null }
             | undefined;
@@ -103,7 +139,7 @@ export function loadWholeMeetingContext(db: Database.Database, meetingId: string
         return buildWholeMeetingContext({
             title: meeting?.title,
             detailed,
-            chunks: rows.map((r) => ({ text: r.text, speaker: r.speaker || 'Unknown', startMs: r.startMs ?? 0, tokenCount: r.tokenCount })),
+            chunks,
             meetingStartMs: meeting?.startTime ?? undefined,
             budget,
             overflow,

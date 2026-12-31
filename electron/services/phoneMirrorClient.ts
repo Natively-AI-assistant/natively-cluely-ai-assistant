@@ -2412,6 +2412,8 @@ export const PHONE_MIRROR_HTML = `<!doctype html>
           setTimeout(function () { node.remove(); updateEmpty(); }, cssMs('--duration-medium', 350) + 40);
         }
         function rebuildFeed() {
+          // Somebody reading further up keeps the place: the page connects anew each time the phone was away.
+          var place = pinned || !entries.length ? -1 : feed.scrollTop;
           Array.prototype.slice.call(feedInner.children).forEach(function (c) { if (c !== empty) c.remove(); });
           entries.sort(function (a, b) { return a.t - b.t; });
           entries.forEach(function (e) {
@@ -2419,6 +2421,7 @@ export const PHONE_MIRROR_HTML = `<!doctype html>
             feedInner.appendChild(node);
           });
           updateEmpty();
+          if (place >= 0) { feed.scrollTop = place; return; }
           pinned = true;
           stick();
         }
@@ -2503,11 +2506,28 @@ export const PHONE_MIRROR_HTML = `<!doctype html>
 
         // ───── Server events ──────────────────────────────────────────────
         function onHistory(list) {
+          var seen = {};
+          entries.forEach(function (e) { seen[e.key] = 1; });
           entries = entries.filter(function (e) { return e.local && (e.kind !== 'user' || e.state) && !e.streamId; });
+          var fresh = 0;
+          function dropLocal(e) { if (e) { clearTimeout(e.timer); entries.splice(entries.indexOf(e), 1); } }
           (list || []).forEach(function (m) {
             var t = timeOf(m.createdAt);
             if (t <= clearedAt) return;
+            if (!seen[m.id]) fresh++;
+            // An answer finished while the phone was away: the Thinking that
+            // waited for it goes, as if it had arrived here.
+            if (m.role === 'assistant' && !seen[m.id]) {
+              var answered = takePending(function (e) { return !e.streamId && (m.label ? e.expect && e.expect.indexOf(m.label) >= 0 : e.action === 'chat'); });
+              dropLocal(answered);
+            }
+            // Sent from here, and the connection went before the desktop said so.
+            if (m.role === 'user' && !seen[m.id]) {
+              dropLocal(entries.find(function (e) { return e.kind === 'user' && e.state && e.content.trim() === String(m.content || '').trim(); }));
+            }
             if (m.role === 'user' && m.awaiting) {
+              // Its own Thinking comes below: the one placed here when it was typed would be a second.
+              dropLocal(takePending(function (e) { return e.action === 'chat' && !e.streamId; }));
               entries.push({ key: m.id, t: t, kind: 'user', role: 'user', content: m.content || '' });
               entries.push(awaitingEntry(String(m.id).replace(/^u:/, ''), t + 1));
               return;
@@ -2525,6 +2545,7 @@ export const PHONE_MIRROR_HTML = `<!doctype html>
           if (liveRaf) { cancelAnimationFrame(liveRaf); liveRaf = 0; }
           lives = {};
           rebuildFeed();
+          if (!pinned && fresh) { unseen += fresh; updateJump(); }
         }
         function onUser(ev) {
           var content = String(ev.content || '');
@@ -2649,9 +2670,11 @@ export const PHONE_MIRROR_HTML = `<!doctype html>
             return;
           }
           if (!ev.content) {
-            // Nothing to show after all: clear its Thinking.
-            var gone = takePending(function (e) { return e.streamId === streamId; });
-            if (gone) removeEntry(gone, true);
+            // Nothing to show after all: clear its Thinking. One asked here
+            // is told so at once.
+            var gone = takeAnswerPending(streamId, label);
+            if (gone && gone.streamId === streamId) removeEntry(gone, true);
+            else if (gone) expirePending(gone);
             return;
           }
           var fresh = { key: 'a:' + streamId, t: timeOf(ev.createdAt), kind: 'assistant', content: ev.content, label: label, html: ev.html, gist: ev.gist };
@@ -2670,7 +2693,9 @@ export const PHONE_MIRROR_HTML = `<!doctype html>
             entry.el.querySelector('.answer-body').append(el('p', 'answer-note', 'The answer stopped: ' + message));
             return;
           }
-          var wait = takeAnswerPending(streamId);
+          var wait = takeAnswerPending(streamId, ev.label ? String(ev.label) : '');
+          // A button's failure is told only where the button was tapped.
+          if (!wait && ev.label) return;
           var failed = { key: 'err:' + (++localSeq), t: Date.now(), kind: 'assistant', label: '', content: '', local: true };
           if (wait) morph(wait, failed);
           else appendEntry(failed);
@@ -3432,13 +3457,20 @@ export const PHONE_MIRROR_HTML = `<!doctype html>
           reconnectTimer = setTimeout(connect, Math.min(reconnectDelay, 8000));
           reconnectDelay = Math.min(reconnectDelay * 1.6, 8000);
         }
-        // Come back fast after the phone wakes or the tab returns.
+        // Come back fast after the phone wakes or the tab returns. After more
+        // than 15 s in the dark a socket that looks open proves nothing: the
+        // desktop has dropped a silent phone by then, and the page said "live"
+        // while nothing arrived any more. Connecting again replays the gap.
+        var hiddenAt = 0;
         document.addEventListener('visibilitychange', function () {
-          if (document.visibilityState !== 'visible') return;
+          if (document.visibilityState !== 'visible') { hiddenAt = Date.now(); return; }
           requestWakeLock();
+          var slept = hiddenAt && Date.now() - hiddenAt > 15000;
+          hiddenAt = 0;
           // A retry already in flight (or a live socket) is left alone.
-          if (socket && socket.readyState <= 1) return;
-          if (conn === 'reconnecting' || (socket && socket.readyState > 1)) { reconnectDelay = 800; connect(); }
+          if (!socket || (socket.readyState <= 1 && !slept)) return;
+          reconnectDelay = 800;
+          connect();
         });
 
         // ───── Composer ───────────────────────────────────────────────────

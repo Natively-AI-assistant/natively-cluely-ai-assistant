@@ -3,8 +3,7 @@
 // Regression tests for Issue #540:
 // [Bug]: macOS USB/Bluetooth system audio is captured by SCK but never triggers “What to answer?”
 //
-// 1. RollingTranscript: isNormal indicator must be active/true when interviewerChannel
-//    is 'connected', even if microphoneChannel is still 'awaiting-audio' (e.g. user wearing headphones).
+// 1. RollingTranscript: the words show when interviewerChannel is 'connected', even if microphoneChannel is still 'awaiting-audio' (e.g. user wearing headphones).
 // 2. handleAnswerNow: a healthy but silent mic hands off to What to Answer (main's
 //    speaker-labelled transcript) instead of "No speech detected". A failed mic
 //    says why (as the failure notice); a reconnecting one posts nothing (its
@@ -50,7 +49,7 @@ function between(source, startMarker, endMarker) {
 }
 
 describe('Issue #540: RollingTranscript readiness with headphone/system audio', () => {
-  test('RollingTranscript.tsx isNormal allows interviewer connected while mic is awaiting-audio', () => {
+  test('RollingTranscript.tsx shows the words of one channel while the other is awaiting-audio', () => {
     assert.doesNotMatch(
       rollingTranscriptSource,
       /const anyAwaitingAudio\s*=\s*intStatus === ['"]awaiting-audio['"] \|\| micStatus === ['"]awaiting-audio['"]/,
@@ -58,8 +57,8 @@ describe('Issue #540: RollingTranscript readiness with headphone/system audio', 
     );
     assert.match(
       rollingTranscriptSource,
-      /const isNormal\s*=\s*\(intStatus === ['"]connected['"]\s*\|\|\s*micStatus === ['"]connected['"]\)/,
-      'isNormal must allow either channel to be connected',
+      /const showTranscriptText = intStatus !== 'failed' && micStatus !== 'failed';/,
+      'only a failed channel takes the words away',
     );
   });
 });

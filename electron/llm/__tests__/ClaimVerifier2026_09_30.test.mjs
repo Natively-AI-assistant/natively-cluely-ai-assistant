@@ -458,7 +458,8 @@ describe('the typed surface', () => {
     assert.match(block, /!\(imagePaths\?\.length\)/);
     assert.match(block, /process\.env\.NATIVELY_CLAIM_VERIFIER !== '0'/);
     assert.match(block, /cv\.claimVerifierSystemPrompt\(cvMode, 'typed', \{ noDocuments: cv\.materialHasNoDocuments\(composed\.user\) \}\)/);
-    assert.match(block, /cv\.claimVerifierStandaloneMessage\(composed\.user, body\)/);
+    // On the answer's own prompt since 2026-12-30 (TypedClaimCheckCost2026_12_30.test.mjs).
+    assert.match(block, /cv\.claimVerifierTypedCall\(\{ answerSystem: v3SystemPrompt, material: composed\.user, verifierSystem: cvSystem, draft: body \}\)/);
   });
   test('the typed prompt addresses a private reply, not speech', () => {
     const p = claimVerifierSystemPrompt('sales', 'typed');

@@ -324,6 +324,9 @@ interface EmbeddingSettingsProps {
     renderParts?: (parts: EmbeddingSettingsParts) => React.ReactNode;
 }
 
+/** The download that is running. It outlives the page, which is unmounted when its tab is left. */
+let runningDownload: { id: string; result: Promise<{ success: boolean; error?: string; message?: string } | undefined> } | null = null;
+
 export const EmbeddingSettings: React.FC<EmbeddingSettingsProps> = ({ renderParts }) => {
     const t = useT();
     const aipTheme = useResolvedTheme();
@@ -443,20 +446,11 @@ export const EmbeddingSettings: React.FC<EmbeddingSettingsProps> = ({ renderPart
 
     useEffect(() => { void refresh(); }, [refresh]);
 
-    const installLocalModel = useCallback(async (id: string, skipLicenseGuard = false) => {
-        // Guard: model needs licence acknowledgement (skipped when called right after acceptance)
-        if (!skipLicenseGuard) {
-            const m = localModels.find(x => x.id === id);
-            if (m?.license?.requiresAcknowledgement && !m.acknowledged) {
-                setLicenseDialogModel({ model: m, pendingAction: 'install' });
-                return;
-            }
-        }
+    /** Shows a download to its end: one started here, or one that was running when the page opened. */
+    const followDownload = useCallback(async (id: string, result: NonNullable<typeof runningDownload>['result']) => {
         setBusyLocalModelId(id);
-        setLocalModelError(null);
-        setFileCheckNotes(prev => { const next = { ...prev }; delete next[id]; return next; });
         try {
-            const res = await window.electronAPI.installLocalEmbeddingModel?.(id);
+            const res = await result;
             if (res && !res.success) {
                 if (res.error === 'license_not_acknowledged') {
                     // Backend also guards — sync frontend state and open dialog.
@@ -472,6 +466,30 @@ export const EmbeddingSettings: React.FC<EmbeddingSettingsProps> = ({ renderPart
             setLocalModelProgress(prev => { const next = { ...prev }; delete next[id]; return next; });
         }
     }, [localModels, loadLocalEmbeddingModels, t]);
+
+    const installLocalModel = useCallback(async (id: string, skipLicenseGuard = false) => {
+        // Guard: model needs licence acknowledgement (skipped when called right after acceptance)
+        if (!skipLicenseGuard) {
+            const m = localModels.find(x => x.id === id);
+            if (m?.license?.requiresAcknowledgement && !m.acknowledged) {
+                setLicenseDialogModel({ model: m, pendingAction: 'install' });
+                return;
+            }
+        }
+        setLocalModelError(null);
+        setFileCheckNotes(prev => { const next = { ...prev }; delete next[id]; return next; });
+        const download = { id, result: Promise.resolve(window.electronAPI.installLocalEmbeddingModel?.(id)) };
+        runningDownload = download;
+        const ended = () => { if (runningDownload === download) runningDownload = null; };
+        download.result.then(ended, ended);
+        await followDownload(id, download.result);
+    }, [localModels, followDownload]);
+
+    // The tab was left and opened again: the row offered "Download" once more, without progress
+    // or Cancel, while the download went on (2026-12-24).
+    useEffect(() => {
+        if (runningDownload) followDownload(runningDownload.id, runningDownload.result).catch(() => { /* reported where it was started */ });
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const useLocalModel = useCallback(async (id: string | null, skipLicenseGuard = false) => {
         // Guard: model needs licence acknowledgement (skipped when called right after acceptance)
@@ -696,14 +714,20 @@ export const EmbeddingSettings: React.FC<EmbeddingSettingsProps> = ({ renderPart
 
     const handleRemoveKey = useCallback(async (providerId: 'gemini' | 'openai' | 'openrouter' | 'voyage') => {
         try {
+            let res: { success: boolean; message?: string } | undefined;
             if (providerId === 'gemini') {
-                await window.electronAPI.setGeminiApiKey('');
+                res = await window.electronAPI.setGeminiApiKey('');
             } else if (providerId === 'openai') {
-                await window.electronAPI.setOpenaiApiKey('');
+                res = await window.electronAPI.setOpenaiApiKey('');
             } else if (providerId === 'openrouter') {
-                await window.electronAPI.setEmbeddingOpenRouterKey!('');
+                res = await window.electronAPI.setEmbeddingOpenRouterKey!('');
             } else if (providerId === 'voyage') {
-                await window.electronAPI.setEmbeddingVoyageKey!('');
+                res = await window.electronAPI.setEmbeddingVoyageKey!('');
+            }
+            // Refused (a locked credential store): the key is still there and in use (2026-12-24).
+            if (res?.success === false) {
+                setTestErrors(prev => ({ ...prev, [providerId]: res?.message || t('Could not remove the key.') }));
+                return;
             }
             setStoredKeys(prev => ({ ...prev, [providerId]: false }));
             setKeyState(prev => ({ ...prev, [providerId]: '' }));
@@ -712,7 +736,7 @@ export const EmbeddingSettings: React.FC<EmbeddingSettingsProps> = ({ renderPart
         } catch (e) {
             console.error(`Failed to remove ${providerId} API key:`, e);
         }
-    }, [refresh]);
+    }, [refresh, t]);
 
     const fetchModels = useCallback(async (providerId: string) => {
         setFetchingModels(providerId);

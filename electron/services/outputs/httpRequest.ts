@@ -38,6 +38,8 @@ export interface RequestOptions {
     json?: unknown;
     timeoutMs?: number;
     maxResponseBytes?: number;
+    /** The status is the whole answer: the body is not read, so its size cannot fail the request. */
+    statusOnly?: boolean;
     signal?: AbortSignal;
     fetchImpl?: FetchLike;
 }
@@ -113,6 +115,12 @@ export async function httpRequest(url: string, opts: RequestOptions = {}): Promi
         if (timeout.aborted) throw new ConnectionError('timeout');
         if (err?.name === 'AbortError' || err?.name === 'TimeoutError') throw new ConnectionError(timeout.aborted ? 'timeout' : 'network', 'aborted');
         throw new ConnectionError('network', err?.message);
+    }
+
+    if (opts.statusOnly) {
+        try { await res.body?.cancel?.(); } catch { /* already closed */ }
+        if (!res.ok) throw new ConnectionError(kindForStatus(res.status), `status ${res.status}`, res.status);
+        return { status: res.status, text: '' };
     }
 
     let text: string;

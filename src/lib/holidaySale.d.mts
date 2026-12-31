@@ -21,5 +21,6 @@ export function saleCheckoutUrl(buyUrl: string, code: unknown): string | null;
 export function holidaySaleRelevant(user: {
   hasNativelyKey?: boolean;
   apiBilling?: 'monthly' | 'yearly' | 'pack' | 'none' | null;
+  apiPlan?: string | null;
   holidaySaleAvailable?: boolean;
 }): boolean;

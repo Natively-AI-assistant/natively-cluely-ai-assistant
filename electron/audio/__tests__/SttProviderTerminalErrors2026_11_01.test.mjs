@@ -12,6 +12,7 @@
 //
 // Run (after `npm run build:electron`):
 //   node --test electron/audio/__tests__/SttProviderTerminalErrors2026_11_01.test.mjs
+import './_noNetwork.mjs';   // nothing here leaves the computer
 import { test, describe, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -176,7 +177,7 @@ describe('Deepgram', () => {
         assert.match(src, /this\.emit\('error', deepgramEventError\(err\)\);/);
         assert.match(src, /if \(!opened && this\.shouldReconnect && !this\.handshakeProbed\) \{/);
         assert.match(src, /this\.handshakeProbed = false;\s*this\.connect\(\);/, 'start() re-arms the probe');
-        const giveUp = src.slice(src.indexOf('if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {'));
+        const giveUp = src.slice(src.indexOf('if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS && !this.door.shut) {'));
         assert.ok(giveUp.indexOf('this.shouldReconnect = false;') < giveUp.indexOf("this.emit('error'"), 'latched before reporting, so sendAudio cannot reconnect per chunk');
         assert.match(giveUp.slice(0, 600), /\{ terminal: true \}/);
         const diagnose = src.slice(src.indexOf('private async diagnoseRefusedHandshake'));

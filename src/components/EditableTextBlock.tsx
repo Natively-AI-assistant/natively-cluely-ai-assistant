@@ -80,6 +80,8 @@ const EditableTextBlock: React.FC<EditableTextBlockProps> = ({
     const lastEnterTime = useRef<number>(0);
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
+        // This Return or Escape belongs to an input method (Japanese, Chinese, Korean).
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Escape') {
             e.preventDefault();
             // Revert

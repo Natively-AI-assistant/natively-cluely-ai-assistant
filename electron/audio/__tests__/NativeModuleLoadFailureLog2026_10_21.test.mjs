@@ -3,7 +3,7 @@
 // be found") is the only clue in a user's log. nativeModuleLoader.ts now always
 // logs it, one line per candidate path, with the home directory shown as ~.
 //
-// Run: ELECTRON_RUN_AS_NODE=1 npx electron --test electron/audio/__tests__/NativeModuleLoadFailureLog2026_10_21.test.mjs
+// Run: node scripts/build-electron.js && node --test electron/audio/__tests__/NativeModuleLoadFailureLog2026_10_21.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +13,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const loaderPath = path.join(__dirname, '..', 'nativeModuleLoader.ts');
-const { describeLoadFailure } = await import(pathToFileURL(loaderPath).href);
+const builtPath = path.join(__dirname, '../../../dist-electron/electron/audio/nativeModuleLoader.js');
+const { describeLoadFailure } = await import(pathToFileURL(builtPath).href);
 
 test('macOS: keeps dlopen reason, drops the Require stack, redacts the home directory', () => {
   const line = describeLoadFailure(

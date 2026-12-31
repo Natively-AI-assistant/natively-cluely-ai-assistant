@@ -183,18 +183,21 @@ export function getGenieSnapshot(key: string): GenieSnapshot | null {
 // loading and must not block a picture forever.
 const LOADING = '[aria-busy="true"], [role="progressbar"], .animate-spin, .animate-pulse';
 
+/** Does the card say it is still loading? */
+export const isLoading = (card: HTMLElement): boolean => card.matches(LOADING) || card.querySelector(LOADING) !== null;
+
+/**
+ * What in the card is still on its way in: a row fading in, a panel sliding up.
+ * (Endless loops are decoration, not arrival: a glowing border would never settle.)
+ */
+export const arrivals = (card: HTMLElement): Animation[] =>
+  typeof card.getAnimations !== 'function' ? [] : card.getAnimations({ subtree: true }).filter(a =>
+    a.playState === 'running' && (a.effect as KeyframeEffect | null)?.getTiming?.().iterations !== Infinity);
+
 /** Is the card ready to be photographed as its opening view? */
 export function isSettled(card: HTMLElement): boolean {
   if (document.visibilityState !== 'visible') return false;
-  if (card.matches(LOADING) || card.querySelector(LOADING)) return false;
-  // Something still arriving: a row fading in, a panel sliding up. (Endless
-  // loops are decoration, not arrival: a glowing border would never settle.)
-  if (typeof card.getAnimations === 'function') {
-    const arriving = card.getAnimations({ subtree: true }).some(a =>
-      a.playState === 'running' && (a.effect as KeyframeEffect | null)?.getTiming?.().iterations !== Infinity);
-    if (arriving) return false;
-  }
-  return isUncovered(card);
+  return !isLoading(card) && arrivals(card).length === 0 && isUncovered(card);
 }
 
 // The controls whose hover or focus a picture would keep. Roles, not every

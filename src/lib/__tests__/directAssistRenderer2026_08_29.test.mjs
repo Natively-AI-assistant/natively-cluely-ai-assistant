@@ -169,15 +169,12 @@ test('requestId guards accept equal-sequence done and retain ownership until the
   );
 });
 
-test('late legacy provider, RAG, phone and intelligence events cannot mix into a Direct row', () => {
+test('late legacy provider, phone and intelligence events cannot mix into a Direct row', () => {
   const guardedCallbacks = [
     'window.electronAPI.onGeminiStreamToken((token, meta) => {',
     'window.electronAPI.onGeminiStreamDone((data) => {',
     'window.electronAPI.onGeminiStreamError((error, meta?',
-    'window.electronAPI.onPhoneMirrorIncomingChat(({ message }) => {',
-    'window.electronAPI.onRAGStreamChunk((data: { chunk: string }) => {',
-    'window.electronAPI.onRAGStreamComplete(() => {',
-    'window.electronAPI.onRAGStreamError((data: { error: string }) => {',
+    'window.electronAPI.onPhoneMirrorIncomingChat(({ message, streamId }) => {',
     'window.electronAPI.onIntelligenceSuggestedAnswerToken((data) => {',
     'window.electronAPI.onIntelligenceSuggestedAnswer((data) => {',
     'window.electronAPI.onIntelligenceSuggestedAnswerDiscard?.((data) => {', // F-CTX-09: carries generationId
@@ -206,10 +203,16 @@ test('Direct start tombstones tagged and id-less legacy Intelligence finals beyo
   const finalMarker = 'window.electronAPI.onIntelligenceSuggestedAnswer((data) => {';
   const finalStart = interfaceSource.indexOf(finalMarker);
   assert.ok(finalStart >= 0);
-  const finalHandler = interfaceSource.slice(finalStart, finalStart + 2400);
-  const tombstoneGuard = finalHandler.indexOf('if (legacyIntelligenceTombstonedRef.current) return;');
+  const finalHandler = interfaceSource.slice(finalStart, interfaceSource.indexOf('onIntelligenceSuggestedAnswerDiscard?.(', finalStart));
+  const tombstoneGuard = finalHandler.indexOf('if (retired) return;');
   const appendPath = finalHandler.indexOf("finalizeStreamingByIntent('what_to_answer', answerText)");
   assert.ok(tombstoneGuard >= 0 && appendPath > tombstoneGuard);
+  // `retired` is the tombstone. Only a live answer first received after the Direct one takes
+  // it off (2026-12-24; run for real in OverlayLosesNothing2026_12_24.test.mjs).
+  assert.match(finalHandler.slice(0, tombstoneGuard), /const retired = isRetiredLiveAnswer\(/);
+  const retiredCheck = section('const isRetiredLiveAnswer = useCallback(', '}, []);');
+  assert.match(retiredCheck, /generationId > newestLiveGenIdRef\.current/);
+  assert.match(retiredCheck, /return legacyIntelligenceTombstonedRef\.current;/);
 
   // The active Direct request may already be cleared once reveal finishes; the
   // independent tombstone must still reject an old id-less final.

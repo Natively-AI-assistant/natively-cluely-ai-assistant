@@ -76,6 +76,14 @@ pub fn input_in_use() -> Option<bool> {
 #[cfg(target_os = "macos")]
 pub(crate) use imp::path_of;
 
+/// Whether no audio device on this Mac is running, going by what each one said
+/// (None: it could not be read). Then nobody captures from a microphone, and the
+/// processes need not be asked one by one.
+#[cfg(any(target_os = "macos", test))]
+fn all_at_rest(running: &[Option<bool>]) -> bool {
+    !running.is_empty() && running.iter().all(|r| *r == Some(false))
+}
+
 /// Bounds a window list (a machine with hundreds of windows gets the first 300).
 const MAX_WINDOWS: usize = 300;
 
@@ -91,6 +99,7 @@ mod imp {
         copy_window_info, kCGNullWindowID, kCGWindowLayer, kCGWindowListExcludeDesktopElements,
         kCGWindowListOptionOnScreenOnly, kCGWindowName, kCGWindowOwnerName, kCGWindowOwnerPID,
     };
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     extern "C" {
         // libproc (libSystem): the executable path of a pid.
@@ -111,7 +120,30 @@ mod imp {
         String::from_utf8(buf).ok()
     }
 
+    /// This Mac has given its list of processes once (macOS 14 and later): only then is "nobody" an answer.
+    static LISTS_PROCESSES: AtomicBool = AtomicBool::new(false);
+
     pub fn mic_users() -> Option<Vec<MicUser>> {
+        if LISTS_PROCESSES.load(Ordering::Relaxed) && at_rest() {
+            return Some(Vec::new());
+        }
+        let users = ask_processes()?;
+        LISTS_PROCESSES.store(true, Ordering::Relaxed);
+        Some(users)
+    }
+
+    /// Every device, not only the microphones: an app that records what others play
+    /// counts as capturing too, and what it hears comes from a device that runs.
+    pub(super) fn at_rest() -> bool {
+        let devices = ca::System::devices().unwrap_or_default();
+        let running: Vec<Option<bool>> = devices
+            .iter()
+            .map(|d| d.prop::<u32>(&ca::PropSelector::DEVICE_IS_RUNNING_SOMEWHERE.global_addr()).ok().map(|r| r != 0))
+            .collect();
+        super::all_at_rest(&running)
+    }
+
+    pub(super) fn ask_processes() -> Option<Vec<MicUser>> {
         let procs = ca::System::processes().ok()?;
         Some(
             procs
@@ -359,5 +391,44 @@ mod imp {
     }
     pub fn windows() -> Option<Vec<WindowInfo>> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::all_at_rest;
+
+    // Asking every process took 7 ms on the main thread, every two seconds
+    // for as long as the app was open (29 Dec 2026, M4).
+    #[test]
+    fn at_rest_only_when_every_device_says_so() {
+        assert!(all_at_rest(&[Some(false), Some(false), Some(false)]));
+        assert!(!all_at_rest(&[Some(false), Some(true)]), "music plays, or somebody captures: ask the processes");
+        assert!(!all_at_rest(&[Some(false), None]), "one could not be read: it may be running");
+        assert!(!all_at_rest(&[]), "no list of devices is no answer");
+    }
+
+    /// On a real Mac: the short answer is the long one. macOS's own listener
+    /// (corespeechd, "Hey Siri") hears through a device nobody else sees; no app
+    /// of the detector's list does.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_short_answer_is_the_long_one() {
+        for _ in 0..5 {
+            let (before, long, after) = (super::imp::at_rest(), super::imp::ask_processes(), super::imp::at_rest());
+            if before && after {
+                let apps = long.unwrap_or_default().into_iter().filter(|u| !u.path.as_deref().unwrap_or("").starts_with("/System/")).count();
+                assert_eq!(apps, 0, "an app captures while no device runs");
+            }
+        }
+    }
+
+    /// Before macOS 14 there is no list of processes: that has to stay None, also at rest.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_without_the_list_still_says_so() {
+        let first = super::get_mic_users();
+        assert_eq!(first.is_some(), super::imp::ask_processes().is_some());
+        assert_eq!(super::get_mic_users().is_some(), first.is_some());
     }
 }

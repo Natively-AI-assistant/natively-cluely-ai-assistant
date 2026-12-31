@@ -726,6 +726,23 @@ export function buildLocalGgufPort(): RerankSeamPort | null {
   }
 }
 
+/**
+ * Is the built-in reranker asked at all with the settings as they are? Not when
+ * a hosted one has the seam (unless the user opted into the local fallback), and
+ * not when a local GGUF model has it. The mode prewarm loaded it all the same.
+ */
+export function isBuiltInRerankerUsed(): boolean {
+  try {
+    if (buildHostedRerankPort()) return readRerankerSettings().fallbackToLocal === true;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { getRerankerRegistry } = require('./RerankerRegistry') as typeof import('./RerankerRegistry');
+    if (getRerankerRegistry().activeExtensionId()) return true; // takes over when the extension fails
+    return buildLocalGgufPort() === null;
+  } catch {
+    return true;
+  }
+}
+
 /** Drop the cached GGUF port. Called when the selection changes. */
 export function resetLocalGgufPort(): void {
   const current = getGgufPort();

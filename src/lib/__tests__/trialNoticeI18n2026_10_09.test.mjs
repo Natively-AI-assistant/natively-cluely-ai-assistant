@@ -65,6 +65,6 @@ test('the launcher card adds its two labels and shares the rest', () => {
 });
 
 test('the tables are part of the app dictionary', () => {
-  const dict = fs.readFileSync(path.join(SRC, 'i18n.tsx'), 'utf8');
+  const dict = fs.readFileSync(path.join(SRC, 'i18n.tables.ts'), 'utf8');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.ok(dict.includes(`...TRIAL_NOTICE_${lang},`), lang);
 });

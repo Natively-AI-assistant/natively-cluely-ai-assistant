@@ -11,12 +11,12 @@
 import type { TestCase, Verdict, VerificationOutcome, VerifyLanguage, RunResult, SqlSpec } from './types';
 import {
   extractCodeBlock, extractVerificationSpec, parseProblemExamples,
-  mergeTestCases, inferLanguageFromText, normalizeLanguage,
+  mergeTestCases, inferLanguageFromText, normalizeLanguage, acceptsAnyOrder,
 } from './extractTests';
 import { isLocallyRunnable, smokeCase } from './drivers';
 import { runCase as defaultRunCase, localLanguageAvailable as defaultLangAvailable, runSqlCase as defaultRunSql } from './localRunner';
 import { renderValue } from './judge';
-import type { CodingShape } from '../codingContract';
+import { stripVerificationSpec, type CodingShape } from '../codingContract';
 import { UNKNOWN_AI, aiErrorFields } from '../../services/telemetry/userRunAi.mjs';
 
 /** Injected model-correction: given a repair prompt, return the corrected full answer. */
@@ -239,23 +239,26 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
       return { verdict: emptyVerdict('runtime_unavailable', language) };
     }
 
-    // Entry: spec wins; otherwise best-effort guess from the code.
-    const entry = spec?.entry || guessEntry(codeBlock.code, language);
-    if (!entry) {
-      emit('code_verify_skipped', { reason: 'no_entry', language });
-      return { verdict: emptyVerdict('no_spec', language) };
-    }
-
     // Build the case list: problem examples (ground truth) + model cases, deduped.
     const problemCases = [
       ...parseProblemExamples(opts.question),
       ...parseProblemExamples(opts.screenText),
     ];
     const modelCases = spec?.cases ?? [];
+
+    // Entry: spec wins; otherwise best-effort guess from the code.
+    const guessed = spec?.entry ? [] : guessEntries(codeBlock.code, language, (problemCases[0] ?? modelCases[0])?.input.length);
+    const entry = spec?.entry || guessed[0];
+    if (!entry) {
+      emit('code_verify_skipped', { reason: 'no_entry', language });
+      return { verdict: emptyVerdict('no_spec', language) };
+    }
+
     let cases = mergeTestCases(problemCases, modelCases);
-    // No real cases anywhere → smoke test (run-without-crash) still catches
+    // No real cases anywhere → smoke test (the code is only loaded) still catches
     // syntax/compile errors like the ", 1" bug.
     if (cases.length === 0) cases = [smokeCase()];
+    if (acceptsAnyOrder(opts.question) || acceptsAnyOrder(opts.screenText)) cases = cases.map(c => ({ ...c, anyOrder: true }));
 
     emit('tests_extracted', { count: cases.length, problem: problemCases.length, model: modelCases.length, language });
 
@@ -269,6 +272,32 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
     if (verdict.skipped) {
       emit('code_verify_skipped', { reason: 'unverifiable', language });
       return { verdict };
+    }
+
+    // The function was a guess and gives something else: before the code is called wrong, the
+    // others get the same cases. One that gives every expected output is the one asked for,
+    // unless any helper could give it ("true", "2"): then nothing is said about the code.
+    if (!verdict.passed && cases.every((c) => c.source !== 'smoke')) {
+      for (const other of guessed.slice(1, 1 + MOST_OTHER_FUNCTIONS)) {
+        const results: RunResult[] = [];
+        for (const tc of cases) {
+          results.push(await run(language, codeBlock.code, other, tc, hints));
+          if (results[results.length - 1].status !== 'pass') break;
+        }
+        if (results.some((r) => r.status !== 'pass')) continue;
+        if (!cases.some((c) => isTelling(c.expected))) {
+          emit('code_verify_skipped', { reason: 'entry_unclear', language });
+          return { verdict: emptyVerdict('no_spec', language) };
+        }
+        verdict = { passed: true, skipped: false, language, backend: 'local', results, total: results.length, passedCount: results.length };
+        break;
+      }
+    }
+
+    // Code that only loads was not tested: no "1/1 test case passed" (2026-12-25).
+    if (verdict.passed && cases.every((c) => c.source === 'smoke')) {
+      emit('code_verify_skipped', { reason: 'no_test_cases', language });
+      return { verdict: emptyVerdict('no_spec', language) };
     }
 
     if (verdict.passed) {
@@ -317,23 +346,108 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
   }
 };
 
-// Best-effort entry guess when the model omitted the spec: first def/function/
-// public method name in the code. Returns '' when nothing is confidently found.
-const guessEntry = (code: string, language: VerifyLanguage): string => {
-  if (language === 'python') {
-    const defs = [...code.matchAll(/^\s*def\s+([A-Za-z_]\w*)\s*\(/gm)].map(m => m[1]).filter(n => n !== '__init__');
-    // Prefer a non-dunder method/function; the LAST top-levelish def is often the solver.
-    return defs.find(n => !n.startsWith('_')) || defs[0] || '';
+/**
+ * The correction that may take the place of the answer on the screen: its code
+ * passed the same cases, and every code block in it is closed. Anything else is
+ * not shown (a cut or still wrong one replaced a whole answer until 2026-12-24).
+ */
+export const correctionToShow = (outcome: VerificationOutcome): { answer: string; note: string; reVerified: true } | null => {
+  const c = outcome.corrected;
+  if (!c?.reVerifiedPassed || (c.answer.match(/```/g) ?? []).length % 2 !== 0) return null;
+  return { answer: stripVerificationSpec(c.answer), note: c.note, reVerified: true };
+};
+
+const PYTHON_FUNCTION = /^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/;
+const JS_FUNCTION = new RegExp([
+  String.raw`^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(`,
+  String.raw`^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|\($)`,
+  String.raw`^\s*(?:async\s+)?(?!(?:if|for|while|switch|catch|function|constructor)\b)([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{`,
+].join('|'));
+
+/** How many arguments the parameter list that starts behind `from` takes: [fewest, most]. */
+const parameterCount = (code: string, from: number, comment: string): [number, number] => {
+  let nesting = 0;
+  let quote = '';
+  const parts = [''];
+  for (let i = from; i < code.length; i++) {
+    const c = code[i];
+    if (quote) { if (c === quote) quote = ''; continue; }
+    if (code.startsWith(comment, i)) {
+      i = code.indexOf('\n', i);
+      if (i < 0) break;
+      continue;
+    }
+    if (c === '"' || c === "'") { quote = c; continue; }
+    if (nesting === 0 && c === ')') break;
+    if ('([{'.includes(c)) nesting++;
+    if (')]}'.includes(c)) nesting--;
+    if (nesting === 0 && c === ',') parts.push(''); else parts[parts.length - 1] += c;
   }
-  if (language === 'javascript' || language === 'typescript') {
-    const fn = code.match(/function\s+([A-Za-z_$][\w$]*)\s*\(/);
-    if (fn) return fn[1];
-    const arrow = code.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/);
-    if (arrow) return arrow[1];
-    const method = code.match(/^\s*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/m);
-    return method ? method[1] : '';
-  }
-  return '';
+  const given = parts.map((p) => p.trim()).filter((p) => p && !/^(?:self|cls|\/|\*)$/.test(p));
+  const rest = given.some((p) => /^(?:\*|\.\.\.)/.test(p));
+  const needed = given.filter((p) => !/^(?:\*|\.\.\.)/.test(p) && !p.includes('=') && !/^\w+\?/.test(p));
+  return [needed.length, rest ? Infinity : given.length];
+};
+const FOR_TRYING_OUT = /^_*(?:(?:main|demo|driver|examples?)(?:_?\d*$|_(?:code|usage|run))|(?:run_?)?tests?(?=_|$|[A-Z\d])|assert)/;
+/** Gives something back: `return x`, `yield x`, `(x) => x`. */
+const GIVES_BACK: Partial<Record<VerifyLanguage, RegExp>> = {
+  python: /(?:^|:)\s*(?:return|yield)\b[ \t]*(?!None\b)[^\s#]/m,
+  javascript: /\breturn\b[ \t]*[^;\s}]|^[^\n]*=>\s*(?!\{|\s|console\.)/,
+};
+const SHOWS = /\b(?:print|assert|raise|throw|console|stdout|logging|logger)\b/;
+
+const MOST_OTHER_FUNCTIONS = 4;
+/** An output that a helper does not give by chance: no true, null, "", [] or one digit. */
+const isTelling = (expected: unknown): boolean =>
+  typeof expected !== 'boolean' && expected !== null && (JSON.stringify(expected) ?? '').length > 2;
+
+/**
+ * The functions to call when the model named none, the likeliest first: one that
+ * no other function of the code uses. A helper written above the solver was
+ * called in its place, and right code counted as wrong (2026-12-25). Empty when
+ * the code has no function. A function's text is its own line, the decorators on
+ * it and the deeper indented lines under it.
+ *
+ * `inputs` is how many inputs the example has. A function that cannot take them
+ * is not the solver, and its calls do not make the solver a helper: `main()`, or
+ * `check(nums, target, want)`, which tries the solver out. Nor is one that only
+ * prints: `show(nums, target)`.
+ */
+const guessEntries = (code: string, language: VerifyLanguage, inputs?: number): string[] => {
+  const define = language === 'python' ? PYTHON_FUNCTION : language === 'javascript' || language === 'typescript' ? JS_FUNCTION : null;
+  if (!define) return [];
+  const comment = language === 'python' ? '#' : '//';
+  const givesBack = GIVES_BACK[language === 'python' ? 'python' : 'javascript'] as RegExp;
+  const lines = code.split('\n');
+  const depth = (line: string): number => line.search(/\S/);
+  let lineStart = 0;
+  const all = lines.flatMap((line, i) => {
+    const start = lineStart;
+    lineStart += line.length + 1;
+    const name = define.exec(line)?.slice(1).find(Boolean);
+    if (!name || name === '__init__') return [];
+    let top = i;
+    while (top > 0 && /^\s*@/.test(lines[top - 1])) top--;
+    let end = i + 1;
+    while (end < lines.length && (!lines[end].trim() || depth(lines[end]) > depth(line))) end++;
+    // The list opens behind the name; `x => …` has one parameter and no bracket.
+    const behind = line.indexOf(name) + name.length;
+    const open = line.indexOf('(', behind);
+    const arrow = line.indexOf('=>', behind);
+    const takes: [number, number] = arrow >= 0 && (open < 0 || arrow < open) ? [1, 1] : open < 0 ? [0, Infinity] : parameterCount(code, start + open + 1, comment);
+    const text = lines.slice(i, end).join('\n');
+    const triesOut = FOR_TRYING_OUT.test(name) || (SHOWS.test(text) && !givesBack.test(text));
+    return [{ name, takes, triesOut, text: lines.slice(top, end).join('\n') }];
+  });
+  const fitting = inputs === undefined ? [] : all.filter((f) => f.takes[0] <= inputs && inputs <= f.takes[1] && !f.triesOut);
+  const functions = fitting.length > 0 ? fitting : all;
+  const uses = (text: string, name: string): boolean => new RegExp(String.raw`(?<![\w$])${name.replace(/\$/g, '\\$')}(?![\w$])`).test(text);
+  const unused = functions.filter((f) => !functions.some((other) => other.name !== f.name && uses(other.text, f.name)));
+  const names = [unused, functions, all.filter((f) => !f.triesOut)].flatMap((some) => {
+    const [hidden, open] = [some.filter((f) => f.name.startsWith('_')), some.filter((f) => !f.name.startsWith('_'))];
+    return [...open, ...hidden].map((f) => f.name);
+  });
+  return [...new Set(names)];
 };
 
 // performance.now via globalThis (Node test env has it); falls back to 0 deltas

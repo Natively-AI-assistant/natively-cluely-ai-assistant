@@ -78,7 +78,7 @@ test('a slot wait that settles after stop() neither spawns an orphan nor tears d
   const cold = source.slice(source.indexOf('const generation = ++this.spawnGeneration;'), source.indexOf('console.log(`[LocalWhisperSTT] Cold-starting worker'));
   assert.match(cold, /if \(generation !== this\.spawnGeneration \|\| !this\.isActive\) return;/, 'stale rejection must be swallowed');
   assert.match(cold, /slotRelease\(\);\n            return;/, 'a slot arriving after stop() must be handed straight back');
-  assert.match(cold, /throw markLocalSttUnavailable\(err\);/);
+  assert.match(cold, /throw markLocalSttUnavailable\(err, 'no_free_slot'\);/);
 });
 
 test('finalize reports whether a final is now in flight', () => {

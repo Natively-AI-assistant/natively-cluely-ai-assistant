@@ -276,7 +276,7 @@ describe('Notion', () => {
 
 describe('export files on both systems', () => {
     test('file stem: reserved characters, hidden dot, trailing dot, Windows device names, date appended', () => {
-        assert.equal(files.notesFileStem('Q4: plan/review?', '2026-10-14T15:00:00Z'), 'Q4 plan review 2026-10-14');
+        assert.equal(files.notesFileStem('Q4: plan/review?', new Date(2026, 9, 14, 23, 30).toISOString()), 'Q4 plan review 2026-10-14');
         assert.equal(files.notesFileStem('.hidden.', '2026-10-14'), 'hidden 2026-10-14');
         assert.equal(files.notesFileStem('CON', ''), 'Notes CON');
         assert.equal(files.notesFileStem('', undefined), 'Meeting notes');

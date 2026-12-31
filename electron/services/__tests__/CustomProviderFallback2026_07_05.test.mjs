@@ -235,7 +235,7 @@ test('setDeepseekApiKey(newKey) clears both breaker flags (new-key branch)', () 
 
 test('pickConfiguredCustomProviderForFallback is gated by isLocalOnlyMode (CRIT-NEW-1 regression)', () => {
   // The senior review caught that rung #6 in _streamChatInner and the race
-  // rung in installConfiguredCustomForRace would both fire a saved OpenRouter-
+  // rung in addConfiguredCustomRung would both fire a saved OpenRouter-
   // style custom even when the user explicitly opted into local-only mode.
   // The guards (added in this round) sit in BOTH call sites; this test verifies
   // the user-facing behavior contract: when isLocalOnlyMode=true, the configured

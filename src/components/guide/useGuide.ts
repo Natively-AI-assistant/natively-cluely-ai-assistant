@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GuideEvent, GuideState } from '../../lib/onboarding/firstRunGuide.mjs';
 import { GUIDE_DONE_HOLD_MS, guideStopLockLeft } from '../../lib/onboarding/firstRunGuide.mjs';
-import { useT } from '../../i18n';
+import { useT } from '../../i18n.context';
 import { guideKeys } from '../../lib/onboarding/guideKeys.mjs';
 import { isMac, isWindows } from '../../utils/platformUtils';
 

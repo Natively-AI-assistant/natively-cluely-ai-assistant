@@ -62,10 +62,10 @@ process.env.NATIVELY_ONNX_MAX_CONCURRENT_SESSIONS = '99';
 // ---------------------------------------------------------------------------
 
 describe('worker isolation — source guards', () => {
-  test('LocalEmbeddingProvider delegates to worker_threads.Worker (no direct pipeline() call)', () => {
+  test('LocalEmbeddingProvider delegates to a worker (no direct pipeline() call)', () => {
     const src = read('electron/rag/providers/LocalEmbeddingProvider.ts');
-    assert.match(src, /import\s*\{\s*Worker\s*\}\s*from\s*'worker_threads'/, 'must import Worker');
-    assert.match(src, /new Worker\(/, 'must construct a Worker instance');
+    // Its own process since 2026-12-29, a worker thread where that does not start.
+    assert.match(src, /spawnModelWorker\(this\.getWorkerPath\(\)/, 'must start a model worker');
     assert.doesNotMatch(src, /await pipeline\(/, 'must NOT call pipeline() directly on the main thread');
     assert.doesNotMatch(
       src,
@@ -87,10 +87,9 @@ describe('worker isolation — source guards', () => {
     assert.match(src, /session_options:\s*getBoundedOnnxSessionOptions\(\)/);
   });
 
-  test('LocalReranker delegates to worker_threads.Worker (no direct AutoModel/AutoTokenizer calls)', () => {
+  test('LocalReranker delegates to a worker (no direct AutoModel/AutoTokenizer calls)', () => {
     const src = read('electron/rag/LocalReranker.ts');
-    assert.match(src, /import\s*\{\s*Worker\s*\}\s*from\s*'worker_threads'/, 'must import Worker');
-    assert.match(src, /new Worker\(/, 'must construct a Worker instance');
+    assert.match(src, /spawnModelWorker\(this\.getWorkerPath\(\)/, 'must start a model worker');
     assert.doesNotMatch(
       src,
       /AutoModelForSequenceClassification\.from_pretrained/,

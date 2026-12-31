@@ -200,6 +200,8 @@ export function recipeUserPrompt(params: { recipe: NoteRecipe; extra?: string; c
 
 /** Live transcript lines up to which a live recipe reads the whole meeting so far (about 60k characters). */
 const LIVE_RECIPE_MAX_CHARS = 60000;
+/** What was typed: of more than this the newest is kept, as of the transcript. Only the first 8,000 characters were read, so the last notes of a long meeting were missing (2026-12-26). */
+const LIVE_NOTES_MAX_CHARS = 20000;
 
 /**
  * A live meeting for a recipe: what the user typed in the notepad, then the
@@ -212,5 +214,5 @@ export function liveRecipeContext(lines: Array<{ speaker: string; text: string }
     let transcript = said.join('\n');
     if (transcript.length > LIVE_RECIPE_MAX_CHARS) transcript = `(earlier part left out)\n${transcript.slice(-LIVE_RECIPE_MAX_CHARS)}`;
     const typed = notes.trim();
-    return `${typed ? `MY NOTES (typed during the meeting):\n${typed.slice(0, 8000)}\n\n` : ''}TRANSCRIPT SO FAR (ME is the user; THEM is everyone else):\n${transcript}`;
+    return `${typed ? `MY NOTES (typed during the meeting):\n${typed.length > LIVE_NOTES_MAX_CHARS ? `(earlier part left out)\n${typed.slice(-LIVE_NOTES_MAX_CHARS)}` : typed}\n\n` : ''}TRANSCRIPT SO FAR (ME is the user; THEM is everyone else):\n${transcript}`;
 }

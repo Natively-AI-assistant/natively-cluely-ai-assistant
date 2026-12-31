@@ -38,9 +38,10 @@
 
 import path from 'path';
 import fs from 'fs';
-import { Worker } from 'worker_threads';
+import type { Worker } from 'worker_threads';
+import { ModelRest, SEARCH_WORKER, spawnModelWorker } from '../utils/modelWorkerHost';
 import { resolveRagWorker } from './resolveRagWorker';
-import { retireOnnxWorkerAndWait, trackOnnxWorker } from '../utils/onnxWorkerShutdown';
+import { MAX_WORKER_DEATHS_IN_A_ROW, retireOnnxWorkerAndWait, trackOnnxWorker } from '../utils/onnxWorkerShutdown';
 import { app } from 'electron';
 import {
     acquireOnnxSlot,
@@ -53,6 +54,8 @@ import {
     isSentinelWithinTtl,
     writeLoadSentinel as writeOnnxLoadSentinel,
 } from '../utils/onnxLoadSentinel';
+import { describeLocalModel } from '../utils/onnxWorkerShutdown';
+import { rerankModelAbout } from './searchModelAbout';
 
 export interface RerankResult {
     /** Index into the input passages array. */
@@ -135,12 +138,26 @@ class LocalRerankerImpl {
     private pendingRequests = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void; timer: ReturnType<typeof setTimeout> }>();
     private loadingPromise: Promise<void> | null = null;
     private loadFailed = false;
+    /** Deaths of a worker whose model was ready, since the last result. */
+    private deathsInARow = 0;
     private loaded = false;
     // Release function for the shared ONNX slot acquired in ensureLoaded().
     // Wired into worker error/exit handlers so the slot frees when the worker
     // dies — the gate is the structural fix for the multi-ONNX BFCArena crash
     // (2026-07-06) and must release promptly or it deadlocks other consumers.
     private slotRelease: (() => void) | null = null;
+    /** Ends the process when nobody asks. The model then still counts as loaded and keeps its slot: the next question has it back. */
+    private readonly rest = new ModelRest({
+        worker: () => (this.loaded ? this.worker : null),
+        busy: () => this.pendingRequests.size > 0,
+        end: (worker: Worker) => {
+            console.log('[LocalReranker] Not used for a while: the reranker leaves the memory until the next question.');
+            this.worker = null;
+            this.loaded = false;
+            void retireOnnxWorkerAndWait(worker, WORKER_EXIT_WAIT_MS);
+        },
+        wake: () => { void this.prewarm(); },
+    });
     private readonly modelId: string;
     private readonly modelPath: string;
     private readonly dtype: string;
@@ -267,7 +284,12 @@ class LocalRerankerImpl {
             // consume. Closes the cross-launch crashloop the previous version
             // shared with the Whisper bug.
             writeOnnxLoadSentinel('reranker', this.modelId);
-            this.worker = trackOnnxWorker(new Worker(this.getWorkerPath()), 'rerank');
+            const spawned = trackOnnxWorker(spawnModelWorker(this.getWorkerPath(), SEARCH_WORKER), 'rerank');
+            this.worker = spawned;
+            describeLocalModel(this.worker, rerankModelAbout(this.modelId, this.dtype));
+
+            // An error is followed by the exit: one death, counted once.
+            let errored = false;
 
             this.worker.on('message', (msg: { type: string; requestId: number; scores?: number[]; error?: string }) => {
                 const pending = this.pendingRequests.get(msg.requestId);
@@ -282,49 +304,40 @@ class LocalRerankerImpl {
                     clearOnnxLoadSentinel('reranker', this.modelId);
                     pending.resolve(msg);
                 } else {
+                    if (msg.type === 'result') this.deathsInARow = 0;
                     pending.resolve(msg);
                 }
             });
 
             this.worker.on('error', (err) => {
+                if (this.worker !== spawned && (this.worker || this.rest.resting)) return;
                 console.warn('[LocalReranker] Worker error (rerank disabled until retry):', err);
+                errored = true;
+                this.noteWorkerDeath();
                 this.loaded = false;
                 this.loadingPromise = null;
-                // 2026-07-08 latch fix: loadFailed was declared + read but
-                // NEVER assigned true, so every worker death mid-load let
-                // isAvailable() spin up a fresh worker against the same broken
-                // asset. Mirror LocalEmbeddingProvider's
-                // latchNonRecoverableLoadError: only latch when we never
-                // reached `loaded` (a runtime error after loaded=true is
-                // NOT a load failure, just a transient hiccup). Idempotent.
-                if (!this.loaded && !this.loadFailed) {
-                    this.loadFailed = true;
-                }
                 // Free the ONNX gate slot so other consumers can proceed.
-                if (this.slotRelease) { this.slotRelease(); this.slotRelease = null; }
+                if (this.slotRelease && !this.rest.resting) { this.slotRelease(); this.slotRelease = null; } // else see ensureLoaded
                 this.rejectAllPending(err);
             });
 
             this.worker.on('exit', (code) => {
+                // One that was ended unused: its place is kept, and a new one may be running by now.
+                if (this.worker !== spawned && (this.worker || this.rest.resting)) return;
                 if (code !== 0) {
                     console.warn(`[LocalReranker] Worker exited with code ${code}`);
                 }
                 // Clear on clean exit; non-zero exit keeps the sentinel so
                 // the next launch knows the previous attempt died hard.
                 if (code === 0) clearOnnxLoadSentinel('reranker', this.modelId);
-                // Same dead-latch fix as the `error` handler above — if we
-                // died before `loaded`, latch `loadFailed` so the next call
-                // doesn't re-spawn against the same broken asset.
-                if (!this.loaded && code !== 0 && !this.loadFailed) {
-                    this.loadFailed = true;
-                }
+                if (code !== 0 && !errored) this.noteWorkerDeath();
                 this.worker = null;
                 this.loaded = false;
                 this.loadingPromise = null;
                 // Free the ONNX gate slot on worker exit (any non-zero exit
                 // means the worker's session is gone; zero exits also shouldn't
                 // hold a slot indefinitely).
-                if (this.slotRelease) { this.slotRelease(); this.slotRelease = null; }
+                if (this.slotRelease && !this.rest.resting) { this.slotRelease(); this.slotRelease = null; } // else see ensureLoaded
                 this.rejectAllPending(new Error(`Worker exited with code ${code}`));
             });
 
@@ -344,6 +357,17 @@ class LocalRerankerImpl {
             this.worker.unref?.();
         }
         return this.worker;
+    }
+
+    /**
+     * The worker died by itself. Before the model was ever ready that is a broken file: no further worker is started
+     * for it. After that, also on its way back from a rest, it says nothing about the model, and the next request starts a new one, unless that has
+     * now happened three times in a row without a result between. (Asked after `loaded` was cleared, every
+     * death counted as a failed load: one error switched the reranker off until a restart, 2026-12-25.)
+     */
+    private noteWorkerDeath(): void {
+        this.deathsInARow += 1;
+        if ((!this.loaded && !this.rest.resting) || this.deathsInARow >= MAX_WORKER_DEATHS_IN_A_ROW) this.loadFailed = true;
     }
 
     private rejectAllPending(err: Error): void {
@@ -423,7 +447,7 @@ class LocalRerankerImpl {
      * download. This is the read-only question.
      */
     isLoaded(): boolean {
-        return this.loaded;
+        return this.loaded || this.rest.resting;
     }
 
     async isAvailable(): Promise<boolean> {
@@ -450,7 +474,7 @@ class LocalRerankerImpl {
         // `loadFailed = true` on a gate refusal (that's reserved for actual
         // load errors); a later, less-pressured moment can retry.
         const memory = checkMemoryForOnnxSession();
-        if (!memory.ok) {
+        if (!memory.ok && !this.rest.resting) {
             throw new Error(
                 `insufficient available memory (${describeModelMemoryShortfall(memory)}, measured by ${memory.source}) — skipping reranker load`,
             );
@@ -463,7 +487,7 @@ class LocalRerankerImpl {
         // holds for concurrent callers — see LocalEmbeddingProvider.ensureLoaded
         // (2026-09-07) for the leaked-slot failure this prevents.
         this.loadingPromise = (async () => {
-            const releaseSlot = await acquireOnnxSlot('normal');
+            const releaseSlot = this.slotRelease ?? await acquireOnnxSlot('normal');
             try {
                 await this.postToWorker({ type: 'init', ...this.workerConfig() }, WORKER_INIT_TIMEOUT_MS);
                 this.loaded = true;
@@ -471,8 +495,18 @@ class LocalRerankerImpl {
                 // call it. If we never set it (e.g. error before loaded=true),
                 // release here instead.
                 this.slotRelease = releaseSlot;
+                this.rest.used();
             } catch (e) {
-                releaseSlot();
+                if (this.rest.failed(this.loadFailed)) {
+                    // On its way back: its place is kept, and the next question starts a new process.
+                    this.slotRelease = releaseSlot;
+                    const left = this.worker;
+                    this.worker = null;
+                    if (left) void retireOnnxWorkerAndWait(left, WORKER_EXIT_WAIT_MS);
+                } else {
+                    this.slotRelease = null;
+                    releaseSlot();
+                }
                 throw e;
             }
         })();
@@ -506,6 +540,7 @@ class LocalRerankerImpl {
         try {
             if (!(await this.isAvailable())) return null;
 
+            this.rest.used();
             const result = await this.postToWorker<{ scores?: number[] }>(
                 { type: 'rerank', query, passages, ...this.workerConfig() },
                 WORKER_RERANK_TIMEOUT_MS,
@@ -536,8 +571,10 @@ class LocalRerankerImpl {
     dispose(reason = 'disposed'): void {
         const worker = this.worker;
         this.worker = null;
+        this.rest.stop();
         this.loadingPromise = null;
         this.loadFailed = false;
+        this.deathsInARow = 0;
         this.loaded = false;
 
         // An INTENTIONAL teardown is not a crash — clear the sentinel here
@@ -651,6 +688,7 @@ class LocalRerankerImpl {
      */
     public clearLoadFailed(): void {
         this.loadFailed = false;
+        this.deathsInARow = 0;
     }
 }
 

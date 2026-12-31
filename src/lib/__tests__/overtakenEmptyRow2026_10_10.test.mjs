@@ -68,8 +68,8 @@ describe('a quick action overtaken before its first word', () => {
 });
 
 describe('the overlay uses it when the action it belongs to has been overtaken', () => {
-  const at = src.indexOf('const discardEmptyPlaceholder = useCallback((intent: string) => {');
-  const body = src.slice(at, src.indexOf('}, []);', at));
+  const at = src.indexOf('const discardEmptyPlaceholder = useCallback((intent: string, rowId?: string) => {');
+  const body = src.slice(at, src.indexOf('}, [', at));
 
   test('overtaken: the closed empty row goes', () => {
     assert.ok(at > 0, 'located discardEmptyPlaceholder');

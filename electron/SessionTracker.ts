@@ -3,6 +3,7 @@
 // Extracted from IntelligenceManager to decouple state management from LLM orchestration.
 
 import { RecapLLM } from './llm';
+import { isProviderTransportError } from './llm/answerPolish';
 import { isVerboseLogging } from './verboseLog';
 import { makeUsagePreviews } from './services/meeting/usagePreviews';
 import type { AttemptId, TurnIdentity } from './llm/turnIdentity';
@@ -196,6 +197,8 @@ export class SessionTracker {
         callParticipantCount?: number;
         /** What others shared on screen, described (services/meeting/ScreenShareContext.ts). */
         sharedScreens?: import('./services/meeting/ScreenShareContext').SharedScreenEntry[];
+        /** Pictures attached to the notes, described (ipcHandlers 'live-notes:attach-image'). */
+        attachedImages?: Array<{ name?: string; description: string; at: number }>;
     } | null = null;
 
     // Full Session Tracking: every segment of the session, oldest first. The
@@ -478,6 +481,7 @@ export class SessionTracker {
         this.statementHoldsProblem = false;
         this.statementsAfterProblem = [];
         this.lastAssistantMessage = null;
+        this.lastAssistantMessageBySurface = {};
         this.assistantResponseHistory = [];
         this.lastInterimInterviewer = null;
         this.contextEpoch++;
@@ -587,6 +591,8 @@ export class SessionTracker {
     insertRecoveredTranscript(segment: TranscriptSegment): boolean {
         const text = (segment.text || '').trim();
         if (!text || !segment.final) return false;
+        // The line that was on screen when its connection was lost: Stop must not save it a second time.
+        if (segment.speaker === 'interviewer' && this.lastInterimInterviewer?.text.trim() === text) this.lastInterimInterviewer = null;
         // Into the whole transcript, at the time it was said. A line from
         // before a reset made during the meeting stays out of the assistant's
         // view; one inside an already recapped block is not recapped again.
@@ -699,6 +705,14 @@ export class SessionTracker {
 
         if (isCannedFallbackPhrase(cleanText)) {
             console.warn(`[SessionTracker] Ignored fallback message`);
+            return false;
+        }
+
+        // The provider failed and the user was shown why. That is no answer: kept
+        // as one, the next prompt read "Error: Custom Provider returned HTTP 503"
+        // as what the assistant had said. One chokepoint, as for the gist above.
+        if (isProviderTransportError(cleanText)) {
+            console.warn(`[SessionTracker] Ignored a provider failure message`);
             return false;
         }
 
@@ -1173,6 +1187,7 @@ export class SessionTracker {
             const answer = typeof entry.answer === 'string' ? entry.answer.trim() : '';
             if (!question || !answer) continue;
             if (question === 'Clarify Question' || question === 'Recap Meeting') continue;
+            if (isProviderTransportError(answer)) continue; // usage, but not an answer to go on from
 
             return { question, answer, timestamp: entry.timestamp };
         }
@@ -1409,6 +1424,7 @@ export class SessionTracker {
         this.recapCursor = this.assistantViewStart;
         this.recapFailedAt = 0;
         this.lastAssistantMessage = null;
+        this.lastAssistantMessageBySurface = {};
         this.assistantResponseHistory = [];
         this.lastInterimInterviewer = null;
         this.detectedCodingQuestion = null;
