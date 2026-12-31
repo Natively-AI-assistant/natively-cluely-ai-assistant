@@ -367,6 +367,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
         ? { transcriptQuestion: question }
         : { manualQuestion: question }),
       questionHeard: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app',
+      speech: input.conversationSummary,
       questionConfidence: input.questionConfidence,
       userAnswerPolicy,
       isFollowUp: input.isFollowUp,

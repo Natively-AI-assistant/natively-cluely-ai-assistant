@@ -171,28 +171,44 @@ export function spokenAnswers(conversation: string | undefined): string[] {
   return readSpokenAnswers(conversation).said;
 }
 
+type SpeechLine = { who: string; text: string };
+const speechLines = (conversation: string): SpeechLine[] => conversation.split('\n').flatMap((line) => { const m = SPEECH_RE.exec(line); return m ? [{ who: m[1], text: m[2].trim() }] : []; });
+/** What the user said between this question and the next thing the other side asked or told them. */
+function saidTo(speech: readonly SpeechLine[], question: string): string {
+  const q = norm(question);
+  let at = -1;
+  if (q) speech.forEach((s, i) => { if (s.who !== 'ME' && (norm(s.text) === q || (q.length >= 12 && norm(s.text).endsWith(q)))) at = i; });
+  if (at < 0) return '';
+  const mine: string[] = [];
+  for (const s of speech.slice(at + 1)) {
+    if (s.who === 'ME') { mine.push(s.text); continue; }
+    // "Okay.", "I see." in the middle of the user's answer does not end it.
+    if (s.text.includes('?') || norm(s.text).split(' ').length > 3) break;
+  }
+  return mine.join(' ').trim();
+}
+/** Nothing said yet ("well, let me see"), or only what was suggested. */
+const saysNothingNew = (said: string, suggestion: string): { nothing: boolean; same: boolean } => {
+  const spoken = norm(said).split(' ').filter(Boolean);
+  const suggested = new Set(norm(suggestion).split(' '));
+  return { nothing: !spoken.length || spoken.every((w) => FILLER_WORDS.has(w)), same: spoken.filter((w) => suggested.has(w)).length / Math.max(1, spoken.length) >= 0.7 };
+};
+
+/** The user's own answer to `question` when it was not what the app had suggested, cut to `max` characters; else ''. */
+export function answeredAloud(conversation: string | undefined, question: string | undefined, suggestion: string, max: number): string {
+  if (!conversation || !question || process.env.NATIVELY_SPOKEN_ANSWERS === '0') return '';
+  const said = saidTo(speechLines(conversation), question);
+  const { nothing, same } = saysNothingNew(said, suggestion);
+  return nothing || same ? '' : said.length > max ? `${said.slice(0, max).trimEnd()}...` : said;
+}
+
 function readSpokenAnswers(conversation: string | undefined): { text: string | undefined; said: string[] } {
   const all: string[] = [];
   const unchanged = { text: conversation, said: all };
   if (!conversation || process.env.NATIVELY_SPOKEN_ANSWERS === '0') return unchanged;
   if (!/^Assistant:/m.test(conversation) || !/^\[ME\]:/m.test(conversation)) return unchanged;
   const lines = conversation.split('\n');
-  const speech: Array<{ who: string; text: string }> = [];
-  for (const line of lines) { const m = SPEECH_RE.exec(line); if (m) speech.push({ who: m[1], text: m[2].trim() }); }
-  /** What the user said between this question and the next thing the other side asked or told them. */
-  const saidTo = (question: string): string => {
-    const q = norm(question);
-    let at = -1;
-    if (q) speech.forEach((s, i) => { if (s.who !== 'ME' && (norm(s.text) === q || (q.length >= 12 && norm(s.text).endsWith(q)))) at = i; });
-    if (at < 0) return '';
-    const mine: string[] = [];
-    for (const s of speech.slice(at + 1)) {
-      if (s.who === 'ME') { mine.push(s.text); continue; }
-      // "Okay.", "I see." in the middle of the user's answer does not end it.
-      if (s.text.includes('?') || norm(s.text).split(' ').length > 3) break;
-    }
-    return mine.join(' ').trim();
-  };
+  const speech = speechLines(conversation);
   const out: string[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     out.push(lines[i]);
@@ -202,12 +218,10 @@ function readSpokenAnswers(conversation: string | undefined): { text: string | u
     while (end < lines.length && !BLOCK_START_RE.test(lines[end])) end += 1;
     const block = lines.slice(i + 1, end);
     i = end - 1;
-    const said = saidTo(heard[1]);
-    const spoken = norm(said).split(' ').filter(Boolean);
-    const suggested = new Set(norm(block.join(' ')).split(' '));
+    const said = saidTo(speech, heard[1]);
+    const { nothing, same } = saysNothingNew(said, block.join(' '));
     const options = /^Assistant:\s*\*\*[^*\n]{2,120}:\*\*/.test(block[0]) && block.slice(1).some((l) => /^\s*\*\*[^*\n]{2,120}:\*\*/.test(l));
-    const same = spoken.filter((w) => suggested.has(w)).length / Math.max(1, spoken.length) >= 0.7;
-    if (!spoken.length || spoken.every((w) => FILLER_WORDS.has(w)) || (same && !options)) { out.push(...block); continue; }
+    if (nothing || (same && !options)) { out.push(...block); continue; }
     let tail = block.length;
     while (tail > 1 && !block[tail - 1].trim()) tail -= 1;
     const quote = said.length > SPOKEN_MAX_CHARS ? `${said.slice(0, SPOKEN_MAX_CHARS).trimEnd()}...` : said;
