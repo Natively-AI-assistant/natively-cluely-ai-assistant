@@ -209,16 +209,17 @@ function speakers({ platform = 'darwin', picked = 'headset-uid', bound = picked,
     async destroy() { this.destroyed = true; }
     getBoundOutputId() { return this.bound; }
   }
-  const rig = { made, outputs: [...outputs], defaultOut: 'speakers-uid', lists: 0, told: 0 };
+  const rig = { made, outputs: [...outputs], defaultOut: 'speakers-uid', lists: 0, told: 0, slow: null };
   const app = appState(['startDefaultOutputWatcher', 'noteWhereItPlays', 'pickedOutputIsGone', 'handleDefaultOutputChanged'], {
     console: quiet, SystemAudioCapture: Capture, process: { platform }, isOutputDeviceGone,
     loadNativeModule: () => ({ getDefaultOutputDeviceId: () => rig.defaultOut }),
-    AudioDevices: { getOutputDevices: () => { rig.lists++; return rig.outputs.map((id) => ({ id, name: id })); } },
+    // No getOutputDevices here: that one asks the devices on the main thread.
+    AudioDevices: { list: async (kind) => { assert.equal(kind, 'output'); rig.lists++; const now = rig.outputs.map((id) => ({ id, name: id })); await rig.slow; return now; } },
     systemAudioForceSck: () => false,
     resolveMacSystemAudioCapability: async () => ({ effectiveDenied: false }),
     formatPermissionMessage: String, permissionTitleKey: String,
   }, {
-    isMeetingActive: true, _meetingGeneration: 1, _isQuitting: false, _defaultOutputWatcherInterval: null, _pickedOutputMissing: 0,
+    isMeetingActive: true, _meetingGeneration: 1, _isQuitting: false, _defaultOutputWatcherInterval: null, _pickedOutputMissing: 0, _pickedOutputLookRunning: false,
     _defaultOutputSwitchInProgress: false, _systemAudioRecoveryInProgress: false, _routeChangeRebuildFailures: 0,
     _lastRequestedOutputDeviceId: picked,
     meetingAudio: { deviceChanged() {} }, broadcastDeviceSelection() {}, wireSystemCapture() {},
@@ -249,11 +250,13 @@ describe('a picked output device', () => {
     assert.equal(rig.told, 2);
   });
 
-  test('that is missing for one look only (Bluetooth changing its mode) is kept', async () => {
+  test('that is missing for one look only (Bluetooth changing its mode) is kept, also the second time', async () => {
     const rig = speakers();
     await pass(3);
-    rig.outputs = ['speakers-uid']; await pass(2); rig.outputs = ['headset-uid', 'speakers-uid'];
-    await pass(20);
+    for (let i = 0; i < 2; i++) {
+      rig.outputs = ['speakers-uid']; await pass(2); rig.outputs = ['headset-uid', 'speakers-uid'];
+      await pass(22); // 3 s after a look again
+    }
     assert.equal(rig.made.length, 1);
   });
 
@@ -273,6 +276,37 @@ describe('a picked output device', () => {
     }
     assert.equal(speakers({ platform: 'win32' }).lists, 0);
   });
+
+  test('on a sound system that is slow to answer: one look at a time, and it still lets go', async () => {
+    const rig = speakers();
+    let answer; rig.slow = new Promise((r) => { answer = r; });
+    await pass(20);
+    assert.equal(rig.lists, 1, 'no second question while the first is open');
+    answer(); rig.slow = null; rig.outputs = ['speakers-uid'];
+    await pass(10);
+    assert.equal(rig.app.systemAudioCapture.bound, 'speakers-uid');
+  });
+
+  for (const [what, change] of [
+    ['another device was picked', (app) => { app._lastRequestedOutputDeviceId = 'usb-uid'; }],
+    ['the meeting has ended', (app) => { clearInterval(app._defaultOutputWatcherInterval); app._defaultOutputWatcherInterval = null; }],
+    ['the capture was replaced', (app) => { app.systemAudioCapture = { getBoundOutputId: () => 'headset-uid', destroy: async () => {} }; }],
+  ]) {
+    test(`an answer that comes after ${what} changes nothing`, async () => {
+      const rig = speakers({ outputs: ['speakers-uid'] });
+      await pass(5); // missing once
+      let answer; rig.slow = new Promise((r) => { answer = r; });
+      await pass(4); // the second look is open
+      assert.equal(rig.lists, 2);
+      change(rig.app);
+      const { systemAudioCapture: capture, _lastRequestedOutputDeviceId: picked } = rig.app;
+      answer(); await settle();
+      assert.equal(rig.app.systemAudioCapture, capture);
+      assert.equal(rig.app._lastRequestedOutputDeviceId, picked);
+      assert.equal(rig.made.length, 1);
+      assert.equal(rig.told, 0);
+    });
+  }
 
   test('ScreenCaptureKit is not a device: on a tap while the displays sleep, it stays what was asked for', async () => {
     const rig = speakers({ picked: 'sck', bound: 'speakers-uid' });

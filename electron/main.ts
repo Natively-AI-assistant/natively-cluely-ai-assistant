@@ -7647,7 +7647,7 @@ export class AppState {
     this._playsOnId = this._lastObservedDefaultOutputId ?? '';
     console.log(`[DefaultOutputWatcher] Started. Initial default output: ${this._lastObservedDefaultOutputId || '(none)'}`);
 
-    this._defaultOutputWatcherInterval = setInterval(() => {
+    this._defaultOutputWatcherInterval = setInterval(async () => {
       if (this._isQuitting) return;
       if (!this.isMeetingActive) return;
       this.noteWhereItPlays(NativeModule);
@@ -7662,8 +7662,9 @@ export class AppState {
       // Only watch when we're on the default route. If the user explicitly
       // picked an output device, respect that choice, as long as it is there.
       if (this._lastRequestedOutputDeviceId) {
-        const boundId = this.systemAudioCapture.getBoundOutputId();
-        if (!this.pickedOutputIsGone(this._lastRequestedOutputDeviceId, boundId)) return;
+        const capture = this.systemAudioCapture;
+        const boundId = capture.getBoundOutputId();
+        if (!await this.pickedOutputIsGone(this._lastRequestedOutputDeviceId, boundId) || this.systemAudioCapture !== capture) return;
         console.warn('[DefaultOutputWatcher] The picked output device is gone. Following the default output.');
         this.sttGap.outputChanged();
         this._lastRequestedOutputDeviceId = undefined;
@@ -7715,12 +7716,19 @@ export class AppState {
    * 'sck' names the way of capturing, not a device. While every display sleeps it
    * runs on a tap, and the re-probe below brings it back only while it is asked for.
    * Missing twice: a Bluetooth device can vanish for a moment when it changes mode.
+   * Listed on the worker thread: a device that is slow to answer would hold the app
+   * at every look. One look at a time, and an answer that comes after the meeting or
+   * the pick has changed counts for nothing.
    */
   private _pickedOutputMissing = 0;
-  private pickedOutputIsGone(pickedId: string, boundId: string): boolean {
-    if (process.platform !== 'darwin' || !boundId || pickedId === 'sck') return false;
-    const missing = isOutputDeviceGone(pickedId, AudioDevices.getOutputDevices());
-    this._pickedOutputMissing = missing ? this._pickedOutputMissing + 1 : 0;
+  private _pickedOutputLookRunning = false;
+  private async pickedOutputIsGone(pickedId: string, boundId: string): Promise<boolean> {
+    if (process.platform !== 'darwin' || !boundId || pickedId === 'sck' || this._pickedOutputLookRunning) return false;
+    const watcher = this._defaultOutputWatcherInterval;
+    this._pickedOutputLookRunning = true;
+    const outputs = await AudioDevices.list('output').finally(() => { this._pickedOutputLookRunning = false; });
+    if (this._defaultOutputWatcherInterval !== watcher || this._lastRequestedOutputDeviceId !== pickedId) return false;
+    this._pickedOutputMissing = isOutputDeviceGone(pickedId, outputs) ? this._pickedOutputMissing + 1 : 0;
     return this._pickedOutputMissing > 1;
   }
 
