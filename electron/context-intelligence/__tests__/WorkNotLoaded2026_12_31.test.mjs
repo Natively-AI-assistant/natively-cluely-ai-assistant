@@ -38,12 +38,13 @@ const BOTH = ['looking-for-work', 'technical-interview'];
 
 describe('nothing about the user\'s work is loaded', () => {
   for (const mode of BOTH) {
-    for (const q of ['Have you used Redis?', 'Do you know Docker?', 'Are you comfortable with React?', 'What is your experience with Python?', 'How long have you worked with Java?', 'Have you ever led a team?', 'Any gRPC experience?', 'What do you use Redis for?']) {
+    for (const q of ['Have you used Redis?', 'Do you know Docker?', 'Are you comfortable with React?', 'What is your experience with Python?', 'How long have you worked with Java?', 'Have you ever led a team?', 'Any gRPC experience?', 'What do you use Redis for?', 'How deep is your Kubernetes experience?', 'How good is your knowledge of SQL?', 'How strong are your React skills?']) {
       test(`${mode}: ${q}`, () => {
         const u = compose(q, { mode });
         assert.match(u, DONE);
         assert.doesNotMatch(u, OLD, 'one instruction, not two');
-        assert.doesNotMatch(u, /job posting above/i, 'no posting is loaded');
+        assert.doesNotMatch(u, /It asks about the user's own side/, 'the general note says other things about the same question');
+        assert.doesNotMatch(u, /Only if this question asks for something only the user knows/);
       });
     }
     for (const q of ['Tell me about a project you are proud of.', 'What did you build in your last role?', 'What was the hardest bug you ever fixed?', 'Give me an example of a conflict you solved.', 'How did you make the export faster?', 'Walk me through your last project.', 'How did you find it?', 'How did you track the bug down?', 'What did you notice first?']) {
@@ -69,8 +70,14 @@ describe('only a job posting is loaded', () => {
     test(`${mode}: the posting is the employer's, not the user's record`, () => {
       const u = compose('Have you used Redis?', { mode, evidence: [file('job-posting', 'JOB_DESCRIPTION', POSTING)] });
       assert.match(u, DONE);
-      assert.match(u, /The job posting above says what the employer wants, never what the user has done/);
       assert.doesNotMatch(u, /full record for this/);
+      assert.doesNotMatch(u, /5 years with Terraform/, 'nothing to borrow a past from');
+    });
+    test(`${mode}: no question about their work carries the posting, every other one does`, () => {
+      const evidence = [file('job-posting', 'JOB_DESCRIPTION', POSTING)];
+      for (const q of ['Which databases have you worked with?', 'Tell me about a project you are proud of.', 'Can you use Terraform?']) assert.doesNotMatch(compose(q, { mode, evidence }), /5 years with Terraform/, q);
+      for (const q of ['What do you know about this role?', 'Why do you want this job?', 'Can you start on Monday?', 'What is Terraform used for?']) assert.match(compose(q, { mode, evidence }), /5 years with Terraform/, q);
+      assert.equal(compose('Have you used Redis?', { mode, evidence }), compose('Have you used Redis?', { mode }), 'the same request as with nothing loaded');
     });
     test(`${mode}: a posting filed as an ordinary file, known by its name`, () => {
       assert.match(compose('Have you used Redis?', { mode, evidence: [file('job-description', 'REFERENCE_FILE', POSTING)] }), DONE);
@@ -104,7 +111,7 @@ describe('something about the user is there: nothing changes', () => {
 describe('other questions are left alone', () => {
   const same = (q, opts) => test(`${opts.mode ?? 'technical-interview'}: ${q}`, () => assert.doesNotMatch(compose(q, opts), ANY));
   for (const mode of BOTH) {
-    for (const q of ['What is Terraform used for?', 'How would you scale a slow database?', 'Tell me about yourself.', 'Walk me through your background.', 'Why did you leave your last job?', 'What are your salary expectations?', 'How have you been?', 'How did you find us?', 'How did you find out about this job?', 'How did you find the office?', 'How did you hear about us?', 'What did you do at the weekend?', 'Do you know Maria from the platform team?', 'Can you tell me what Redis is?', 'Can you explain how Kafka works?', 'Can you start on Monday?', 'Are you comfortable with relocating?']) same(q, { mode });
+    for (const q of ['What is Terraform used for?', 'How would you scale a slow database?', 'Tell me about yourself.', 'Walk me through your background.', 'Why did you leave your last job?', 'What are your salary expectations?', 'How have you been?', 'What are your salary and experience expectations?', 'Tell me about your work experience.', 'How did you find us?', 'How did you find out about this job?', 'How did you find the office?', 'How did you hear about us?', 'What did you do at the weekend?', 'Do you know Maria from the platform team?', 'Can you tell me what Redis is?', 'Can you explain how Kafka works?', 'Can you start on Monday?', 'Are you comfortable with relocating?']) same(q, { mode });
   }
   for (const q of ['Can you use a hash map here?', 'Can you use Python for this?', 'Could you use recursion instead?', 'Can you write a function that finds duplicates in a list?', 'Can you sort this in place?']) same(q, {});
   same('Have you worked nights?', { mode: 'looking-for-work' });

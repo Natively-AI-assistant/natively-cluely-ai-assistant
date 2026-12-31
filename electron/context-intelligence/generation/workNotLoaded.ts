@@ -9,8 +9,8 @@
  *  - only a job posting loaded: any loaded file counted as the record, so the note called the posting the user's "full
  *    record", and its requirements came back as their past ("the platform work I've done with Terraform and Kubernetes").
  *
- * The code decides that nothing about their work is loaded and which kind of question it is; one line under the
- * question says what to write:
+ * The code decides that nothing about their work is loaded and which kind of question it is. A job posting is then left
+ * out of the request (withoutPostings), and one line under the question says what to write:
  *  - done: "have you used", "do you know", "how long have you worked with", "are you comfortable with <tool>": the line
  *    is about the thing itself and leaves their past open. The user says aloud what they have done, and the next answers
  *    follow that (withSpokenAnswers in unsaidCommitments.ts);
@@ -23,7 +23,7 @@
  * NATIVELY_NO_RECORD_NOTE=0 turns it off. Text and counts only: the same on macOS and Windows.
  */
 import { asksAboutNamedTool, asksAboutPerson, isDutyExperienceQuestion, isExperienceQuestion, isOwnershipExperienceQuestion, isToolExperienceQuestion, mentionsToolWord, RESOLVER_BRACKET_TAIL_RE } from '../../llm/experienceQuestion';
-import { canYouDeed } from './canDoAsked';
+import { asksCanDo, canYouDeed } from './canDoAsked';
 import { asksHoursWorked, isJobPostingItem } from './ownAnswerShape';
 import { COMMITMENT_QUESTION_RE } from '../../llm/commitmentQuestion';
 
@@ -78,6 +78,8 @@ const WHICH_ONES_RE = new RegExp([
   String.raw`\byour (?:strongest|best|main|favou?rite|preferred|primary|go-to) (?:programming |coding )?(?:languages?|tools?|frameworks?|databases?|stack)\b`,
   String.raw`\byour (?:tech(?:nology)? )?stack\b`,
 ].join('|'), 'i');
+/** "How deep is your Kubernetes experience?", "how good is your knowledge of SQL?": a named thing, not "your work experience". */
+const YOUR_SKILL_RE = /\byour (?:(?!(?:own|work|working|professional|previous|past|overall|general|relevant|prior|total|salary|job|career)\b)[\w+#.-]+ ){1,2}(?:experience|knowledge|skills?)\s*[?.!]*$|\byour (?:experience|knowledge|level|skills?) (?:with|in|of|using) \S/i;
 /** An introduction, a reason, a figure, a date or a place: other instructions cover them. */
 const NOT_PAST_WORK_RE = /\b(?:yourself|your (?:background|cv|career|résumé|resume|story|education|degree|studies)|why|how (?:many|much|big|large|old|often|far|long)|heard|applied|other (?:offers?|companies|interviews?)|questions? (?:for|do you)|salary|paid|earn(?:ed)?|weekend|today|yesterday|holidays?|last night)\b/i;
 /** A tool named as the means of the task at hand: a request about the code, not about the user. */
@@ -89,7 +91,8 @@ export type WorkAsked = 'done' | 'can' | 'past' | 'which';
 export function asksAboutTheirWork(question: string | undefined, modeId: string | undefined): WorkAsked | null {
   if (!modeId || !INTERVIEW_MODES.has(modeId)) return null;
   const q = String(question ?? '').replace(RESOLVER_BRACKET_TAIL_RE, '').trim();
-  if (!q || asksAboutPerson(q) || asksHoursWorked(q)) return null;
+  // "Can you start on Monday?" has its own yes (canDoAsked.ts).
+  if (!q || asksAboutPerson(q) || asksHoursWorked(q) || asksCanDo(q, modeId)) return null;
   const deed = canYouDeed(q);
   // In a technical interview "can you ..." also gives the task: only a known tool, asked about for itself, is a skill.
   if (deed) return modeId === 'looking-for-work' || (mentionsToolWord(deed) && !FOR_THE_TASK_RE.test(deed) && !/^(?:write|implement|build|design)\b/i.test(deed)) ? 'can' : null;
@@ -98,43 +101,50 @@ export function asksAboutTheirWork(question: string | undefined, modeId: string 
   if (!NOT_PAST_WORK_RE.test(q) && PAST_WORK_RE.test(q) && !isToolExperienceQuestion(q)) return 'past';
   // "Are you comfortable with relocating?" is a preference; "... with Docker?" is not.
   if (COMMITMENT_QUESTION_RE.test(q) && !(isToolExperienceQuestion(q) && asksAboutNamedTool(q))) return null;
-  return isExperienceQuestion(q) || isOwnershipExperienceQuestion(q) || isDutyExperienceQuestion(q) ? 'done' : null;
+  return isExperienceQuestion(q) || isOwnershipExperienceQuestion(q) || isDutyExperienceQuestion(q) || YOUR_SKILL_RE.test(q) ? 'done' : null;
 }
 
-const POSTING_LINE = ' The job posting above says what the employer wants, never what the user has done.';
 const ALREADY_SAID = ' Only when the user already said on this call that they have done this same thing is that said instead; a "yes, I can" about something else is not that.';
 const CLOSE = ' Never mention this check.)';
 
-function lineFor(kind: WorkAsked, posting: string): string {
+/** The line under the question. */
+export function workNotLoadedLine(kind: WorkAsked): string {
   if (kind === 'can') {
     return '\n(This asks whether the user can use or work with something. The line says yes, they can, worded to fit the question, then one concrete sentence about doing it well, '
       + 'as their view, and then it ends. What they have done with it so far is not stated anywhere, so not a word about that: no "I\'ve ...", "I use it for ..." or "I\'m comfortable ...", '
-      + `no years, project or employer.${posting} Not the sentence shape of an earlier answer.${CLOSE}`;
+      + `no years, project or employer. Not the sentence shape of an earlier answer.${CLOSE}`;
   }
   if (kind === 'which') {
-    return `\n(This asks which ones the user has worked with or knows best, and nothing here says.${posting} The line is about choosing such a thing: its first words are what the user looks at first `
-      + 'when they pick one, and one or two sentences on that are all of it. It says nothing about which ones they have worked with: no name, no kind ("relational", "open source"), no "I\'ve worked with ...", '
-      + `"mostly ...", "I use ..." or "my strongest is ...", and it does not say that it leaves this out. No question back, no offer to tell more.${ALREADY_SAID}${CLOSE}`;
+    // "Begins with the choice, never with I": without it half the answers opened "I'd rather not guess at a list", and a
+    // shorter line ("as if asked how they choose one") invented "Python and Java" (2026-12-31, 12 answers each).
+    return '\n(This asks which ones the user has worked with or knows best, and nothing here says, so the user names theirs. The line is about choosing such a thing: one or two sentences on what the user looks at first '
+      + 'when they pick one. It begins with the choice or the work itself, never with "I", and gives no reason for leaving names out. It says nothing about which ones they have worked with: no name, no kind ("relational", "open source"), '
+      + `no "I've worked with ...", "mostly ...", "I use ..." or "my strongest is ...". No question back, no offer to tell more. Only when the user already said on this call which ones are theirs are those said instead.${CLOSE}`;
   }
   if (kind === 'past') {
-    return `\n(This asks for something out of the user's own past work, and nothing about their past work is loaded.${posting} So there is no project, job, system, team, event, number or result to `
+    return `\n(This asks for something out of the user's own past work, and nothing about their past work is loaded. So there is no project, job, system, team, event, number or result to `
       + 'tell, and none is made up, not in general words either: no "the project I\'m proudest of is one where ...", no "in my last role ...". And no "I don\'t have one" either. '
       + 'The line says, in one or two sentences, how the user goes about that kind of work or what they look for in it, in the present, and then it ends, with no offer to tell more.'
       + `${ALREADY_SAID}${CLOSE}`;
   }
-  return `\n(Whether the user has done, used or known this before is not stated anywhere: nothing about their past work is loaded.${posting} So the line is about the thing asked about and not about `
+  return `\n(Whether the user has done, used or known this before is not stated anywhere: nothing about their past work is loaded. So the line is about the thing asked about and not about `
     + 'their past: one or two sentences with a concrete point that somebody who understands it would make, as the user\'s view of it, and then it ends. No yes or no at the start. No "I\'ve ...", '
     + '"I haven\'t ...", "I work with ...", "I usually ..." or "comfortable", no level ("strong", "solid"), no years, project or employer, and not a word about what they have done with it, not even an offer to talk about it. '
     + `New words each time: not the point or the sentence shape of an earlier answer.${ALREADY_SAID}${CLOSE}`;
 }
 
-/** The line under the question, or ''. */
-export function workNotLoadedNote(input: {
-  question: string | undefined; modeId: string | undefined; heard: boolean; notLoaded: boolean; evidence: ReadonlyArray<EvidenceLike>;
-  /** Another line already settles it (a deed they say yes to, a question put to somebody else). */
-  covered?: boolean;
-}): string {
-  if (!input.heard || !input.notLoaded || input.covered || process.env.NATIVELY_NO_RECORD_NOTE === '0') return '';
+/** Which question about their work this turn asks while nothing loaded says anything about it; else null. */
+export function workAskedWithoutRecord(input: Parameters<typeof workNotLoaded>[0] & { question: string | undefined; modeId: string | undefined; heard: boolean }): WorkAsked | null {
+  if (!input.heard || process.env.NATIVELY_NO_RECORD_NOTE === '0') return null;
   const kind = asksAboutTheirWork(input.question, input.modeId);
-  return kind ? lineFor(kind, input.evidence.some(isPosting) ? POSTING_LINE : '') : '';
+  return kind && workNotLoaded(input) ? kind : null;
+}
+
+/**
+ * The turn as if no posting were loaded. With the posting in the request its requirements were borrowed as the user's
+ * past whatever the line said: "Which databases have you worked with?" named PostgreSQL or Go out of it in 4, 5 and 7 of
+ * 12 answers with three wordings, and in none without it.
+ */
+export function withoutPostings<T extends { evidence: ReadonlyArray<EvidenceLike>; attachedSourceCount?: number; profileSourceCount?: number }>(turn: T): T {
+  return { ...turn, evidence: turn.evidence.filter((e) => !isPosting(e)), attachedSourceCount: 0, profileSourceCount: 0 };
 }
