@@ -10,7 +10,7 @@
 // is kept and later ones are copies of it. Kept for as long as a card is up and
 // a minute after: the browser holds about 20 MB for the pair.
 
-import { genieTrack } from './genieMotion.mjs';
+import { genieTrackSteps } from './genieMotion.mjs';
 
 export interface TrackGeometry { top: number; bottom: number; width: number; slotY: number }
 export type Rows = [number, number][];
@@ -44,29 +44,69 @@ export function holdTracks(): () => void {
 /** From rest to rest. A close taking over mid-open starts anywhere, and is not worth keeping. */
 const whole = (run: TrackRun) => (run.from === 1 && run.to === 0) || (run.from === 0 && run.to === 1);
 
-function build(run: TrackRun, geom: TrackGeometry, rows: Rows): KeyframeEffect[] {
-  const track = genieTrack(run.from, run.to, run.ease, run.durationMs, geom, rows);
+/** A run's effects, a sample or a band at a time; each step takes well under a millisecond. */
+function* buildSteps(run: TrackRun, geom: TrackGeometry, rows: Rows): Generator<undefined, KeyframeEffect[], unknown> {
+  const track = yield* genieTrackSteps(run.from, run.to, run.ease, run.durationMs, geom, rows);
   const timing: KeyframeEffectOptions = { duration: run.durationMs, fill: 'both' };
   const effect = <T,>(values: T[], key: (v: T, i: number) => Keyframe) =>
     new KeyframeEffect(null, values.map((v, i) => ({ ...key(v, i), offset: track.offsets[i] })), timing);
-  return [
-    ...track.bands.map(frames => effect(frames, m => ({ transform: m }))),
-    effect(track.layerOpacity, o => ({ opacity: String(o) })),
-    effect(track.shadowTransform, (tf, i) => ({ transform: tf, opacity: String(track.shadowOpacity[i]) })),
-  ];
+  const effects: KeyframeEffect[] = [];
+  for (const frames of track.bands) { effects.push(effect(frames, m => ({ transform: m }))); yield; }
+  effects.push(effect(track.layerOpacity, o => ({ opacity: String(o) })));
+  effects.push(effect(track.shadowTransform, (tf, i) => ({ transform: tf, opacity: String(track.shadowOpacity[i]) })));
+  return effects;
+}
+
+function build(run: TrackRun, geom: TrackGeometry, rows: Rows): KeyframeEffect[] {
+  const steps = buildSteps(run, geom, rows);
+  for (;;) { const step = steps.next(); if (step.done) return step.value; }
+}
+
+/** `to` stands for the ease: an open has one, a close the other. */
+const keyOf = (run: TrackRun, geom: TrackGeometry, rows: Rows) =>
+  [run.to, run.durationMs, geom.top, geom.bottom, geom.width, geom.slotY, rows.length].join();
+
+function keep(key: string, effects: KeyframeEffect[]) {
+  kept.delete(key); // to the end: least recently used first
+  kept.set(key, effects);
+  if (kept.size > KEPT_TRACKS) kept.delete(kept.keys().next().value!);
+  keepAWhile();
 }
 
 /** The run's effects without a target: one per band, then the band layer's, then the shadow's. Copy them; never play them. */
 export function genieEffects(run: TrackRun, geom: TrackGeometry, rows: Rows): KeyframeEffect[] {
   if (!whole(run)) return build(run, geom, rows);
-  // `to` stands for the ease: an open has one, a close the other.
-  const key = [run.to, run.durationMs, geom.top, geom.bottom, geom.width, geom.slotY, rows.length].join();
+  const key = keyOf(run, geom, rows);
   const effects = kept.get(key) ?? build(run, geom, rows);
-  kept.delete(key); // to the end: least recently used first
-  kept.set(key, effects);
-  if (kept.size > KEPT_TRACKS) kept.delete(kept.keys().next().value!);
-  keepAWhile();
+  keep(key, effects);
   return effects;
+}
+
+/** The most one idle moment is used for. The browser offers up to 50 ms, and a click in it would wait. */
+const SLICE_MS = 4;
+
+/**
+ * Works the runs out in idle time, so that the click that asks for one is
+ * answered at once. A little at a time, between two frames: in one go a run held
+ * the page up for 19 ms on an M4, longer than a frame, just when a card had landed
+ * whose picture the page draws itself (the fireworks). Returns the way to call it off.
+ */
+export function readyEffects(runs: TrackRun[], geom: TrackGeometry, rows: Rows): () => void {
+  function* all() {
+    for (const run of runs) {
+      const key = keyOf(run, geom, rows);
+      if (whole(run) && !kept.has(key)) keep(key, yield* buildSteps(run, geom, rows));
+    }
+  }
+  const steps = all();
+  let idle = 0;
+  const work = (deadline: IdleDeadline) => {
+    const began = performance.now();
+    do { if (steps.next().done) return; } while (performance.now() - began < SLICE_MS && deadline.timeRemaining() > 1);
+    idle = requestIdleCallback(work);
+  };
+  idle = requestIdleCallback(work);
+  return () => cancelIdleCallback(idle);
 }
 
 /** One target moved by a copy of a kept effect. */
