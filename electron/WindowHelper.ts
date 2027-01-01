@@ -1541,6 +1541,7 @@ export class WindowHelper {
   }
 
   public hideMainWindow(): void {
+    this.overlayShowAllowedAt = 0;
     // Hiding the overlay (Cmd/Ctrl+B toggle-visibility, screenshot hide) must
     // disengage stealth typing for the same reason as hideOverlay/switchTo-
     // Launcher: the hook swallows keystrokes system-wide and its only "engaged"
@@ -2509,6 +2510,9 @@ export class WindowHelper {
   // gates the toggle window's visibility.
   public setOverlayUiState(state: { hasContent?: boolean } & Record<string, unknown>): void {
     const wasExpanded = this.isOverlayExpanded();
+    // Collapsing drops any show permission a previous explicit show left for
+    // the renderer's ensure-expanded → show-window round trip.
+    if (wasExpanded && state?.expanded === false) this.overlayShowAllowedAt = 0;
     this.lastOverlayUiState = state;
     this.toggleHasContent = !!state?.hasContent;
     for (const w of [this.pillWindow, this.toggleWindow]) {
@@ -2539,6 +2543,7 @@ export class WindowHelper {
   // Used by IPC handlers to show the overlay independently.
   public showOverlay(): void {
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return;
+    this.overlayShowAllowedAt = 0;
 
     // Restore opacity in case it was zeroed by hideMainWindow() before a screenshot.
     this.overlayWindow.setOpacity(1);
@@ -2572,6 +2577,7 @@ export class WindowHelper {
   // Hide overlay directly without switching to launcher.
   // Used by IPC handlers to hide the overlay independently.
   public hideOverlay(): void {
+    this.overlayShowAllowedAt = 0;
     // Stealth typing must never outlive a visible overlay. The keyboard hook
     // swallows keystrokes system-wide and its only "engaged" indicator lives in
     // the overlay UI — so if the overlay is hidden while the tap is engaged, the
@@ -2854,11 +2860,13 @@ export class WindowHelper {
     await this.overlayPages?.ready();
   }
 
-  public switchToOverlay(inactive?: boolean, opts?: { hidden?: boolean }): void {
+  public switchToOverlay(inactive?: boolean, opts?: { hidden?: boolean; hiddenByPhoneOnly?: boolean }): void {
     console.log(`[WindowHelper] Switching to OVERLAY (inactive: ${!!inactive}${opts?.hidden ? ', hidden' : ''})`);
     this.currentWindowMode = 'overlay';
     // A hidden switch holds the overlay down against its own renderer's show
-    // requests (isOverlayHeldHidden); any real show releases it.
+    // requests (isOverlayHeldHidden); any real show releases it. A phone-only
+    // hidden start hides the window but keeps that gate separate (show-window's
+    // phone-only check), so planNotesClosed still sees an overlay meeting.
     this.overlayHeldHidden = !!opts?.hidden;
     // A question can be asked here without a meeting too: its first one paid for the whole answer
     // path being compiled. Once per process, in small steps, as at the start of a meeting.
@@ -2867,6 +2875,8 @@ export class WindowHelper {
         (require('./llm/answerPathWarmup') as typeof import('./llm/answerPathWarmup')).scheduleAnswerPathWarmup();
       } catch { /* the first answer just runs cold */ }
     }
+    if (opts?.hiddenByPhoneOnly) this.overlayHeldHidden = false;
+    this.overlayShowAllowedAt = 0;
     this.launcherShowOwed = false;
     KeybindManager.getInstance().setMode('overlay'); // Adapted from public PR #123 — verify premium interaction
     this.overlayPages?.now();
@@ -2930,6 +2940,11 @@ export class WindowHelper {
         this.appState.recordNativeOomOutboundIpc(this.overlayWindow.webContents.id, 'ensure-expanded', []);
         this.overlayWindow.webContents.send('ensure-expanded');
       }
+      // A real show is explicit (meeting start included). In phone-only mode
+      // its ensure-expanded round trip may ask show-window for a collapsed
+      // renderer; grant that one request so it is not mistaken for an answer
+      // trigger. Collapsing clears it again (setOverlayUiState).
+      if (!opts?.hidden && this.appState.isPhoneOnlyOutputActive?.()) this.allowNextOverlayShow();
       // `ensure-expanded` guarantees the overlay renderer comes up expanded,
       // but the PILL only learns that after a renderer→main→pill round trip,
       // and its collapse gate is a 0.22s opacity fade (OverlayAuxWindows).
@@ -3058,8 +3073,24 @@ export class WindowHelper {
     return this.overlayHeldHidden;
   }
 
+  // Phone-only output (#878): while a phone is connected with the setting on,
+  // 'show-window' from the overlay's answer triggers is ignored. The user's
+  // own show (Cmd/Ctrl+B, tray, phone Show) still reveals a collapsed overlay
+  // through the renderer's toggle-expand → show-window path, so main grants
+  // that one show permission before sending the toggle. One use, short-lived.
+  private overlayShowAllowedAt = 0;
+  public allowNextOverlayShow(ttlMs = 2000): void {
+    this.overlayShowAllowedAt = Date.now() + Math.max(0, ttlMs);
+  }
+  public consumeOverlayShowAllowance(): boolean {
+    const allowed = this.overlayShowAllowedAt > Date.now();
+    this.overlayShowAllowedAt = 0;
+    return allowed;
+  }
+
   public switchToLauncher(inactive?: boolean, opts?: { hidden?: boolean }): void {
     this.overlayHeldHidden = false;
+    this.overlayShowAllowedAt = 0;
     const requestedInactive = !!inactive;
     // `hidden`: enter launcher mode (keys, overlay down) but show no window yet;
     // the launcher is owed until showOwedLauncher() or any later show here.
@@ -3232,7 +3263,7 @@ export class WindowHelper {
   }
 
   // Simplified setWindowMode that just calls switchers
-  public setWindowMode(mode: 'launcher' | 'overlay', inactive?: boolean, opts?: { hidden?: boolean }): void {
+  public setWindowMode(mode: 'launcher' | 'overlay', inactive?: boolean, opts?: { hidden?: boolean; hiddenByPhoneOnly?: boolean }): void {
     if (mode === 'launcher') {
       this.switchToLauncher(inactive, opts);
     } else {

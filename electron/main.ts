@@ -9049,6 +9049,9 @@ export class AppState {
     // Kept for the launcher's "Meeting ongoing" (resumeMeetingSurface): a
     // switch in Settings mid-meeting does not move this meeting.
     this.meetingSurface = startPlan.overlayHidden ? 'notepad' : 'overlay';
+    // Phone-only output (#878): a meeting start while a phone is connected
+    // keeps the overlay hidden too (still an overlay meeting — not notepad).
+    const phoneOnlyHidden = !startPlan.overlayHidden && this.isPhoneOnlyOutputActive?.();
 
     // ─── WINDOW SWAP BEFORE STATE BROADCAST ───────────────────────────────
     // Switch to the overlay BEFORE flipping `isMeetingActive` to true. If we
@@ -9058,7 +9061,11 @@ export class AppState {
     // visible as a flash. Switching first means the launcher hides before
     // the state event arrives, so the user only ever sees the overlay.
     this.windowHelper.reviveDeadPages(); // a start from the phone or the calendar, after they were ended from outside
-    this.windowHelper.setWindowMode('overlay', undefined, { hidden: startPlan.overlayHidden });
+    if (phoneOnlyHidden) {
+      this.windowHelper.setWindowMode('overlay', undefined, { hidden: true, hiddenByPhoneOnly: true });
+    } else {
+      this.windowHelper.setWindowMode('overlay', undefined, { hidden: startPlan.overlayHidden });
+    }
 
     const meetingGeneration = ++this._meetingGeneration;
     this.isMeetingActive = true;
@@ -10560,6 +10567,12 @@ export class AppState {
       if (onCurrentDisplay && !this.windowHelper.isOverlayExpanded()) {
         this.windowHelper.prepareShortcutRestore();
       }
+      // The user's own Toggle Visibility/Show may bring a hidden collapsed
+      // overlay back even in Phone-only output mode: grant the single
+      // show-window request the renderer is about to make.
+      if (!this.windowHelper.isVisible() && this.isPhoneOnlyOutputActive?.()) {
+        this.windowHelper.allowNextOverlayShow();
+      }
       // In overlay mode, send toggle-expand IPC to expand/collapse the UI
       const targetWindow = this.windowHelper.getOverlayWindow();
       this.sendToWindow(targetWindow, 'toggle-expand');
@@ -10638,6 +10651,17 @@ export class AppState {
    */
   public setVisibilityFromPhone(visible: boolean, requestId?: string): void {
     this.phoneVisibility?.request(visible, requestId);
+  }
+
+  /**
+   * Phone-only output (#878): with the setting on and a phone connected, the
+   * desktop overlay stays hidden while answer triggers (shortcuts, Auto
+   * Answer, phone buttons/chat, capture-and-process) run. Explicit shows —
+   * Cmd/Ctrl+B, the tray, the phone's Show — still bring it up.
+   */
+  public isPhoneOnlyOutputActive(): boolean {
+    if (SettingsManager.getInstance().get('phoneMirrorKeepDesktopHidden') !== true) return false;
+    return PhoneMirrorService.getInstance().hasClients();
   }
 
   private revealAfterMirrorHide(show: () => void): void {
@@ -10905,8 +10929,9 @@ export class AppState {
     const screenshotPath = await this.takeScreenshot(false);
     const preview = await this.getImagePreview(screenshotPath);
     guideScreenshotTaken();
-    // Ensure the window is visible so the user can see the response without stealing focus
-    this.showMainWindow(true);
+    // Ensure the window is visible so the user can see the response without
+    // stealing focus — unless Phone-only output keeps the desktop hidden.
+    if (!this.isPhoneOnlyOutputActive?.()) this.showMainWindow(true);
     // win.focus() can cause macOS to re-activate the app. Re-hide the dock
     // if we are in undetectable mode.
     if (process.platform === 'darwin' && this.isUndetectable) {

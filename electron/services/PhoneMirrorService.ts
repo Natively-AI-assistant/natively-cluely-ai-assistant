@@ -39,6 +39,8 @@ export interface PhoneMirrorInfo {
   extPairedAt: number;
   /** Resolved bind host ('127.0.0.1' or '0.0.0.0') so the UI can show "loopback only" / "LAN". */
   bindAddress: string;
+  /** Phone-only output (#878): keep the desktop overlay hidden while a phone is connected. */
+  keepDesktopHidden: boolean;
 }
 
 /**
@@ -1489,6 +1491,7 @@ export class PhoneMirrorService {
 
   async snapshot(): Promise<PhoneMirrorInfo> {
     const enabled = !!SettingsManager.getInstance().get('phoneMirrorEnabled');
+    const keepDesktopHidden = SettingsManager.getInstance().get('phoneMirrorKeepDesktopHidden') === true;
     if (!this.isRunning()) {
       const info: PhoneMirrorInfo = {
         running: false,
@@ -1505,6 +1508,7 @@ export class PhoneMirrorService {
         extensionConnected: false,
         extPairedAt: this.extPairedAt,
         bindAddress: this.exposeOnLan ? '0.0.0.0' : '127.0.0.1',
+        keepDesktopHidden,
       };
       this.cachedInfo = info;
       return info;
@@ -1544,9 +1548,15 @@ export class PhoneMirrorService {
       extensionConnected: this.hasExtensionClient(),
       extPairedAt: this.extPairedAt,
       bindAddress: this.bindAddress,
+      keepDesktopHidden,
     };
     this.cachedInfo = info;
     return info;
+  }
+
+  /** A settings-backed field of the snapshot changed: tell every status listener. */
+  notifyStatusChanged(): void {
+    this.emitStatus();
   }
 
   onStatusChange(listener: StatusListener): () => void {

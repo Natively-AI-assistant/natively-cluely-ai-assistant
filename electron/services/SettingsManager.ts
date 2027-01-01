@@ -189,6 +189,11 @@ export interface AppSettings {
     knowledgeMode?: boolean;
     phoneMirrorEnabled?: boolean;
     phoneMirrorExposeOnLan?: boolean;
+    // Phone-only output (#878): while a phone is connected, answer triggers
+    // (shortcuts, Auto Answer, phone buttons/chat) must not bring the desktop
+    // overlay back on screen. Default false; Cmd/Ctrl+B and the phone's Show
+    // still reveal it explicitly.
+    phoneMirrorKeepDesktopHidden?: boolean;
     // External optional provider. Default false: do not spawn Ollama unless
     // the user selects an Ollama model or explicitly opts into auto-start.
     autoStartOllama?: boolean;

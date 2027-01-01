@@ -269,6 +269,7 @@ const EMPTY_INFO: PhoneMirrorInfo = {
   clients: 0,
   extensionConnected: false,
   bindAddress: '127.0.0.1',
+  keepDesktopHidden: false,
 };
 
 type CtxIpcKey =
@@ -633,6 +634,7 @@ export const PhoneMirrorSettings: React.FC = () => {
   // declined LAN dialog or an error animates the switch back once.
   const [pendingRunning, setPendingRunning] = useState<boolean | null>(null);
   const [pendingLan, setPendingLan] = useState<boolean | null>(null);
+  const [pendingKeepDesktopHidden, setPendingKeepDesktopHidden] = useState<boolean | null>(null);
   // A LAN flip tears the server down and starts it again, and every broadcast
   // from inside that restart is a half-state: running:false, no QR, no link,
   // every phone and the extension dropped. Rendering them blinked the Enable
@@ -788,6 +790,32 @@ export const PhoneMirrorSettings: React.FC = () => {
       }
     }
   }, [apply, info]);
+
+  // Phone-only output (#878): while a phone is connected, answer triggers
+  // leave the desktop overlay hidden. Persisted in SettingsManager; the reply
+  // is the settled snapshot with the stored value.
+  const onToggleKeepDesktopHidden = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    const next = !info.keepDesktopHidden;
+    setPendingKeepDesktopHidden(next);
+    setError(null);
+    try {
+      const result = await window.electronAPI.phoneMirrorSetKeepDesktopHidden(next);
+      if (result && typeof result === 'object' && 'error' in result && result.error) {
+        setError(String(result.error));
+      } else if (result && typeof result === 'object' && 'running' in result) {
+        setInfo(result as PhoneMirrorInfo);
+      } else {
+        await refresh();
+      }
+    } catch (e: any) {
+      setError(e?.message || 'Failed to save Phone-only output');
+    } finally {
+      inFlightRef.current = false;
+      setPendingKeepDesktopHidden(null);
+    }
+  }, [info.keepDesktopHidden, refresh]);
 
   // Rotates BOTH the phone token and the extension token and disconnects every
   // client (PhoneMirrorService.rotateToken), hence the confirm and its copy.
@@ -1066,6 +1094,21 @@ export const PhoneMirrorSettings: React.FC = () => {
                   void onToggleLan();
                 }}
                 label={t('Allow LAN access')}
+              />
+            }
+          />
+
+          <CompanionRow
+            icon={<EyeOff size={20} />}
+            title={t('Phone-only output')}
+            description={t('Keep the desktop overlay hidden while a phone is connected. Answers still stream to your phone; Toggle Visibility or Show brings it back.')}
+            control={
+              <Switch
+                checked={pendingKeepDesktopHidden ?? view.keepDesktopHidden === true}
+                onChange={() => {
+                  void onToggleKeepDesktopHidden();
+                }}
+                label={t('Phone-only output')}
               />
             }
           />

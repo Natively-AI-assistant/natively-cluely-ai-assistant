@@ -2648,6 +2648,21 @@ export function initializeIpcHandlers(appState: AppState): void {
     // show requests (WindowHelper.isOverlayHeldHidden).
     const wh = appState.getWindowHelper();
     if (wh.isOverlayHeldHidden() && wh.getOverlayWindow()?.webContents.id === event.sender.id) return;
+    const overlayWindow = wh.getOverlayWindow();
+    const fromOverlay = overlayWindow?.webContents.id === event.sender.id;
+    // Phone-only output (#878): answer triggers (shortcuts, Auto Answer, phone
+    // buttons/chat) ask the overlay to show itself. Keep it off the screen
+    // while a phone is connected — unless the user's own Toggle Visibility /
+    // phone Show granted this one request (WindowHelper.allowNextOverlayShow).
+    if (fromOverlay) {
+      const allowed = wh.consumeOverlayShowAllowance();
+      if (appState.isPhoneOnlyOutputActive?.() && !allowed) {
+        // The overlay may still be inside its 400 ms collapse grace when the
+        // trigger arrives; hide it so nothing is left on screen.
+        if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible()) wh.hideOverlay();
+        return;
+      }
+    }
     // With no meeting running it would bring up the launcher in its place.
     if (wh.getCurrentWindowMode() === 'launcher' && wh.getOverlayWindow()?.webContents.id === event.sender.id) return;
     // Default show main window (Launcher usually)
@@ -23063,6 +23078,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // A number, not a payload: ends Companion's pairing countdown on a Re-pair,
       // which changes none of the flags above (PhoneMirrorService /pair).
       extPairedAt: (info as any)?.extPairedAt,
+      keepDesktopHidden: (info as any)?.keepDesktopHidden === true,
     };
     const key = JSON.stringify(launcherInfo);
     if (key !== lastLauncherPhoneStatusKey) {
@@ -23266,6 +23282,30 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle('phone-mirror:get-info', async () => {
     return PhoneMirrorService.getInstance().snapshot();
+  });
+
+  // Phone-only output (#878): keep the desktop overlay hidden while a phone
+  // is connected. Persisted in SettingsManager; the snapshot carries the value
+  // back so the pane (and any other window) settles on the stored state.
+  safeHandle('phone-mirror:set-keep-desktop-hidden', async (_, enabled: unknown) => {
+    try {
+      if (typeof enabled !== 'boolean') return { error: 'invalid value' };
+      if (!SettingsManager.getInstance().set('phoneMirrorKeepDesktopHidden', enabled)) {
+        return { error: 'Failed to save Phone-only output' };
+      }
+      const service = PhoneMirrorService.getInstance();
+      // Switching phone-only on while a phone is connected enforces the
+      // hidden state immediately for an overlay meeting already on screen.
+      if (enabled && service.hasClients()) {
+        const wh = appState.getWindowHelper();
+        if (wh.getCurrentWindowMode() === 'overlay' && wh.getOverlayWindow()?.isVisible()) wh.hideOverlay();
+      }
+      service.notifyStatusChanged();
+      return await service.snapshot();
+    } catch (e: any) {
+      console.error('[IPC] phone-mirror:set-keep-desktop-hidden error:', e);
+      return { error: e?.message || 'failed to save Phone-only output' };
+    }
   });
 
   // The one "Allow LAN access?" consent, for every handler that can bind

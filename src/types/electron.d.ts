@@ -1538,6 +1538,7 @@ export interface ElectronAPI {
   phoneMirrorDisable: () => Promise<{ success: true }>;
   phoneMirrorSetLan: (exposeOnLan: boolean) => Promise<PhoneMirrorInfo | { error: string }>;
   phoneMirrorRotateToken: () => Promise<PhoneMirrorInfo | { error: string }>;
+  phoneMirrorSetKeepDesktopHidden: (enabled: boolean) => Promise<PhoneMirrorInfo | { error: string }>;
   // Arm the 60s one-click pairing window for the companion browser extension.
   phoneMirrorArmExtension: () => Promise<{ armedMs: number } | { error: string }>;
   phoneMirrorListTabs: () => Promise<{ tabs: Array<{ id: number; title: string; url: string }>; error?: string }>;
@@ -1810,6 +1811,8 @@ export interface PhoneMirrorInfo {
   extPairedAt?: number;
   /** Resolved bind host — '127.0.0.1' for loopback-only, '0.0.0.0' when LAN-exposed. */
   bindAddress: string;
+  /** Phone-only output (#878): keep the desktop overlay hidden while a phone is connected. */
+  keepDesktopHidden?: boolean;
 }
 
 // ── Folders, tags, People, Companies (electron/services/organise) ──────────

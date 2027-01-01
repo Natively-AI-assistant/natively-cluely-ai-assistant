@@ -58,6 +58,7 @@ export const SETTINGS_SENT = Object.freeze({
   knowledgeMode: ['knowledge_mode', 'flag'],
   phoneMirrorEnabled: ['phone_mirror', 'flag'],
   phoneMirrorExposeOnLan: ['phone_mirror_lan', 'flag'],
+  phoneMirrorKeepDesktopHidden: ['phone_only_output', 'flag'],
   autoStartOllama: ['ollama_auto_start', 'flag'],
   browserAutoDetectCoding: ['browser_find_coding', 'flag'],
   browserAutoAttachCoding: ['browser_attach_coding', 'flag'],
