@@ -11,6 +11,7 @@ import { rendererCaptureFallbackActive } from './fallback/fallbackPolicy';
 // though no meeting is active (the user-facing invariant we're protecting here).
 // The native monitor is constructed in start() (the only point at which capture is
 // actually requested) and in the post-stop() pre-warm path (gated on preWarmEnabled).
+// Since 2027-01-01 the native constructor opens nothing either: its start() does.
 const NativeModule: any = loadNativeModule();
 // Without the native module on Windows, Chromium captures instead (renderer
 // fallback, electron/audio/fallback/fallbackPolicy.ts): the stand-in class has
@@ -27,6 +28,16 @@ const RustMicCapture: any = rendererCaptureFallbackActive(!!NativeModule?.Microp
 // Counted in ticks, not by the clock: a computer that slept missed nothing.
 const SILENT_STREAM_TICK_MS = 2_500;
 const SILENT_STREAM_TICKS = 4;
+
+// A microphone that has not opened by then counts as failed, and the recovery goes on
+// to the default one. The slowest device seen answered within 12 s.
+const OPEN_LIMIT_MS = 15_000;
+
+/** Waits on a worker thread for the device to close; an older native module waits here. */
+async function closeNative(monitor: any): Promise<void> {
+    if (typeof monitor?.stopInBackground === 'function') await monitor.stopInBackground();
+    else monitor?.stop();
+}
 
 export class MicrophoneCapture extends EventEmitter {
     private monitor: any = null;
@@ -67,6 +78,9 @@ export class MicrophoneCapture extends EventEmitter {
     private readonly startWatch = new CaptureStartWatch('mic');
     private silentTicks = 0;
     private silentStreamTimer: NodeJS.Timeout | null = null;
+    private _open: Promise<void> = Promise.resolve();
+    /** Ends the wait for the microphone to open; null when none is being opened. */
+    private settleOpen: ((error?: unknown) => void) | null = null;
 
     constructor(deviceId?: string | null) {
         super();
@@ -103,6 +117,60 @@ export class MicrophoneCapture extends EventEmitter {
     private endSilentStreamWatch(): void {
         if (this.silentStreamTimer) clearInterval(this.silentStreamTimer);
         this.silentStreamTimer = null;
+    }
+
+    /**
+     * Settles when the microphone is open, and rejects with the reason when it cannot be
+     * opened ('error' was emitted then). A start that stop() ended settles at once.
+     */
+    public whenOpen(): Promise<void> {
+        return this._open;
+    }
+
+    /**
+     * The native side opens the device on its own thread, and start() returns a promise for
+     * it (2027-01-01): one that was slow to answer held the whole app. An older native module
+     * and the Chromium stand-in return nothing: they are done, or report through the callback.
+     */
+    private followOpening(monitor: any, opening: any): void {
+        if (typeof opening?.then !== 'function') {
+            this._open = Promise.resolve();
+            return;
+        }
+        this._open = new Promise<void>((resolve, reject) => {
+            const settle = (error?: unknown) => {
+                if (this.settleOpen !== settle) return;
+                this.settleOpen = null;
+                clearTimeout(limit);
+                if (error === undefined) return resolve();
+                this.openFailed(monitor, error);
+                reject(error);
+            };
+            const limit = setTimeout(() => settle(new Error(`The microphone did not open within ${OPEN_LIMIT_MS / 1000} s`)), OPEN_LIMIT_MS);
+            this.settleOpen = settle;
+            opening.then(() => settle(), (e: unknown) => settle(e ?? new Error('The microphone could not be opened')));
+        });
+        this._open.catch(() => { /* 'error' told it already */ });
+    }
+
+    private openFailed(monitor: any, error: unknown): void {
+        console.error('[MicrophoneCapture] Could not open the microphone:', error);
+        this.startWatch.settle('error');
+        this.isRecording = false;
+        this.preWarmEnabled = false;
+        this.monitor = null;
+        this.emit('error', error);
+        // After 'error': system audio waits for this stop before it opens, and the recovery
+        // that heard the error has told it to stop first. The other way round its tap would
+        // be made and torn down at once, which can freeze a Mac on a Bluetooth output.
+        this._orphanTeardown = new Promise<void>((resolve) => {
+            setImmediate(() => {
+                try { monitor.stop(); } catch (e) {
+                    console.error('[MicrophoneCapture] Error stopping a monitor that did not open:', e);
+                }
+                resolve();
+            });
+        });
     }
 
     public getSampleRate(): number {
@@ -152,8 +220,8 @@ export class MicrophoneCapture extends EventEmitter {
      * Re-point this wrapper at a different input device.
      *
      * Exists for the "saved device is gone" retry: because init is LAZY, a bad
-     * device id cannot be detected until start() constructs the native monitor
-     * and throws. Re-targeting THIS instance and starting again is cheaper and
+     * device id cannot be detected until the microphone is opened (start() throws,
+     * or whenOpen() rejects). Re-targeting THIS instance and starting again is cheaper and
      * safer than destroy/recreate — the caller keeps its wireMicCapture()
      * wiring — and awaiting any pending orphan teardown (below) keeps a closing
      * handle from racing the fresh device open.
@@ -171,8 +239,8 @@ export class MicrophoneCapture extends EventEmitter {
         // Two distinct start() failure paths, only one of which leaves the HAL
         // free immediately:
         //   - `new RustMicCapture()` threw  -> no handle was ever opened.
-        //   - `monitor.start()` threw       -> a handle WAS opened; the catch
-        //     nulls this.monitor but defers its stop() by a tick.
+        //   - `monitor.start()` threw, or its promise was rejected -> a handle may
+        //     have been opened; this.monitor is null but its stop() comes a tick later.
         // Awaiting here is what actually delivers the "no teardown racing a
         // fresh device open" property this method claims — without it, the
         // caller's next start() opens a second native handle while the first is
@@ -191,7 +259,8 @@ export class MicrophoneCapture extends EventEmitter {
     }
 
     /**
-     * Start capturing microphone audio
+     * Start capturing microphone audio. The microphone may still be opening when this
+     * returns (see whenOpen).
      */
     public start(): void {
         if (this.isRecording) return;
@@ -233,7 +302,8 @@ export class MicrophoneCapture extends EventEmitter {
 
             this.isRecording = true; // Set BEFORE start() to prevent re-entrant calls
 
-            this.monitor.start((err: Error | null, chunk: Buffer) => {
+            const monitor = this.monitor;
+            const opening = monitor.start((err: Error | null, chunk: Buffer) => {
                 // napi v3 ThreadsafeFunction passes (err, arg) format
                 if (err) {
                     console.error('[MicrophoneCapture] Callback error:', err);
@@ -248,8 +318,8 @@ export class MicrophoneCapture extends EventEmitter {
                     this.monitor = null;
                     if (dying) {
                         const retire = new Promise<void>((resolve) => {
-                            setImmediate(() => {
-                                try { dying.stop(); } catch (e) {
+                            setImmediate(async () => {
+                                try { await closeNative(dying); } catch (e) {
                                     console.error('[MicrophoneCapture] Error retiring monitor after callback error:', e);
                                 }
                                 resolve();
@@ -302,6 +372,7 @@ export class MicrophoneCapture extends EventEmitter {
             // the catch below keeps preWarmEnabled=false so a failed start cannot
             // reopen the mic in stop()'s post-teardown pre-warm.
             this.preWarmEnabled = true;
+            this.followOpening(monitor, opening);
             this.emit('start');
         } catch (error) {
             console.error('[MicrophoneCapture] Failed to start:', error);
@@ -340,10 +411,12 @@ export class MicrophoneCapture extends EventEmitter {
     /**
      * Stop capturing.
      *
-     * PERF: The native `monitor.stop()` blocks waiting for the DSP thread join
-     * AND CPAL stream drop (which itself waits for the platform audio thread —
-     * CoreAudio / WASAPI / ALSA — to release the device). On macOS that's
-     * 30–80ms; on Windows 100–300ms; on flaky USB devices, longer. We flip
+     * PERF: Closing waits for the DSP thread and the CPAL stream drop (which itself
+     * waits for the platform audio thread — CoreAudio / WASAPI / ALSA — to release
+     * the device). On macOS that's 30–80ms; on Windows 100–300ms; on a slow device
+     * seconds, and one still opening has to finish that first. The native side waits
+     * on a worker thread, for 10 s at most (stopInBackground; an older native module
+     * has only stop(), which waits here). We flip
      * `isRecording = false` synchronously so external observers (and our own
      * data-callback guard) see the stopped state immediately, then defer the
      * native teardown so the Electron IPC handler returns without waiting.
@@ -359,6 +432,7 @@ export class MicrophoneCapture extends EventEmitter {
 
         console.log('[MicrophoneCapture] Stopping capture (deferred native teardown)...');
         this.isRecording = false;
+        this.settleOpen?.();
         this.endSilentStreamWatch();
         // Keep the start breadcrumb until the native stop below returns: it joins
         // the capture thread, which may still be inside the start.
@@ -385,9 +459,9 @@ export class MicrophoneCapture extends EventEmitter {
         //      — wasted work in every case, and on `before-quit` an actual
         //      bug (we'd grab the OS mic for a process about to die).
         const teardownPromise = new Promise<void>((resolve) => {
-            setImmediate(() => {
+            setImmediate(async () => {
                 try {
-                    monitor?.stop();
+                    await closeNative(monitor);
                 } catch (e) {
                     console.error('[MicrophoneCapture] Error stopping (deferred):', e);
                 }

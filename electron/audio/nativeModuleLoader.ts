@@ -27,6 +27,8 @@ export interface NativeModule {
   getDefaultOutputDeviceId?: () => string;
   // Same contract for the default microphone (cpal device name).
   getDefaultInputDeviceId?: () => string;
+  /** The same on a worker thread. */
+  defaultInputDeviceIdInBackground?: () => Promise<string>;
   // macOS System Audio Recording grant: "granted" | "denied" | "unknown".
   getSystemAudioRecordingPermission?: () => string;
   // macOS-only: apply NSPanel-nonactivating + becomesKeyOnlyIfNeeded +
@@ -128,8 +130,11 @@ export interface NativeModule {
   };
   MicrophoneCapture: new (deviceId?: string | null) => {
     getSampleRate(): number;
-    start(callback: (...args: any[]) => any, onSpeechEnded?: (...args: any[]) => any): void;
+    // Settles when the microphone is open. An older binary opens it here and returns nothing.
+    start(callback: (...args: any[]) => any, onSpeechEnded?: (...args: any[]) => any): Promise<void> | void;
     stop(): void;
+    // As above.
+    stopInBackground?(): Promise<void>;
   };
 }
 

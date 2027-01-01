@@ -137,7 +137,7 @@ const NATIVE_MODULE_MISSING = 'Native audio engine unavailable — the audio cap
 const exactly = (...texts) => new RegExp(`^(?:${texts.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`)
 
 /** What the native module and the wrappers put before an error's own sentence. */
-const LEAD = /^(?:(?:Failed|\[MicrophoneCapture\] Failed to recreate stream|\[SystemAudioCapture\] FATAL: (?:stream\(\) failed|All init attempts failed)|\[SystemAudioCapture\] Capture stream stopped by the system|\[SystemAudioCapture\] FATAL|WASAPI init failed|\[AudioFallback\] (?:Microphone|System audio) capture failed(?:: Error)?): )+/
+const LEAD = /^(?:(?:Failed|\[SystemAudioCapture\] FATAL: (?:stream\(\) failed|All init attempts failed)|\[SystemAudioCapture\] Capture stream stopped by the system|\[SystemAudioCapture\] FATAL|WASAPI init failed|\[AudioFallback\] (?:Microphone|System audio) capture failed(?:: Error)?): )+/
 
 /** Sentences that are wholly ours, matched from end to end: nothing from the system can be in them, so they are sent as they are. */
 const OURS = [
@@ -147,6 +147,7 @@ const OURS = [
   [exactly('No input device found'), 'no_input_device'],
   // MicrophoneCapture's own watch: nothing came for a few seconds, the microphone is opened again.
   [exactly('The microphone stopped delivering audio'), 'mic_stopped_delivering'],
+  [/^The microphone did not open within \d{1,3} s$/, 'mic_open_timeout'],
   // What cpal says when a microphone cannot be opened (native-module/vendor/cpal/src/error.rs), and what we say when it panics.
   [exactly('The requested device is no longer available. For example, it has been unplugged.'), 'mic_device_gone'],
   [exactly('The requested stream configuration is not supported by the device.', 'The requested stream type is not supported by the device.'), 'mic_config_unsupported'],

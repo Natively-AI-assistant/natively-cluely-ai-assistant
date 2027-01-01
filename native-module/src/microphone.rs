@@ -15,6 +15,7 @@ use ringbuf::{
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use crate::audio_config::RING_BUFFER_SAMPLES;
 
@@ -25,7 +26,7 @@ use crate::audio_config::RING_BUFFER_SAMPLES;
 /// device iterator does `collection.Item(i).unwrap()`, and endpoint data-flow
 /// reads `.expect(..)`. An endpoint that goes away between the enumeration and
 /// the read (a Bluetooth headset unpaired, a driver removed) can set one off.
-/// These calls run on the Electron main thread inside napi calls, where a
+/// Some of these calls run on the Electron main thread inside napi calls, where a
 /// panic aborts the whole app, and `getDefaultInputDeviceId` is polled every
 /// 4 s during a meeting. The guard is on every platform: it costs nothing
 /// when nothing panics.
@@ -206,6 +207,41 @@ fn resolve_input_device(host: &cpal::Host, device_id: Option<&str>) -> Result<cp
 
     host.default_input_device()
         .ok_or_else(|| anyhow::anyhow!("No input device found"))
+}
+
+/// How many microphones are being opened now.
+static OPENING: Mutex<u32> = Mutex::new(0);
+static OPENED: Condvar = Condvar::new();
+
+/// A microphone is being opened, until this is dropped. System audio opens after it: on
+/// macOS a tap that starts while a microphone's stream is set up can deadlock the audio
+/// system (2026-06-27). The app starts the microphone first, but it opens on a thread of
+/// its own, so the order is kept here.
+pub(crate) struct Opening(());
+
+impl Opening {
+    pub(crate) fn begin() -> Self {
+        *OPENING.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        Opening(())
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        *OPENING.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        OPENED.notify_all();
+    }
+}
+
+/// Waits until no microphone is being opened, or `stop` is set.
+pub(crate) fn wait_until_open(stop: &AtomicBool) {
+    let mut opening = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    while *opening > 0 && !stop.load(Ordering::SeqCst) {
+        opening = OPENED
+            .wait_timeout(opening, Duration::from_millis(50))
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
 }
 
 /// Lock-free microphone stream
@@ -628,7 +664,43 @@ impl Drop for MicrophoneStream {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_device_name, ChannelChooser, DEAD_CHANNEL_SWITCH_SECS};
+    use super::{normalize_device_name, wait_until_open, ChannelChooser, Opening, DEAD_CHANNEL_SWITCH_SECS};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    // One test: the count is process-wide, so parallel tests would race.
+    #[test]
+    fn system_audio_waits_until_every_microphone_is_open_or_it_is_stopped() {
+        let waiting = |stop: &Arc<AtomicBool>| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let began = Instant::now();
+                wait_until_open(&stop);
+                began.elapsed()
+            })
+        };
+        let go = Arc::new(AtomicBool::new(false));
+        assert!(waiting(&go).join().unwrap() < Duration::from_millis(40), "nothing is being opened");
+
+        let (first, second) = (Opening::begin(), Opening::begin());
+        let system = waiting(&go);
+        std::thread::sleep(Duration::from_millis(80));
+        drop(first);
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!system.is_finished(), "one is still being opened");
+        drop(second);
+        assert!(system.join().unwrap() >= Duration::from_millis(150));
+
+        // One that never opens: the system audio that is stopped does not wait on.
+        let _hangs = Opening::begin();
+        let stop = Arc::new(AtomicBool::new(false));
+        let system = waiting(&stop);
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(!system.is_finished());
+        stop.store(true, Ordering::SeqCst);
+        assert!(system.join().unwrap() < Duration::from_secs(1));
+    }
 
     // 100 Hz keeps "seconds" cheap: one 100-frame buffer = 1 s.
     const RATE: u32 = 100;

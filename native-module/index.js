@@ -586,6 +586,7 @@ module.exports.deactivateDodoKey = nativeBinding.deactivateDodoKey
 module.exports.deliverClicksWithoutActivation = nativeBinding.deliverClicksWithoutActivation
 module.exports.getCalendarEvents = nativeBinding.getCalendarEvents
 module.exports.getDefaultInputDeviceId = nativeBinding.getDefaultInputDeviceId
+module.exports.defaultInputDeviceIdInBackground = nativeBinding.defaultInputDeviceIdInBackground
 module.exports.getDisplayMirrorState = nativeBinding.getDisplayMirrorState
 module.exports.getDefaultOutputDeviceId = nativeBinding.getDefaultOutputDeviceId
 module.exports.getFrontWindows = nativeBinding.getFrontWindows

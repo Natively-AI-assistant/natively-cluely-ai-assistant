@@ -6496,6 +6496,18 @@ export class AppState {
     // does not negotiate input while the aggregate device IO proc is active.
     // Mic usually survives sleep, but recreate to be safe; cpal exclusive mode
     // on Windows can silently drop the stream.
+    const micFailed = (err: unknown) => {
+      console.error('[Main] Resume: failed to restart mic capture:', err);
+      this.meetingAudio.captureFailed('mic', err);
+      this.sendAudioCaptureFailed( {
+        channel: 'mic',
+        message: 'Microphone did not restart after wake. Close other apps using the mic, then restart the meeting.',
+        attempt: 0,
+        maxAttempts: 0,
+        terminal: true,
+        stuck: false,
+      });
+    };
     const sleptMic = this.microphoneCapture;
     if (sleptMic) {
       try {
@@ -6515,18 +6527,10 @@ export class AppState {
         this._micSttRateApplied = false;
         this.wireMicCapture(this.microphoneCapture, '(Resume)');
         this.microphoneCapture.start();
+        this.whenMicFailsToOpen(this.microphoneCapture, micFailed);
       }
     } catch (err) {
-      console.error('[Main] Resume: failed to restart mic capture:', err);
-      this.meetingAudio.captureFailed('mic', err);
-      this.sendAudioCaptureFailed( {
-        channel: 'mic',
-        message: 'Microphone did not restart after wake. Close other apps using the mic, then restart the meeting.',
-        attempt: 0,
-        maxAttempts: 0,
-        terminal: true,
-        stuck: false,
-      });
+      micFailed(err);
     }
 
     // System audio (CoreAudio Tap is the most fragile across sleep cycles).
@@ -7053,6 +7057,7 @@ export class AppState {
     }
 
     const screenCapability = await resolveMacSystemAudioCapability('audio reconfigure');
+    if (!this.isMeetingActive || this._meetingGeneration !== generation) return;
     if (screenCapability.effectiveDenied) {
       const message = screenCapability.message ?? formatPermissionMessage('screen-recording-denied');
       console.warn('[Main] Skipping SystemAudioCapture reconfigure — Screen Recording permission denied. Meeting will run mic-only.');
@@ -7109,6 +7114,9 @@ export class AppState {
       const oldMicrophoneCapture = this.microphoneCapture;
       this.microphoneCapture = null;
       await oldMicrophoneCapture.destroy();
+      // A slow one takes seconds to close. The meeting can have ended by then, or
+      // another change of device have built its own microphone.
+      if (!this.isMeetingActive || this._meetingGeneration !== generation || this.microphoneCapture) return;
     }
 
     try {
@@ -7891,6 +7899,7 @@ export class AppState {
   // this._lastRequestedInputDeviceId (empty = the new default).
   private _defaultInputWatcherInterval: NodeJS.Timeout | null = null;
   private _lastObservedDefaultInputId = '';
+  private _micOpening: Promise<void> | null = null;
   /** The last look found no microphone at all. */
   private _defaultInputGone = false;
 
@@ -7901,18 +7910,36 @@ export class AppState {
       console.log('[DefaultInputWatcher] Native getDefaultInputDeviceId unavailable — skipping.');
       return;
     }
-    const read = (): string => {
-      try { return NativeModule.getDefaultInputDeviceId() || ''; } catch { return ''; }
+    // On a worker thread: the device is asked for its name, and one that is slow to answer
+    // held the app at every look (2027-01-01). An older native module asks here.
+    const read = async (): Promise<string> => {
+      try {
+        return (await (NativeModule.defaultInputDeviceIdInBackground ?? NativeModule.getDefaultInputDeviceId)()) || '';
+      } catch { return ''; }
     };
-    this._lastObservedDefaultInputId = read();
-    this.noteMicDevice();
-    console.log(`[DefaultInputWatcher] Started. Initial default input: ${this._lastObservedDefaultInputId || '(none)'}`);
 
     let listing = false;
-    const look = (listed?: { current: string; inputs: AudioDevice[] }): void => {
-      if (this._isQuitting) return;
+    let listed: { current: string; inputs: AudioDevice[] } | null = null;
+    // One question at a time; the first is what the default is now.
+    let asking = true;
+    void read().then((current) => {
+      asking = false;
+      if (this._defaultInputWatcherInterval !== watcher) return;
+      this._lastObservedDefaultInputId = current;
+      this.noteMicDevice();
+      console.log(`[DefaultInputWatcher] Started. Initial default input: ${current || '(none)'}`);
+    });
+    const look = async (): Promise<void> => {
+      if (asking || this._isQuitting) return;
+      let answered = '';
+      if (this.isMeetingActive && this.microphoneCapture) {
+        asking = true;
+        answered = await read();
+        asking = false;
+        if (this._isQuitting || this._defaultInputWatcherInterval !== watcher) return;
+      }
       const mic = this.microphoneCapture;
-      const current = this.isMeetingActive && mic ? read() : '';
+      const current = this.isMeetingActive && mic ? answered : '';
       const returned = !!current && this._defaultInputGone && mic!.isSilent();
       // Kept while a recovery has taken the mic away, or runs: those ticks decide nothing.
       if (this.isMeetingActive && mic && !current) this._defaultInputGone = true;
@@ -7925,11 +7952,14 @@ export class AppState {
         listing = true;
         void AudioDevices.list('input').then((inputs) => {
           listing = false;
-          if (this._defaultInputWatcherInterval === watcher) look({ current, inputs });
+          if (this._defaultInputWatcherInterval !== watcher) return;
+          listed = { current, inputs };
+          void look();
         });
         return;
       }
       const inputs = listed?.inputs ?? [];
+      listed = null;
       const changedToBluetooth = moved && this.isBluetoothInputName(current);
       const want = current.toLowerCase();
       const selectable = !isInternalCaptureDevice(current) && inputs.some((d) => d.id.toLowerCase() === want || d.name.toLowerCase() === want);
@@ -7959,7 +7989,7 @@ export class AppState {
       this._micRecoveryAttempts = 0;
       mic!.emit('error', new Error(`Default microphone changed to "${current}"`));
     };
-    const watcher = setInterval(() => look(), 4000);
+    const watcher = setInterval(() => void look(), 4000);
     this._defaultInputWatcherInterval = watcher;
   }
 
@@ -8309,8 +8339,8 @@ export class AppState {
             const inputs = this._lastRequestedInputDeviceId ? await AudioDevices.list('input') : [];
             if (!isMicRecoveryCurrentMeeting()) return;
 
-            // Tear down + recreate the mic. Because MicrophoneCapture is lazy-init,
-            // mic.start() constructs the cpal input stream. System audio is
+            // Tear down + recreate the mic. mic.start() opens the cpal input
+            // stream, and whenOpen() waits for it. System audio is
             // already paused (above the loop) so cpal does not negotiate the mic
             // stream while the CoreAudio aggregate device IO proc is active —
             // same HAL ordering invariant as startMeeting.
@@ -8341,6 +8371,7 @@ export class AppState {
               try {
                 if (resolveRequestedInputDevice(this._lastRequestedInputDeviceId, inputs).status === 'missing') throw new Error('the device is not connected');
                 this.microphoneCapture.start();
+                await freshMic.whenOpen();
               } catch (startErr) {
                 // FALL BACK ON THE SURFACE THAT ACTUALLY THROWS.
                 //
@@ -8349,7 +8380,7 @@ export class AppState {
                 // LAZY: its constructor never touches the HAL (doing so would
                 // light the macOS orange mic indicator outside a meeting), so a
                 // missing or unopenable device cannot be detected until start()
-                // builds the native monitor. Every recovery attempt therefore
+                // opens it (start() throws, or whenOpen() rejects). Every recovery attempt therefore
                 // retried the identical dead device id forever.
                 const failedDeviceId = this._lastRequestedInputDeviceId;
                 if (!failedDeviceId) throw startErr;
@@ -8367,6 +8398,8 @@ export class AppState {
                 if (!isMicRecoveryCurrentMeeting() || this.microphoneCapture !== freshMic) return;
                 this._lastRequestedInputDeviceId = undefined;
                 this.microphoneCapture.start();
+                await freshMic.whenOpen();
+                if (!isMicRecoveryCurrentMeeting() || this.microphoneCapture !== freshMic) return;
                 this.broadcastDeviceSelection({
                   kind: 'input',
                   requested: failedDeviceId,
@@ -8590,6 +8623,7 @@ export class AppState {
       this.audioTestCapture = new MicrophoneCapture(deviceId || undefined);
       attachAudioTestListeners(this.audioTestCapture);
       this.audioTestCapture.start();
+      await this.audioTestCapture.whenOpen();
     } catch (err) {
       console.warn('[Main] Failed to start audio test on preferred device. Falling back to default.', err);
       // RC-02 fix: explicitly stop and null the failed capture before creating
@@ -8603,6 +8637,7 @@ export class AppState {
         this.audioTestCapture = new MicrophoneCapture();
         attachAudioTestListeners(this.audioTestCapture);
         this.audioTestCapture.start();
+        await this.audioTestCapture.whenOpen();
       } catch (fallbackErr) {
         console.error('[Main] Failed to start audio test:', fallbackErr);
         throw fallbackErr;
@@ -8755,22 +8790,19 @@ export class AppState {
    * watchdog never armed and the whole meeting sat dead behind one generic
    * banner. Live-reproduced in scripts/audit/F-105-repro.mjs.
    *
-   * Mic first — the lazy mic start constructs the cpal input stream; doing it
-   * before the CoreAudio tap avoids HAL contention (same ordering invariant
-   * as every call site this replaces).
+   * Mic first — its start opens the cpal input stream; doing that before the
+   * CoreAudio tap avoids HAL contention (same ordering invariant as every call
+   * site this replaces). The mic opens on a thread of its own, and the system
+   * capture's thread waits for it (native microphone::wait_until_open).
    */
   private startCaptureChannels(context: string): CaptureChannelStartResult {
     const started = { mic: false, system: false };
     // Whether the capture itself is what failed: after it the speech provider starts.
     let captureStarted = false;
-    try {
-      this.microphoneCapture?.start();
-      captureStarted = true;
-      this.googleSTT_User?.start();
-      started.mic = true;
-    } catch (err) {
+    const mic = this.microphoneCapture;
+    const micFailed = (err: unknown, capture: boolean) => {
       console.error(`[Main] ${context}: mic channel failed to start:`, err);
-      if (!captureStarted) this.meetingAudio.captureFailed('mic', err);
+      if (capture) this.meetingAudio.captureFailed('mic', err);
       this.sendAudioCaptureFailed({
         channel: 'mic',
         // The cause is in the log line above.
@@ -8780,6 +8812,15 @@ export class AppState {
         terminal: true,
         stuck: false,
       });
+    };
+    try {
+      this.microphoneCapture?.start();
+      captureStarted = true;
+      if (mic) this.whenMicFailsToOpen(mic, (err) => micFailed(err, true));
+      this.googleSTT_User?.start();
+      started.mic = true;
+    } catch (err) {
+      micFailed(err, !captureStarted);
     }
     captureStarted = false;
     try {
@@ -8804,12 +8845,33 @@ export class AppState {
     // a meeting begun without audio (Ambient AI Chat) becomes one with it: only
     // when a capture actually started, or the overlay would say it is listening
     // to nothing.
-    const begunWithout = this._meetingWithoutAudio;
-    if (this.isMeetingActive && ((started.mic && this.microphoneCapture) || (started.system && this.systemAudioCapture))) {
+    const hears = () => {
+      const begunWithout = this._meetingWithoutAudio;
       this.setMeetingWithoutAudio(false);
       if (begunWithout) this.meetingHearsNow();
+    };
+    if (this.isMeetingActive && started.system && this.systemAudioCapture) hears();
+    else if (this.isMeetingActive && started.mic && mic) {
+      // The mic alone: not before it is really open.
+      const generation = this._meetingGeneration;
+      void mic.whenOpen().then(() => {
+        if (this.isMeetingActive && this._meetingGeneration === generation && this.microphoneCapture === mic) hears();
+      }, () => { /* reported above */ });
     }
     return started;
+  }
+
+  /**
+   * The mic opens after start() has returned. `failed`: it could not, and it is still the
+   * meeting's. Told once: a meeting's start goes through startCaptureChannels twice.
+   */
+  private whenMicFailsToOpen(mic: MicrophoneCapture, failed: (err: unknown) => void): void {
+    const opening = mic.whenOpen();
+    if (opening === this._micOpening) return;
+    this._micOpening = opening;
+    opening.catch((err) => {
+      if (this.isMeetingActive && this.microphoneCapture === mic) failed(err);
+    });
   }
 
   /**

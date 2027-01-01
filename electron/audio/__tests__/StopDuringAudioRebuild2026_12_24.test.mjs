@@ -38,6 +38,7 @@ function captures() {
       made.push(this);
     }
     start() { this.started++; if (this.failStart) throw new Error('no such device'); }
+    whenOpen() { return this.opening ?? Promise.resolve(); }
     stop() { this.stopped = true; }
     disablePreWarm() {}
     destroy() { this.destroyed = true; return (this.teardown ??= new Promise((r) => { this.release = r; })); }
@@ -49,7 +50,7 @@ function captures() {
 function resumeRig({ permission = async () => ({ effectiveDenied: false }) } = {}) {
   const c = captures();
   const failures = [];
-  const app = appState(['restartCapturesAfterResume'], {
+  const app = appState(['restartCapturesAfterResume', 'whenMicFailsToOpen'], {
     console: quiet,
     MicrophoneCapture: c.Mic,
     SystemAudioCapture: c.Sys,

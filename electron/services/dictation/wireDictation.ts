@@ -97,7 +97,7 @@ async function transcribeWithPlan(w: DictationWiring, clip: SpeechClip): Promise
 
 async function openMicrophone(w: DictationWiring, sink: DictationAudioSink): Promise<DictationCapture> {
     const { MicrophoneCapture } = require('../../audio/MicrophoneCapture');
-    const open = (deviceId?: string) => {
+    const open = async (deviceId?: string) => {
         const capture = new MicrophoneCapture(deviceId);
         let rate = 0;
         capture.on('data', (chunk: Buffer) => {
@@ -107,16 +107,17 @@ async function openMicrophone(w: DictationWiring, sink: DictationAudioSink): Pro
         capture.on('sample_rate_changed', (r: number) => { if (r > 0) rate = r; });
         capture.on('error', (err: Error) => sink.onError(err));
         capture.start();
+        await capture.whenOpen();
         return capture;
     };
     let capture: any;
     const wanted = w.inputDeviceId();
     try {
-        capture = open(wanted);
+        capture = await open(wanted);
     } catch (err) {
         if (!wanted) throw err;
         console.warn('[Dictation] saved microphone failed, using the default:', (err as Error)?.message);
-        capture = open(undefined);
+        capture = await open(undefined);
     }
     return {
         stop: async () => {

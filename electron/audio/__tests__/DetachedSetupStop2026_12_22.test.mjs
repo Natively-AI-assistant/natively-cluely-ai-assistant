@@ -184,8 +184,8 @@ test('lib.rs: per-run flags, no wait for a run setting up, a bounded wait for on
   assert.match(start, /self\.stop_signal = Arc::new\(AtomicBool::new\(false\)\);/, 'a fresh stop flag per run');
   assert.match(start, /self\.sample_rate = Arc::new\(AtomicU32::new\(CANONICAL_STT_RATE\)\);/, "a stale run can't publish over this one");
   assert.doesNotMatch(start, /self\.stop_signal\.store\(false/, 'the shared flag is never reset (that revived a let-go run)');
-  assert.match(start, /capturing: self\.capturing\.load\(Ordering::SeqCst\),/);
-  assert.match(start, /let limit = if self\.capturing \{ STOP_JOIN_LIMIT \} else \{ Duration::ZERO \};/);
+  assert.match(start, /let capturing = self\.capturing\.load\(Ordering::SeqCst\);/);
+  assert.match(start, /limit: if capturing \{ STOP_JOIN_LIMIT \} else \{ Duration::ZERO \},/);
   assert.match(lib, /const STOP_JOIN_LIMIT: Duration = Duration::from_millis\(3000\);/);
   // The let-go run checks its flag before it publishes or reports anything.
   const publish = start.indexOf('*b = stream.backend_name().to_string();');

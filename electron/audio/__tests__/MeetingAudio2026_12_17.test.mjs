@@ -216,7 +216,6 @@ describe('capture errors', () => {
   test('an error that names a device, or may: a fixed sentence and a code', () => {
     const cases = [
       [`Failed: Input device '${NAME}' not found. Available devices: ${NAME}, MacBook Pro Microphone`, 'input_device_not_found'],
-      [`[MicrophoneCapture] Failed to recreate stream: Input device '${NAME}' not found. Available devices: `, 'input_device_not_found'],
       [`Failed: Failed to get default input config: ${NAME} is gone`, 'mic_config_failed'],
       [`Failed: supported_input_configs failed: ${NAME}`, 'mic_config_failed'],
       [`Failed to start stream: ${NAME}`, 'mic_start_failed'],
@@ -271,6 +270,7 @@ describe('capture errors', () => {
       ['[SystemAudioCapture] FATAL: All init attempts failed: ScreenCaptureKit content callback never fired (10s) — likely Screen Recording permission denied', 'sck_no_answer'],
       ['[AudioFallback] System audio capture failed: Error: no system audio track was granted', 'chromium_no_track'],
       ['[AudioFallback] Microphone capture failed: mic capture did not start within 15 s', 'chromium_timeout'],
+      ['The microphone did not open within 15 s', 'mic_open_timeout'],
     ]) {
       const f = captureErrorFields(new Error(message))
       assert.equal(f.error_code, code, message)
@@ -282,12 +282,13 @@ describe('capture errors', () => {
   test('the texts are the ones the code has: a reworded one falls to the fixed sentence, and this says so', () => {
     const rust = ['lib.rs', 'microphone.rs', 'speaker/sck.rs', 'speaker/windows.rs'].map((f) => read(`native-module/src/${f}`)).join('\n')
     for (const text of ["Input device '{}' not found. Available devices: {}", 'No input device found', 'Failed to get default input config: ', 'supported_input_configs failed: ', 'Failed to start stream: ', 'Microphone exposes no supported format (need F32/I16/I32). Default was {:?}.',
-      '[MicrophoneCapture] CPAL error: ', '[MicrophoneCapture] Failed to recreate stream: ', 'no render device could be captured: ', 'WASAPI init failed: ', 'WASAPI init timed out after 5s (no default render device, or device busy in exclusive mode)', 'WASAPI loopback read failed ', 'WASAPI audio session disconnected ({:?})',
+      '[MicrophoneCapture] CPAL error: ', 'no render device could be captured: ', 'WASAPI init failed: ', 'WASAPI init timed out after 5s (no default render device, or device busy in exclusive mode)', 'WASAPI loopback read failed ', 'WASAPI audio session disconnected ({:?})',
       'default render device unavailable (no console or communications default)', 'ScreenCaptureKit stopped the system-audio stream ({} code {}): {}', 'ScreenCaptureKit access denied: ', 'SCK start failed: ', 'ScreenCaptureKit add_stream_output failed: ', 'ScreenCaptureKit system-audio stream was stopped from the macOS screen-sharing menu',
       'ScreenCaptureKit content callback never fired (10s) — likely Screen Recording permission denied', '[SystemAudioCapture] Capture stream stopped by the system: ', '[SystemAudioCapture] FATAL: stream() failed: ', '[SystemAudioCapture] FATAL: All init attempts failed: ', 'Capture already running']) assert.ok(rust.includes(text), text)
     const cpal = read('native-module/vendor/cpal/src/error.rs')
     for (const text of ['A backend-specific error has occurred: {}', 'The requested device is no longer available. For example, it has been unplugged.', 'The requested stream type is not supported by the device.', 'The requested stream configuration is not supported by the device.']) assert.ok(cpal.includes(text), text)
     assert.ok(rust.includes('the audio backend failed while opening the microphone (device removed?)'))
+    assert.ok(read('electron/audio/MicrophoneCapture.ts').includes('`The microphone did not open within ${OPEN_LIMIT_MS / 1000} s`'))
     for (const f of ['SystemAudioCapture.ts', 'MicrophoneCapture.ts']) assert.ok(read(`electron/audio/${f}`).includes('Native audio engine unavailable — the audio capture module failed to load. Reinstall the app (dev: npm run build:native).'))
     assert.ok(read('electron/audio/fallback/rendererCaptureMonitor.ts').includes("[AudioFallback] ${this.kind === 'mic' ? 'Microphone' : 'System audio'} capture failed: ${reason}"))
     assert.ok(read('electron/audio/fallback/capture.html').includes('no system audio track was granted'))
@@ -931,9 +932,9 @@ describe('the wiring in main.ts', () => {
     const run = (broken) => {
       const h = meeting()
       const started = []
-      const part = (name) => ({ start: () => { if (broken === name) throw new Error(`${name} is down`); started.push(name) } })
+      const part = (name) => ({ start: () => { if (broken === name) throw new Error(`${name} is down`); started.push(name) }, whenOpen: async () => {} })
       const banners = []
-      const app = host(['startCaptureChannels'], {
+      const app = host(['startCaptureChannels', 'whenMicFailsToOpen'], {
         meetingAudio: h.audio, microphoneCapture: part('mic'), googleSTT_User: part('mic stt'), systemAudioCapture: part('system'), googleSTT: part('system stt'),
         sendAudioCaptureFailed: (b) => banners.push(b.channel),
       })

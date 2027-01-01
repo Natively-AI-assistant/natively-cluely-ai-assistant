@@ -46,6 +46,7 @@ function meeting(platform, { inputs, defaultOutput = 'speakers', defaultInput = 
   class Capture extends EventEmitter {
     constructor(id) { super(); this.id = id; this.destroyed = false; }
     start() { d.opened.push([this.kind, this.id ?? 'default']); }
+    async whenOpen() {}
     async stop() {}
     async destroy() { this.destroyed = true; }
     async retargetDevice(id) { this.id = id ?? undefined; }
@@ -161,7 +162,7 @@ for (const platform of Object.keys(PLATFORMS)) {
       const errors = [];
       d.app.microphoneCapture = Object.assign(new EventEmitter(), { isSilent: () => false });
       d.app.microphoneCapture.on('error', (e) => errors.push(e.message));
-      d.app.startDefaultInputWatcher();
+      d.app.startDefaultInputWatcher(); await settle();
       return Object.assign(d, { errors, look: async () => { mock.timers.tick(4000); await settle(); } });
     }
 
