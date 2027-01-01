@@ -2509,6 +2509,7 @@ export class WindowHelper {
   // gates the toggle window's visibility.
   public setOverlayUiState(state: { hasContent?: boolean } & Record<string, unknown>): void {
     const wasExpanded = this.isOverlayExpanded();
+    if (wasExpanded && state?.expanded === false) this.overlayCollapsing = true;
     this.lastOverlayUiState = state;
     this.toggleHasContent = !!state?.hasContent;
     for (const w of [this.pillWindow, this.toggleWindow]) {
@@ -2860,6 +2861,7 @@ export class WindowHelper {
     // A hidden switch holds the overlay down against its own renderer's show
     // requests (isOverlayHeldHidden); any real show releases it.
     this.overlayHeldHidden = !!opts?.hidden;
+    this.overlayCollapsing = false;
     // A question can be asked here without a meeting too: its first one paid for the whole answer
     // path being compiled. Once per process, in small steps, as at the start of a meeting.
     if (!opts?.hidden) {
@@ -3058,6 +3060,18 @@ export class WindowHelper {
     return this.overlayHeldHidden;
   }
 
+  /**
+   * The user has hidden the overlay, and its page takes the window away 400 ms
+   * later. An answer in that time opens the page again and cancels the hide; with
+   * Phone-only output (#878) the show it asks for is refused, so the overlay would
+   * stay on screen. A show by the user (Toggle Visibility, the tray) ends this.
+   */
+  private overlayCollapsing = false;
+  public finishOverlayCollapse(): void {
+    if (this.overlayCollapsing && this.overlayWindow?.isVisible()) this.hideOverlay();
+    this.overlayCollapsing = false;
+  }
+
   public switchToLauncher(inactive?: boolean, opts?: { hidden?: boolean }): void {
     this.overlayHeldHidden = false;
     const requestedInactive = !!inactive;
@@ -3234,8 +3248,18 @@ export class WindowHelper {
   // Simplified setWindowMode that just calls switchers
   public setWindowMode(mode: 'launcher' | 'overlay', inactive?: boolean, opts?: { hidden?: boolean }): void {
     if (mode === 'launcher') {
+      if (!opts?.hidden && !this.isVisible() && this.appState.isPhoneOnlyOutputActive?.() === true) {
+        this.switchToLauncher(inactive, { ...opts, hidden: true });
+        return;
+      }
       this.switchToLauncher(inactive, opts);
     } else {
+      if (!opts?.hidden && this.appState.isPhoneOnlyOutputActive?.() === true) {
+        this.switchToOverlay(inactive, { ...opts, hidden: true });
+        // Keep overlayHeldHidden strictly for notepad meetings (planNotesClosed).
+        this.overlayHeldHidden = false;
+        return;
+      }
       this.switchToOverlay(inactive, opts);
     }
   }

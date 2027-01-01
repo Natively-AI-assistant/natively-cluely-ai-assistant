@@ -1990,6 +1990,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   phoneMirrorDisable: () => ipcRenderer.invoke('phone-mirror:disable'),
   phoneMirrorSetLan: (exposeOnLan: boolean) =>
     ipcRenderer.invoke('phone-mirror:set-lan', exposeOnLan),
+  phoneMirrorSetPhoneOnly: (enabled: boolean) =>
+    ipcRenderer.invoke('phone-mirror:set-phone-only', enabled),
   phoneMirrorRotateToken: () => ipcRenderer.invoke('phone-mirror:rotate-token'),
   phoneMirrorArmExtension: () => ipcRenderer.invoke('phone-mirror:arm-extension'),
   phoneMirrorListTabs: () => ipcRenderer.invoke('phone-mirror:list-tabs'),

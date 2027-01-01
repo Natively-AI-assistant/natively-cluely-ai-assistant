@@ -27,7 +27,7 @@
  */
 
 /** Flags the launcher-side subset may carry. Anything else is ignored. */
-const PARTIAL_KEYS = ['running', 'enabled', 'clients', 'extensionConnected', 'extPairedAt'];
+const PARTIAL_KEYS = ['running', 'enabled', 'clients', 'extensionConnected', 'extPairedAt', 'phoneOnlyOutput'];
 
 /**
  * @param {unknown} next
@@ -60,7 +60,8 @@ export function mergePhoneMirrorStatus(prev, next) {
       prev.running === n.running &&
       prev.clients === n.clients &&
       prev.extensionConnected === n.extensionConnected &&
-      prev.extPairedAt === n.extPairedAt
+      prev.extPairedAt === n.extPairedAt &&
+      prev.phoneOnlyOutput === n.phoneOnlyOutput
     ) {
       return prev;
     }

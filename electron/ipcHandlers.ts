@@ -274,6 +274,7 @@ import {
 import { nativelyApiBase } from './services/nativelyApiBase';
 import { nativelyIdentityHeaders } from './services/nativelyIdentity';
 import { startPhonePress, endStoppedPhoneAnswers, PHONE_LABELS, liveHelperLabel, formatCodeCorrection } from './services/phoneMirrorLiveAnswers';
+import { shouldSuppressOverlayShowRequest } from './services/phoneOnlyOutput';
 import { createPressStops } from './services/pressStops';
 import { proRefusal } from './services/proGate';
 import { createIpCountryLookup, fetchCheckoutGeo } from '../src/lib/ipCountry.mjs';
@@ -2648,6 +2649,16 @@ export function initializeIpcHandlers(appState: AppState): void {
     // show requests (WindowHelper.isOverlayHeldHidden).
     const wh = appState.getWindowHelper();
     if (wh.isOverlayHeldHidden() && wh.getOverlayWindow()?.webContents.id === event.sender.id) return;
+    if (
+      shouldSuppressOverlayShowRequest({
+        phoneOnlyActive: appState.isPhoneOnlyOutputActive?.() === true,
+        fromOverlay: wh.getOverlayWindow()?.webContents.id === event.sender.id,
+        inactive,
+      })
+    ) {
+      wh.finishOverlayCollapse();
+      return;
+    }
     // With no meeting running it would bring up the launcher in its place.
     if (wh.getCurrentWindowMode() === 'launcher' && wh.getOverlayWindow()?.webContents.id === event.sender.id) return;
     // Default show main window (Launcher usually)
@@ -23060,6 +23071,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       enabled: (info as any)?.enabled,
       clients: (info as any)?.clients,
       extensionConnected: (info as any)?.extensionConnected,
+      phoneOnlyOutput: (info as any)?.phoneOnlyOutput,
       // A number, not a payload: ends Companion's pairing countdown on a Re-pair,
       // which changes none of the flags above (PhoneMirrorService /pair).
       extPairedAt: (info as any)?.extPairedAt,
@@ -23344,6 +23356,15 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  safeHandle('phone-mirror:set-phone-only', async (_, enabled: boolean) => {
+    try {
+      return await appState.setPhoneOnlyOutput(!!enabled);
+    } catch (e: any) {
+      console.error('[IPC] phone-mirror:set-phone-only error:', e);
+      return { error: e?.message || 'failed to update phone-only setting' };
+    }
+  });
+
   safeHandle('phone-mirror:rotate-token', async () => {
     try {
       return await PhoneMirrorService.getInstance().rotateToken();
@@ -23587,6 +23608,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Show / Hide (#667): main's Toggle Visibility path, not the renderer's
       // global-shortcut channel (Cmd/Ctrl+B is handled in main).
       appState.setVisibilityFromPhone(cmd.visible, cmd.id);
+    } else if (cmd.type === 'phone-only') {
+      await appState.setPhoneOnlyOutput(cmd.enabled).catch((e: any) => console.error('[IPC] phone-only from the phone:', e?.message));
     } else if (cmd.type === 'action') {
       // Re-use the same global-shortcut dispatch path the keyboard uses.
       // This keeps phone actions identical to key-triggered stealth actions.

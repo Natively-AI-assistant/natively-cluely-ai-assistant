@@ -2090,6 +2090,7 @@ export class AppState {
     });
     this.windowHelper.onVisibilityChange(() => this.phoneVisibility?.windowChanged());
     this.phoneVisibility.start();
+    PhoneMirrorService.getInstance().onPhoneOnlyStart(() => this.hideOverlayForPhoneOnly());
     // Closing the notepad never leaves the screen empty (utils/meetingSurface.ts):
     // after a Stop it brings up the launcher Stop held back (endMeeting); during
     // a notepad meeting it goes home, as the overlay's logo does, and the
@@ -4598,7 +4599,7 @@ export class AppState {
       const { Notification } = require('electron');
       return Notification.isSupported() ? new Notification(options) : null;
     },
-    blocked: () => nativePromptsBlocked(() => this.isUndetectable) || this.getDisguise() !== 'none',
+    blocked: () => nativePromptsBlocked(() => this.isUndetectable) || this.getDisguise() !== 'none' || this.isPhoneOnlyOutputActive(),
     onKeepListening: () => this.meetingAutoStop.keepGoing(),
   });
 
@@ -10640,6 +10641,33 @@ export class AppState {
     this.phoneVisibility?.request(visible, requestId);
   }
 
+  /** Whether Phone-only output (#878) is currently keeping desktop windows hidden. */
+  public isPhoneOnlyOutputActive(): boolean {
+    try {
+      return PhoneMirrorService.getInstance().isPhoneOnlyOutputActive();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Phone-only output (#878) just took effect: an overlay on screen goes away.
+   * The Launcher is left alone, so Settings stays while the user switches it on
+   * or scans the pairing code there.
+   */
+  private hideOverlayForPhoneOnly(): void {
+    if (!this.isPhoneOnlyOutputActive()) return;
+    if (this.windowHelper.getCurrentWindowMode() === 'overlay' && this.windowHelper.isVisible()) this.hideMainWindow();
+  }
+
+  /** Switch Phone-only output (#878) on or off, from Settings or from the phone. */
+  public async setPhoneOnlyOutput(enabled: boolean): Promise<import('./services/PhoneMirrorService').PhoneMirrorInfo> {
+    const svc = PhoneMirrorService.getInstance();
+    const info = await svc.setPhoneOnlyOutput(enabled);
+    this.hideOverlayForPhoneOnly();
+    return info;
+  }
+
   private revealAfterMirrorHide(show: () => void): void {
     const reveal = presentationMirrorGuard?.noteUserReveal();
     if (!(reveal?.restored && this.windowHelper.isVisible())) show();
@@ -10905,15 +10933,17 @@ export class AppState {
     const screenshotPath = await this.takeScreenshot(false);
     const preview = await this.getImagePreview(screenshotPath);
     guideScreenshotTaken();
-    // Ensure the window is visible so the user can see the response without stealing focus
-    this.showMainWindow(true);
-    // win.focus() can cause macOS to re-activate the app. Re-hide the dock
-    // if we are in undetectable mode.
-    if (process.platform === 'darwin' && this.isUndetectable) {
-      if (app.dock) app.dock.hide();  // app.dock is macOS-only (undefined elsewhere); darwin+isUndetectable gated at 6599
-    } else if (process.platform === 'darwin' && this.hideDockIcon) {
-      // "Hide Dock icon" (#786): the same re-activation can reveal the tile.
-      this.reassertDockPolicy();
+    if (!this.isPhoneOnlyOutputActive()) {
+      // Ensure the window is visible so the user can see the response without stealing focus
+      this.showMainWindow(true);
+      // win.focus() can cause macOS to re-activate the app. Re-hide the dock
+      // if we are in undetectable mode.
+      if (process.platform === 'darwin' && this.isUndetectable) {
+        if (app.dock) app.dock.hide();  // app.dock is macOS-only (undefined elsewhere); darwin+isUndetectable gated at 6599
+      } else if (process.platform === 'darwin' && this.hideDockIcon) {
+        // "Hide Dock icon" (#786): the same re-activation can reveal the tile.
+        this.reassertDockPolicy();
+      }
     }
     const mainWindow = this.getMainWindow();
     this.sendToWindow(mainWindow, 'capture-and-process', {
