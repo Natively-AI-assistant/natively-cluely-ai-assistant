@@ -5,7 +5,7 @@ import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
-    Zap, MessageSquareQuote, Feather, Wifi,
+    Zap, MessageSquareQuote, Feather, AudioLines,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -123,13 +123,15 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // row does not say "new model"; what changed is what it catches (premium 838b0cf:
 // short requests 7 to 30 of 34, 15 languages 18 to 39 of 45). Featherlight: 1,949 to
 // 722 MB on a Mac, 2,973 to 839 on Windows, 737 to 428 MB of memory at rest there.
-// Live text: 1.1 s after the network on average (84b4ce8f6).
+// TinyASR (2027-01-02, the owner's pick, #882) replaces "Live text that bounces back" to
+// keep five. Optimized for Natively: the two patches in native-module/vendor/tinyasr/NATIVELY.md,
+// and one copy for both channels.
 const WHATS_NEW: AboutItem[] = [
     { title: 'Natively got a lot faster', body: 'It starts and answers sooner, and long files or a slow headset no longer freeze it.', Icon: Zap },
     { title: 'Answers that stay true to you', body: 'They follow what you said aloud, and no longer make up experience for you.', Icon: MessageSquareQuote },
     { title: 'A sharper Auto Answer', body: 'It catches short questions it used to miss, and hears them in many more languages.', Icon: AutoAnswerIcon },
     { title: 'Featherlight', body: 'Less than half the size on your disk, and it gives memory back when unused.', Icon: Feather },
-    { title: 'Live text that bounces back', body: 'After a lost connection it returns in about a second, with what was said meanwhile.', Icon: Wifi },
+    { title: 'TinyASR is here, optimized for Natively', body: 'Small speech models for 45 languages that run on your own computer. In Audio.', Icon: AudioLines },
 ];
 
 // Compressed 2026-09-25 at the owner's request. Not numbered: they are not a
