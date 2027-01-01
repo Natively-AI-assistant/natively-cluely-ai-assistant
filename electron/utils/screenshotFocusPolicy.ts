@@ -5,9 +5,8 @@
  * screenshot shortcuts are global, so the user is normally in another app when
  * they press one. The IPC handlers used AppState's default `restoreFocus = true`,
  * and `restoreWindowsAfterScreenshot` then called `show()` + `focus()` on the
- * window it had hidden. That can take the focus from the app in front: always for
- * the launcher, and for the overlay when it is focusable (windowsFocusPolicy
- * leaves it so without the keyboard hook).
+ * windows it had hidden. That takes the focus from the app in front when they are
+ * focusable: on Windows only without the keyboard hook (windowsFocusPolicy).
  *
  * So the focus goes back to Natively only if a Natively window had it when the
  * capture was asked for. macOS never activates on a restore
