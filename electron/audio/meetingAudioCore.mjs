@@ -137,7 +137,7 @@ const NATIVE_MODULE_MISSING = 'Native audio engine unavailable — the audio cap
 const exactly = (...texts) => new RegExp(`^(?:${texts.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`)
 
 /** What the native module and the wrappers put before an error's own sentence. */
-const LEAD = /^(?:(?:Failed|\[MicrophoneCapture\] Failed to recreate stream|\[SystemAudioCapture\] FATAL: (?:stream\(\) failed|All init attempts failed)|\[SystemAudioCapture\] Capture stream stopped by the system|\[SystemAudioCapture\] FATAL|WASAPI init failed|\[AudioFallback\] (?:Microphone|System audio) capture failed(?:: Error)?): )+/
+const LEAD = /^(?:(?:Failed|\[SystemAudioCapture\] FATAL: (?:stream\(\) failed|All init attempts failed)|\[SystemAudioCapture\] Capture stream stopped by the system|\[SystemAudioCapture\] FATAL|WASAPI init failed|\[AudioFallback\] (?:Microphone|System audio) capture failed(?:: Error)?): )+/
 
 /** Sentences that are wholly ours, matched from end to end: nothing from the system can be in them, so they are sent as they are. */
 const OURS = [
@@ -147,6 +147,7 @@ const OURS = [
   [exactly('No input device found'), 'no_input_device'],
   // MicrophoneCapture's own watch: nothing came for a few seconds, the microphone is opened again.
   [exactly('The microphone stopped delivering audio'), 'mic_stopped_delivering'],
+  [/^The microphone did not open within \d{1,3} s$/, 'mic_open_timeout'],
   // What cpal says when a microphone cannot be opened (native-module/vendor/cpal/src/error.rs), and what we say when it panics.
   [exactly('The requested device is no longer available. For example, it has been unplugged.'), 'mic_device_gone'],
   [exactly('The requested stream configuration is not supported by the device.', 'The requested stream type is not supported by the device.'), 'mic_config_unsupported'],
@@ -254,7 +255,7 @@ const routeOf = (provider) => (provider === UNKNOWN_AI ? 'unknown' : speechRoute
  * @param {(name: string, properties: Record<string, unknown>) => void} deps.emit sends one event
  * @param {{ mic: string | null, system: string | null }} deps.fallback why Chromium captures a channel instead of the native module (fallbackPolicy.ts), or null
  * @param {() => boolean} deps.ownSpeechServer the user typed an address for OpenAI's speech
- * @param {() => { inputs: number, outputs: number }} deps.countDevices asks the system, so only for a group of changes
+ * @param {() => Promise<{ inputs: number, outputs: number }>} deps.countDevices asks the system, which can take seconds, so only for a group of changes
  */
 export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeechServer, countDevices, now, defer, setTimer, clearTimer }) {
   let meeting = null
@@ -313,12 +314,10 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
   }
   const channelOf = (name) => (meeting && Object.hasOwn(meeting.channels, name) ? meeting.channels[name] : null)
 
-  function sendDevices(m, counted) {
+  function sendDevices(m, counts) {
     const d = m.devices
     if (!d) return
     m.devices = null
-    let counts = {}
-    if (counted) { try { counts = countDevices() ?? {} } catch { /* sent without */ } }
     emit('audio_devices_changed', { ...counts, default_input_changed: d.input, default_output_changed: d.output })
   }
 
@@ -347,7 +346,7 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
       if (!m) return
       flush()
       if (m.devices) { try { clearTimer(m.devices.timer) } catch { /* it finds no meeting */ } }
-      try { sendDevices(m, false) } catch { /* the summary matters more */ }
+      try { sendDevices(m) } catch { /* the summary matters more */ }
       meeting = null
       for (const counts of m.meter.summary()) {
         const c = m.channels[counts.channel]
@@ -433,7 +432,13 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
       if (!m.devices) {
         m.devices = { input: false, output: false, timer: null }
         m.devices[which] = true
-        m.devices.timer = setTimer(() => { if (meeting === m) { try { sendDevices(m, true) } catch { /* one event less */ } } }, DEVICE_BURST_MS)
+        m.devices.timer = setTimer(async () => {
+          if (meeting !== m) return
+          let counts
+          try { counts = await countDevices() } catch { /* sent without */ }
+          // Ended while it was counted: end() has sent it.
+          if (meeting === m) { try { sendDevices(m, counts) } catch { /* one event less */ } }
+        }, DEVICE_BURST_MS)
       }
       m.devices[which] = true
     },

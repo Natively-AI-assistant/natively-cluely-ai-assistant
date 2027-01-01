@@ -121,10 +121,10 @@ describe('wired into the prompt', () => {
   const src = fs.readFileSync(path.join(HERE, '..', 'generation', 'prompt-composer.ts'), 'utf8');
   test('under the question, in place of the answer-side note', () => {
     // With the own-answer section (2026-11-30 merge): a verdict still stands alone; the own-answer reading only when there is none.
-    assert.match(src, /heardQuestionPerspective\(policy\.id\) \+ \(toolVerdict \|\| \(ownDecided\.length \? ownAnswerDecidedNote\(ownDecided\) : heardQuestionAnswerSide\(/);
+    assert.match(src, /heardQuestionPerspective\(policy\.id\) \+ \(toolVerdict \|\| noRecord \|\| \(ownDecided\.length \? ownAnswerDecidedNote\(ownDecided\) : heardQuestionAnswerSide\(/);
   });
   test('the general experience notice, the story guard and the coverage note stand down for that turn', () => {
-    assert.match(src, /push\('personal_commitment', toolVerdict \|\| canDo \? '' : commitmentNotice\)/);
+    assert.match(src, /push\('personal_commitment', toolVerdict \|\| canDo \|\| noRecord \? '' : commitmentNotice\)/);
     assert.match(src, /push\('evidence_story', toolVerdict \? '' : evidenceStoryGuard\(/);
     assert.match(src, /push\('evidence_coverage', toolVerdict \? '' : weakEvidenceGuidance\(/);
   });

@@ -174,7 +174,7 @@ test('7: a stop holds the breadcrumb until the native stop returned, and never c
   for (const [file, label] of [['electron/audio/SystemAudioCapture.ts', 'system'], ['electron/audio/MicrophoneCapture.ts', 'mic']]) {
     const src = read(file);
     const stop = src.slice(src.indexOf('public stop(): Promise<void>'));
-    const nativeStop = stop.indexOf('monitor?.stop();');
+    const nativeStop = stop.indexOf(label === 'system' ? 'await stopNative(monitor);' : 'await closeNative(monitor);');
     assert.ok(stop.indexOf('this.startWatch.holdForStop();') < nativeStop, `${label}: held before the native stop`);
     assert.ok(stop.indexOf("this.startWatch.settle('stopped', startToken)") > nativeStop, `${label}: settled after it`);
   }

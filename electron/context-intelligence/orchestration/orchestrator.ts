@@ -51,6 +51,8 @@ export interface AnswerRequest {
   /** The question was spoken by the OTHER side (What-to-answer, not the user's own words, not a button's built-in
    *  question). Set by the engine bridge; absent = unknown = treated as not heard. */
   questionHeard?: boolean;
+  /** The meeting's recent speech, for a follow-up on what the user answered aloud. Never evidence. */
+  speech?: string;
   /**
    * Caller-supplied confidence for `transcriptQuestion` (0..1). When present it
    * replaces the flat 0.7 default, so the decision layer sees the extractor's
@@ -1103,7 +1105,7 @@ export async function orchestrate(
       // T7: pass this turn's scope so a topic from the PREVIOUS meeting/mode
       // cannot rewrite this question. `advance()` resets on scope change, but it
       // runs AFTER this line -- resetting on write cannot protect a read.
-      const ref = resolveAgainstSession(req.sessionId, rawQ, req.scope, { heard: req.questionHeard === true, modeId: req.modeId });
+      const ref = resolveAgainstSession(req.sessionId, rawQ, req.scope, { heard: req.questionHeard === true, modeId: req.modeId, speech: req.speech });
       referentResolution = {
         applied: Boolean(ref.usedState && ref.resolved !== rawQ),
         ...(ref.referent ? { referent: ref.referent } : {}),

@@ -83,5 +83,5 @@ test('the app hands the shared answer to all three watchers, and asks anew for t
     assert.match(after('private readonly meetingAutoStop', 'live: liveMeetings'), /native: \{ getMicUsers: sharedMicUsers \}/);
     assert.match(after('const meetingDetector = wireMeetingDetection({', 'isMeetingActive:'), /native: withSharedMicUsers\(loadNativeModule\(\), sharedMicUsers\)/);
     assert.match(after('private startDesktopCallSpeakers(', 'new DesktopCallSpeakers({'), /const native = withSharedMicUsers\(loadNativeModule\(\) as any, sharedMicUsers\)/);
-    assert.match(after('private followedInputDeviceId', 'private async reconfigureAudio'), /loadNativeModule\(\) as any\)\?\.getMicUsers\?\.\(\)/);
+    assert.match(after('private async followedInputDeviceId', 'private async reconfigureAudio'), /loadNativeModule\(\) as any\)\?\.getMicUsers\?\.\(\)/);
 });

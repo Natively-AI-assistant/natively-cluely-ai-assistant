@@ -219,6 +219,11 @@ const TopSearchPill: React.FC<TopSearchPillProps> = ({
         onExpansionChange?.(state !== 'idle');
     }, [state, onExpansionChange]);
 
+    // A question may follow: the first one waited 0.2 s for the answer path to be compiled.
+    useEffect(() => {
+        if (state !== 'idle') void window.electronAPI?.prepareFirstAnswer?.().catch(() => {});
+    }, [state]);
+
     useLayoutEffect(() => {
         if (state === 'idle') return;
         const bar = containerRef.current?.offsetParent;

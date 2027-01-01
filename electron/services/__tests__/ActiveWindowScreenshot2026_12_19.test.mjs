@@ -192,7 +192,7 @@ describe('wiring', () => {
     assert.ok(body.indexOf('getFrontmostAppPid()') < body.indexOf('withScreenshotCaptureSession('));
     assert.match(body, /platform === 'darwin' && typeof native\.getFrontmostAppPid === 'function'/);
     assert.match(body, /screen\.screenToDipRect\(null, r\)/);
-    assert.match(body, /takeSelectiveScreenshot\(area\)/);
+    assert.match(body, /takeSelectiveScreenshot\(area[,)]/);
     assert.match(main, /actionId === 'general:active-window-screenshot'[\s\S]{0,200}action: 'activeWindowScreenshot'/);
   });
 

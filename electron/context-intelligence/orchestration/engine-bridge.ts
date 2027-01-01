@@ -367,6 +367,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
         ? { transcriptQuestion: question }
         : { manualQuestion: question }),
       questionHeard: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app',
+      speech: input.conversationSummary,
       questionConfidence: input.questionConfidence,
       userAnswerPolicy,
       isFollowUp: input.isFollowUp,
@@ -719,6 +720,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       conversationHasScreenObservation: historyCarriesScreenText && Boolean(convoSummary),
       attachedSourceCount: input.attachedSourceCount,
       profileSourceCount: input.profileSourceCount,
+      profilePostingCount: input.resolvedProfileSources?.filter((s) => s.role === 'profile_job_description').length,
       // F-ACC-14: the source-available build has no Profile Intelligence; its
       // no-evidence wording must not send the user there.
       profileFeatureAvailable: profileFeatureAvailable(),

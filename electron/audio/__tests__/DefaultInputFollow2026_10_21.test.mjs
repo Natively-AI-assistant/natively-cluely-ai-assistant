@@ -19,7 +19,7 @@ const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 
 const base = {
   meetingActive: true, pinnedInput: undefined, hasCapture: true, busy: false,
-  previous: 'MacBook Air Microphone', current: 'Jabra Evolve2 30', currentIsBluetooth: false, builtInAvailable: false, currentSelectable: true,
+  previous: 'MacBook Air Microphone', current: 'Jabra Evolve2 30', openOn: 'MacBook Air Microphone', currentIsBluetooth: false, builtInAvailable: false, currentSelectable: true,
 };
 
 test('a new default mic is followed when the meeting uses the default', () => {
@@ -35,6 +35,13 @@ test('a mic the user picked, or meeting start switched to, is never left', () =>
 test('a Bluetooth default is not taken while a built-in mic exists (call mode), but is when it is the only mic', () => {
   assert.equal(defaultInputDecision({ ...base, current: 'AirPods Pro', currentIsBluetooth: true, builtInAvailable: true }), 'observe');
   assert.equal(defaultInputDecision({ ...base, current: 'AirPods Pro', currentIsBluetooth: true, builtInAvailable: false }), 'follow');
+});
+
+test('the microphone that is open is not opened again when it becomes the default', () => {
+  const back = { ...base, previous: 'AirPods Pro', current: 'MacBook Air Microphone' };
+  assert.equal(defaultInputDecision({ ...back, openOn: 'MacBook Air Microphone' }), 'observe');
+  assert.equal(defaultInputDecision({ ...back, openOn: 'Jabra Evolve2 30' }), 'follow');
+  assert.equal(defaultInputDecision({ ...back, openOn: '' }), 'follow', 'an older native module, or one that is silent');
 });
 
 test('nothing happens without a change, a meeting, a capture, or while another rebuild runs', () => {
@@ -74,6 +81,7 @@ test('a default the input list does not offer is noted, not followed', () => {
   const main = read('electron/main.ts');
   const watcher = main.slice(main.indexOf('private startDefaultInputWatcher'), main.indexOf('private stopDefaultInputWatcher'));
   assert.match(watcher, /!isInternalCaptureDevice\(current\)/);
-  assert.match(watcher, /AudioDevices\.getInputDevices\(\)\.some\(/);
+  assert.match(watcher, /AudioDevices\.list\('input'\)/);
+  assert.match(watcher, /inputs\.some\(/);
   assert.match(watcher, /currentSelectable: selectable/);
 });

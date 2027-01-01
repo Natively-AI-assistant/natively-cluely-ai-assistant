@@ -98,6 +98,31 @@ export function filterSelectableDevices(devices) {
 }
 
 /**
+ * The Output Device rows of Settings > Audio, the system default first. Rust's
+ * list_input_devices() prepends such a row itself; list_output_devices() returns
+ * only devices, on macOS and on Windows. Without the row a device, once picked,
+ * could not be given up again, so meetings no longer followed the system from
+ * the speakers to the headphones.
+ *
+ * main.ts reads this id as "no preference" (normalizeDeviceId). An empty list
+ * stays empty: the picker then says that it found no devices.
+ */
+export function withDefaultOutputRow(devices, label) {
+  if (devices.length === 0) return devices;
+  return [{ ...devices[0], deviceId: DEFAULT_DEVICE_ID, label }, ...devices];
+}
+
+/**
+ * True when devices were listed and the saved output is not among them. An empty
+ * list proves nothing. Ids are compared as output_position() in core_audio.rs
+ * does: without the ":input" / ":output" of a Bluetooth headset, ignoring case.
+ */
+export function isOutputDeviceGone(requestedId, devices) {
+  const bare = (id) => id.trim().replace(/:(?:input|output)$/, '').toLowerCase();
+  return devices.length > 0 && !devices.some((device) => bare(device.id) === bare(requestedId));
+}
+
+/**
  * Decide what will happen when Rust is asked to open `requestedId`, WITHOUT
  * opening anything. Constructing the native capture is what lights the macOS
  * orange mic indicator, so availability must be answered from the enumeration

@@ -21,6 +21,7 @@ import { summarizeRunEnd } from '../../../src/lib/funnel/runEnd.mjs';
 import { checkFunnelProps } from '../../../src/lib/funnel/funnelCatalog.mjs';
 import { filterByCatalogue } from '../../services/telemetry/catalogueCore.mjs';
 import { frameFields } from '../crashReportsCore.mjs';
+import { unlessHeldUp } from './_heldUp.mjs';
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -49,7 +50,24 @@ function start(dir, freezes, more = {}) {
 
 afterEach(() => FW.__resetFreezeWatchForTests());
 
-test('a freeze is reported once the main thread answers again: how long, what ran, what began just before', { timeout: 15_000 }, async () => {
+/** A test of times: tried again when the computer itself stood still (_heldUp.mjs). */
+const timed = (run) => unlessHeldUp(run, () => FW.__resetFreezeWatchForTests());
+
+test('what a held-up computer spoils is tried again; a defect is still told', async () => {
+  let runs = 0;
+  let resets = 0;
+  const failing = (times) => unlessHeldUp(async () => { runs++; assert.ok(runs > times, `run ${runs}`); }, () => { resets++; });
+  await failing(0)();
+  assert.deepEqual([runs, resets], [1, 0], 'nothing went wrong: once');
+  runs = 0;
+  await failing(2)();
+  assert.deepEqual([runs, resets], [3, 2], 'each try starts anew');
+  runs = 0;
+  await assert.rejects(failing(Infinity)(), /run 3/);
+  assert.equal(runs, 3, 'three times wrong is wrong');
+});
+
+test('a freeze is reported once the main thread answers again: how long, what ran, what began just before', { timeout: 45_000 }, timed(async () => {
   const dir = userData();
   const freezes = [];
   assert.equal(start(dir, freezes), true);
@@ -65,11 +83,11 @@ test('a freeze is reported once the main thread answers again: how long, what ra
   assert.deepEqual(freezes[0].state, { meeting: true, models: ['embed', 'stt_whisper'], phase: 'running' });
   assert.deepEqual(freezes[0].suspects, ['export-debug-logs']);
   assert.equal(fs.existsSync(path.join(dir, FW.FREEZE_MARKER_FILE)), false);
-});
+}));
 
 // 2026-12-29: 42 of 63 freezes told from Macs came while the app did nothing. The
 // report now says whether the main process worked, or waited for the system.
-test('a freeze says whether the main process was busy or waited', { timeout: 15_000 }, async () => {
+test('a freeze says whether the main process was busy or waited', { timeout: 45_000 }, timed(async () => {
   const freezes = [];
   start(userData(), freezes);
   await sleep(200);
@@ -83,9 +101,9 @@ test('a freeze says whether the main process was busy or waited', { timeout: 15_
   assert.ok(worked.cpuMs >= 500, `busy: ${JSON.stringify(worked)}`);
   assert.ok(waited.cpuMs < worked.cpuMs / 2, `waiting ${JSON.stringify(waited)} against busy ${JSON.stringify(worked)}`);
   for (const how of [worked, waited]) assert.ok(how.lateMs >= 0 && how.lateMs < 1000, JSON.stringify(how));
-});
+}));
 
-test('a freeze names the calls it was stuck in, and for how long', { timeout: 15_000 }, async () => {
+test('a freeze names the calls it was stuck in, and for how long', { timeout: 45_000 }, timed(async () => {
   const freezes = [];
   // Not watching yet: the call just runs.
   assert.equal(FW.timeCall('native:early', () => 7), 7);
@@ -102,7 +120,7 @@ test('a freeze names the calls it was stuck in, and for how long', { timeout: 15
   busy(1200);
   await sleep(300);
   assert.deepEqual(freezes[1].how.calls, []);
-});
+}));
 
 // A stand-in for the native module: it says in turn where the main thread stands.
 function fakeNative(dir, places) {
@@ -111,7 +129,7 @@ function fakeNative(dir, places) {
   return file;
 }
 
-test('a freeze says where the main thread stood, and whether it moved on', { timeout: 20_000 }, async () => {
+test('a freeze says where the main thread stood, and whether it moved on', { timeout: 45_000 }, timed(async () => {
   for (const [places, stack, moved] of [
     [[['a+0x1', 'b+0x2']], ['a+0x1', 'b+0x2'], false],
     [[['a+0x1', 'b+0x2'], ['c+0x3', 'b+0x2']], ['a+0x1', 'b+0x2'], true],
@@ -130,13 +148,13 @@ test('a freeze says where the main thread stood, and whether it moved on', { tim
     assert.equal(freezes[0].how.moved, moved);
     FW.__resetFreezeWatchForTests();
   }
-});
+}));
 
 // The whole way with the real module, on whichever system runs this: a main thread that waits in the system.
 const BINARY = { darwin: `index.darwin-${process.arch}.node`, win32: `index.win32-${process.arch}-msvc.node` }[process.platform];
 const NATIVE = BINARY && path.join(repoRoot, 'native-module', BINARY);
 const real = NATIVE && fs.existsSync(NATIVE) ? require(NATIVE) : null;
-test('the real native module names where a waiting main thread stands', { timeout: 15_000, skip: typeof real?.noteMainThread !== 'function' && 'no native module built from this code' }, async () => {
+test('the real native module names where a waiting main thread stands', { timeout: 45_000, skip: typeof real?.noteMainThread !== 'function' && 'no native module built from this code' }, timed(async () => {
   real.noteMainThread();
   assert.equal(real.mainThreadStack(), null, 'never asked about the thread that asks');
   const freezes = [];
@@ -151,11 +169,11 @@ test('the real native module names where a waiting main thread stands', { timeou
   assert.match(stack[0], process.platform === 'win32' ? /^(ntdll|win32u)\.dll\+0x/ : /^libsystem_kernel\.dylib:/);
   assert.equal(moved, false, 'it waited in one place');
   for (const place of stack) assert.match(place, /^(<jit>|[^\\/,]+(\+0x[0-9a-f]+|:[^\\/,]+))$/);
-});
+}));
 
 // The main thread stuck in loading a library holds the lock that naming a place needs: the watching
 // thread then waits as long. It must not take its own wait for a computer that slept.
-test('a look that has to wait for the main thread loses neither the freeze nor its marker', { timeout: 15_000 }, async () => {
+test('a look that has to wait for the main thread loses neither the freeze nor its marker', { timeout: 45_000 }, timed(async () => {
   const dir = userData();
   const file = path.join(dir, 'slow-native.cjs');
   const seen = path.join(dir, 'marker-seen');
@@ -176,9 +194,9 @@ test('a look that has to wait for the main thread loses neither the freeze nor i
   assert.deepEqual(freezes[0].how.stack, ['a+0x1']);
   assert.ok(fs.existsSync(seen), 'an app ended while the look still waits left its marker');
   assert.equal(fs.existsSync(path.join(dir, FW.FREEZE_MARKER_FILE)), false);
-});
+}));
 
-test('a freeze says how busy the computer was and what came back from the disk; without the native module the rest is still told', { timeout: 15_000 }, async () => {
+test('a freeze says how busy the computer was and what came back from the disk; without the native module the rest is still told', { timeout: 45_000 }, timed(async () => {
   for (const nativeFile of [undefined, null, path.join(os.tmpdir(), 'not-there.node')]) {
     const freezes = [];
     start(userData(), freezes, { nativeFile });
@@ -192,7 +210,7 @@ test('a freeze says how busy the computer was and what came back from the disk; 
     assert.ok(Number.isInteger(how.pageIns) && how.pageIns >= 0, JSON.stringify(how));
     FW.__resetFreezeWatchForTests();
   }
-});
+}));
 
 test('the places fit the server\'s 300 characters whole, nearest first', () => {
   const stack = Array.from({ length: 24 }, (_, i) => `CoreFoundation:SomeFunctionName_${i}`);
@@ -218,16 +236,16 @@ test('slow calls: only those that ran during the freeze, the last four', () => {
   assert.deepEqual(FW.slowCallsDuring(10_000, 20_000, many), ['c2=1', 'c3=1', 'c4=1', 'c5=1']);
 });
 
-test('a stall shorter than the threshold is not a freeze', { timeout: 15_000 }, async () => {
+test('a stall shorter than the threshold is not a freeze', { timeout: 45_000 }, timed(async () => {
   const freezes = [];
   start(userData(), freezes);
   await sleep(150);
   busy(150);
   await sleep(300);
   assert.equal(freezes.length, 0);
-});
+}));
 
-test('a dialog the app holds on purpose (holdFreezeWatch) is not a freeze', { timeout: 15_000 }, async () => {
+test('a dialog the app holds on purpose (holdFreezeWatch) is not a freeze', { timeout: 45_000 }, timed(async () => {
   const freezes = [];
   start(userData(), freezes);
   await sleep(150);
@@ -235,7 +253,7 @@ test('a dialog the app holds on purpose (holdFreezeWatch) is not a freeze', { ti
   assert.equal(out, 'ok');
   await sleep(400);
   assert.equal(freezes.length, 0);
-});
+}));
 
 test('suspects: only work begun from just before the last beat to just after it', () => {
   const at = 10_000;

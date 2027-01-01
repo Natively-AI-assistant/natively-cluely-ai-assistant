@@ -50,9 +50,15 @@ test('main owns "this meeting runs without audio", per meeting, and pushes every
   // Cleared where every capture start goes, only when a capture exists.
   // Only once a capture has actually started: both starts can throw.
   const channels = between(main, 'private startCaptureChannels(', 'return started;');
-  const clear = channels.search(/if \(this\.isMeetingActive && \(\(started\.mic && this\.microphoneCapture\) \|\| \(started\.system && this\.systemAudioCapture\)\)\) \{\s*this\.setMeetingWithoutAudio\(false\);/);
+  // System audio clears it at once. The mic alone opens after its start returned (2027-01-01),
+  // so it clears it only when it is open, and still the capture of the same meeting.
+  const clear = channels.indexOf('if (this.isMeetingActive && started.system && this.systemAudioCapture) hears();');
   assert.ok(clear > 0, 'a capture started mid-meeting leaves the notice up');
   assert.ok(clear > channels.lastIndexOf('this.googleSTT?.start();'), 'cleared before the captures have started');
+  assert.match(channels.slice(clear), /else if \(this\.isMeetingActive && started\.mic && mic\) \{[\s\S]{0,200}void mic\.whenOpen\(\)\.then\(\(\) => \{\s*if \(this\.isMeetingActive && this\._meetingGeneration === generation && this\.microphoneCapture === mic\) hears\(\);/, 'the mic alone: not once it is open');
+  assert.match(channels, /const hears = \(\) => \{[\s\S]{0,120}this\.setMeetingWithoutAudio\(false\);/);
+  assert.equal(channels.split('this.setMeetingWithoutAudio(').length, 2, 'cleared in a second place');
+  assert.equal(channels.split('hears()').length, 3, 'cleared in a third case');
   // Cleared when the meeting ends (after the double-Stop guard).
   const end = between(main, 'private async endMeetingTransition(', 'this.cancelAutoAnswer();');
   assert.match(end, /this\.setMeetingWithoutAudio\(false\);\s*$/, 'a finished meeting keeps the flag');

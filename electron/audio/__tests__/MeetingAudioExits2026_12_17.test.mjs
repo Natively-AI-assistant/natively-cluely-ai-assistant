@@ -69,7 +69,7 @@ async function launch(platform) {
   assert.ok(relay, 'the relay runs')
   m.telemetryService.configure({ enabled: true, localEnabled: false, userDataPath: userData, sinks: [{ name: 'natively', enabled: true }] })
   m.telemetryService.setMeetingId(MEETING)
-  const meetingAudio = m.createMeetingAudio({ platform, fallback: { mic: null, system: null }, ownSpeechServer: () => false, countDevices: () => ({ inputs: 1, outputs: 1 }), defer: (fn) => fn() })
+  const meetingAudio = m.createMeetingAudio({ platform, fallback: { mic: null, system: null }, ownSpeechServer: () => false, countDevices: async () => ({ inputs: 1, outputs: 1 }), defer: (fn) => fn() })
   meetingAudio.begin({ audioOff: false })
   const capture = { backend: () => '' }
   meetingAudio.captureOpened('mic', capture)

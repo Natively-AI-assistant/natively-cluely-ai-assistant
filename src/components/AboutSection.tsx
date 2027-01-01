@@ -5,7 +5,7 @@ import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
-    MemoryStick, KeyRound, Feather, Gauge,
+    Zap, MessageSquareQuote, Feather, Wifi,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -113,12 +113,23 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // 881 MB on one Mac) and, with an own key, the connection that stays open (5519f87cb)
 // and the prompt that is reused (12269c80e, 401f8a6de). "Earlier answers stay" and
 // "Text size" moved out to keep five.
+// 4.0 (2027-01-01), five new rows: 3.3.4 was public for two days, on Macs only, and
+// 3.3.5 never was, so nearly everyone comes from 3.3.3. The owner asked for names
+// that sell the feature: speed first, then the answers, then Auto Answer. Faster:
+// start 3,660 to 3,041 ms on Windows, the connection to Natively AI (0979955c9) and
+// to an own provider (2c817a948) kept between questions, files read in a thread
+// (9a52f55b7), sound devices off the main thread (51257a45e). True to you: b23a8f5ef,
+// dd27d6062, d085d560c, fae7ce796. Auto Answer: the MODEL is still 3.3.3's v6, so the
+// row does not say "new model"; what changed is what it catches (premium 838b0cf:
+// short requests 7 to 30 of 34, 15 languages 18 to 39 of 45). Featherlight: 1,949 to
+// 722 MB on a Mac, 2,973 to 839 on Windows, 737 to 428 MB of memory at rest there.
+// Live text: 1.1 s after the network on average (84b4ce8f6).
 const WHATS_NEW: AboutItem[] = [
-    { title: 'Sharper Auto Answer model', body: 'It catches more of the questions meant for you, and decides before it starts writing. In Intelligence.', Icon: AutoAnswerIcon },
-    { title: 'Less memory in meetings', body: 'Search and speech models on your computer leave the memory when nobody uses them.', Icon: MemoryStick },
-    { title: 'Your own key, quicker and cheaper', body: 'The connection stays open between questions, and more of each prompt is reused.', Icon: KeyRound },
-    { title: 'Less than half the size', body: 'Natively takes far less room on your disk, and nothing you use was taken out.', Icon: Feather },
-    { title: 'Smooth from the first start', body: 'The home screen and the popups come in smoothly, also the first time you open them.', Icon: Gauge },
+    { title: 'Natively got a lot faster', body: 'It starts and answers sooner, and long files or a slow headset no longer freeze it.', Icon: Zap },
+    { title: 'Answers that stay true to you', body: 'They follow what you said aloud, and no longer make up experience for you.', Icon: MessageSquareQuote },
+    { title: 'A sharper Auto Answer', body: 'It catches short questions it used to miss, and hears them in many more languages.', Icon: AutoAnswerIcon },
+    { title: 'Featherlight', body: 'Less than half the size on your disk, and it gives memory back when unused.', Icon: Feather },
+    { title: 'Live text that bounces back', body: 'After a lost connection it returns in about a second, with what was said meanwhile.', Icon: Wifi },
 ];
 
 // Compressed 2026-09-25 at the owner's request. Not numbered: they are not a

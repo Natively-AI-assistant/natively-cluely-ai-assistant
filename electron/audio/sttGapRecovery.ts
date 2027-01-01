@@ -165,6 +165,13 @@ export const GAP_DEFAULTS = {
     openGraceMs: 5_000,
     /** The other side's voice is in the room this long after its last sound (natively-api, lib/echoGate.js). */
     echoTailMs: 600,
+    /**
+     * A new connection of our relay takes everything for 2.5 s before it holds the other side's voice
+     * back (natively-api, lib/vadGate.js); its clock runs once a second.
+     */
+    freshMs: 3_500,
+    /** Until then their voice is silence for it, this long after its last sound: a word's gap, not the user's first word. */
+    freshTailMs: 300,
     /** A sound no text came of for this long is not their voice: typing, or a noise on the line. */
     voiceTextMs: 6_000,
     /** Theirs shorter than this ("mm-hm") cuts no hole into what is sent again. */
@@ -755,8 +762,8 @@ export class SttGapTracker {
      * yet. Every sound counted as one: while the interviewer typed or their line was noisy, a
      * dead microphone connection was not noticed, and the user's answer was lost (2026-12-25).
      */
-    heardAt(nowMs: number): PcmFrame['echo'] {
-        if (nowMs - this.loudAtMs >= this.opts.echoTailMs) return undefined;
+    heardAt(nowMs: number, tailMs: number = this.opts.echoTailMs): PcmFrame['echo'] {
+        if (nowMs - this.loudAtMs >= tailMs) return undefined;
         return nowMs - Math.max(this.textAtMs, this.loudFromMs ?? -Infinity) < this.opts.voiceTextMs ? 'voice' : 'sound';
     }
 
@@ -1265,6 +1272,8 @@ export interface SttGapRecoveryDeps {
     saysWhenOpen?: (source: SttSource) => boolean;
     /** The microphone's provider leaves out what it hears while the other side speaks: their voice out of the loudspeakers. */
     holdsEchoBack?: () => boolean;
+    /** False while the microphone's client keeps the sound for a connection that is not open yet, whatever closed the last one. */
+    micLineOpen?: () => boolean;
     now?: () => number;
     schedule?: (fn: () => void, ms: number) => unknown;
     cancel?: (handle: unknown) => void;
@@ -1336,17 +1345,34 @@ export class SttGapRecoveryCoordinator {
         this.restart(source);
     }
 
+    /**
+     * What the microphone's connection gets of `chunk`: silence for the other side's voice out of the
+     * loudspeakers while the connection is new or still opening. It took that voice in for a moment, and a
+     * reconnect in the middle of their sentence made up to 36 of 82 words the user's (2026-12-29).
+     * Only once it is known that the microphone hears them: on a headset it would be the user's own
+     * answer, and what is silenced here is gone. Their words taken for the user's are only a wrong line.
+     */
+    forMicConnection(chunk: Buffer): Buffer {
+        if (!this.active || !this.deps.holdsEchoBack?.()) return chunk;
+        const now = this.now();
+        if (this.deps.micLineOpen?.() !== false && now - this.trackers.mic.openedAtMs >= this.opts.freshMs) return chunk;
+        if (this.trackers.system.heardAt(now, this.opts.freshTailMs) !== 'voice' || this.micHearsThem(now) !== true) return chunk;
+        return Buffer.alloc(chunk.length);
+    }
+
     /** The headset was taken off, or put on: from now on the microphone tells anew which it is. */
     outputChanged(): void {
         this.trackers.system.playsHereSinceMs = this.now();
-        this.headset = { atMs: -Infinity, is: false };
+        this.hearsThem = { atMs: -Infinity, is: null };
     }
 
     /** Looked at every 2 s, while the other side speaks. */
-    private headset = { atMs: -Infinity, is: false };
-    private onHeadset(now: number): boolean {
-        if (Math.abs(now - this.headset.atMs) >= 2_000) this.headset = { atMs: now, is: this.trackers.system.isHeardBy(this.trackers.mic, now) === false };
-        return this.headset.is;
+    private hearsThem: { atMs: number; is: boolean | null } = { atMs: -Infinity, is: null };
+    private onHeadset(now: number): boolean { return this.micHearsThem(now) === false; }
+    /** Loudspeakers (true), a headset (false), or too little was said to tell (null). */
+    private micHearsThem(now: number): boolean | null {
+        if (Math.abs(now - this.hearsThem.atMs) >= 2_000) this.hearsThem = { atMs: now, is: this.trackers.system.isHeardBy(this.trackers.mic, now) };
+        return this.hearsThem.is;
     }
 
     /**
@@ -1541,7 +1567,7 @@ export class SttGapRecoveryCoordinator {
         this.otherSideDue = 0;
         this.trackers.mic.reset();
         this.trackers.system.reset();
-        this.headset = { atMs: -Infinity, is: false };
+        this.hearsThem = { atMs: -Infinity, is: null };
     }
 
     private kick(): void {

@@ -36,7 +36,7 @@ import { drawUnseenFirst } from '../../lib/drawnBefore';
 import { drawnHere } from '../../lib/drawnHere';
 import { whenDrawn } from '../../lib/whenDrawn';
 import { isMac } from '../../utils/platformUtils';
-import { genieEffects, holdTracks, playEffect } from './genieTracks';
+import { genieEffects, holdTracks, playEffect, readyEffects } from './genieTracks';
 import { drawCardPicture } from './cardPicture';
 import { drawUnseen, putUpShadow, UNSEEN } from './cardUnseen';
 
@@ -347,18 +347,15 @@ export function useGenieCard(isOpen: boolean, label: string, options: GenieCardO
   const imageRows = (height: number) =>
     genieBandRows(height, Math.min(IMAGE_BANDS_MAX, Math.max(12, Math.ceil(height / IMAGE_ROW_PX))));
 
-  // At rest there is time to work out the close and the next open, one per
-  // idle moment, so that the click that asks for it is answered at once
-  // (genieTracks.ts). Returns the way to call it off.
+  // At rest there is time to work out the close and the next open, so that the
+  // click that asks for it is answered at once (genieTracks.ts). Returns the way
+  // to call it off. Measured anew: a card opened by a quick click is measured in the
+  // last moments of the start screen's landing, a touch larger than it stands.
   const readyTracks = (): (() => void) => {
+    measure();
     const geom = geomRef.current;
     if (!snapshotsRef.current || !geom) return () => {};
-    const rows = imageRows(Math.round(geom.bottom - geom.top));
-    let idle = requestIdleCallback(() => {
-      genieEffects(closeRun(0), geom, rows);
-      idle = requestIdleCallback(() => { genieEffects(openRun(), geom, rows); });
-    });
-    return () => cancelIdleCallback(idle);
+    return readyEffects([closeRun(0), openRun()], geom, imageRows(Math.round(geom.bottom - geom.top)));
   };
 
   // Cut ONE picture of the card into strips, each a slice of the same image

@@ -38,12 +38,19 @@ const INTERVIEW_WHEN_RE = /\b(?:today|tomorrow|tonight|this (?:week|month|mornin
 const CODING_TASK_RE = /^(?:write|code|implement|solve|sort|design|build|optimi[sz]e|refactor|debug|reverse|find|return|compute|calculate|parse|print|use|work with)\b/i;
 const RESOLVER_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/i;
 
-/** The question is a "can you <do something>?". The last sentence is the one that asks. */
+/** What a "can you <do something>?" asks for ("use Terraform", "start on Monday"), or null: also for "can you tell me ..." and for a supposed case. The last sentence is the one that asks. */
+export function canYouDeed(question: string | undefined): string | null {
+  const own = String(question ?? '').replace(RESOLVER_TAIL_RE, '');
+  const asked = own.trim().split(/(?<=[.!?])\s+/).filter(Boolean).pop() ?? '';
+  const deed = CAN_YOU_RE.exec(asked)?.[1];
+  return !deed || ASKS_FOR_WORDS_RE.test(deed) || SUPPOSED_RE.test(asked) || supposedNotice(own) ? null : deed;
+}
+
+/** The question is a "can you <do something>?" that is answered yes. */
 export function asksCanDo(question: string | undefined, modeId: string | undefined): boolean {
   if (!modeId || NO_NOTE_MODES.has(modeId) || process.env.NATIVELY_CAN_DO_NOTE === '0') return false;
-  const asked = String(question ?? '').replace(RESOLVER_TAIL_RE, '').trim().split(/(?<=[.!?])\s+/).filter(Boolean).pop() ?? '';
-  const deed = CAN_YOU_RE.exec(asked)?.[1];
-  if (!deed || ASKS_FOR_WORDS_RE.test(deed) || SUPPOSED_RE.test(asked) || supposedNotice(String(question ?? '').replace(RESOLVER_TAIL_RE, ''))) return false;
+  const deed = canYouDeed(question);
+  if (!deed) return false;
   return !INTERVIEW_MODES.has(modeId) || INTERVIEW_DEED_RE.test(deed) || (INTERVIEW_WHEN_RE.test(deed) && !CODING_TASK_RE.test(deed));
 }
 

@@ -10,6 +10,8 @@
 //    records as the requested device) is never left;
 //  - a Bluetooth mic is not taken while a built-in one exists: opening it drops
 //    the headset into call mode (HFP), the reason meeting start avoids it;
+//  - the mic that is open is not opened again when it becomes the default, as the
+//    built-in one does when headphones leave: that stops both channels;
 //  - only a device the input list offers is taken: following goes through the
 //    mic recovery, so a default that cannot be opened would replace a working
 //    mic with "gave up", and Natively's own tap device (left out of the list)
@@ -36,6 +38,8 @@ export interface DefaultInputState {
   busy: boolean;
   previous: string;
   current: string;
+  /** The device the mic is open on; empty when it is silent or cannot be told. */
+  openOn: string;
   /** There was no default for a while, and the microphone has been silent since. */
   returned?: boolean;
   currentIsBluetooth: boolean;
@@ -47,7 +51,7 @@ export interface DefaultInputState {
 export function defaultInputDecision(s: DefaultInputState): DefaultInputDecision {
   if (!s.meetingActive || !s.hasCapture || s.busy) return 'skip';
   if (!s.current || (s.current === s.previous && !s.returned)) return 'skip';
-  if (s.pinnedInput) return 'observe';
+  if (s.pinnedInput || s.current === s.openOn) return 'observe';
   if (!s.currentSelectable) return 'observe';
   if (s.currentIsBluetooth && s.builtInAvailable) return 'observe';
   return 'follow';

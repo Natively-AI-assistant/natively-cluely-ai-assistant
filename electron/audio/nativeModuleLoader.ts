@@ -27,6 +27,8 @@ export interface NativeModule {
   getDefaultOutputDeviceId?: () => string;
   // Same contract for the default microphone (cpal device name).
   getDefaultInputDeviceId?: () => string;
+  /** The same on a worker thread. */
+  defaultInputDeviceIdInBackground?: () => Promise<string>;
   // macOS System Audio Recording grant: "granted" | "denied" | "unknown".
   getSystemAudioRecordingPermission?: () => string;
   // macOS-only: apply NSPanel-nonactivating + becomesKeyOnlyIfNeeded +
@@ -75,6 +77,12 @@ export interface NativeModule {
   // CGDisplayIsInMirrorSet, Windows QueryDisplayConfig clone paths. Optional:
   // a binary without it means the windows are never hidden for a mirror.
   getDisplayMirrorState?: () => { mirrored: boolean; wireless: boolean; mirroredDisplays: number };
+  // Screenshots on Windows (native-module/src/screen_grab.rs): one monitor's
+  // picture as BGRA, on a worker thread. The rectangle is physical pixels and
+  // must be exactly one monitor. Null when it is not, when the copy fails or is
+  // black, and always on macOS. Optional: a binary without it means
+  // desktopCapturer, as before.
+  grabMonitor?: (x: number, y: number, width: number, height: number) => Promise<{ width: number; height: number; bgra: Buffer } | null>;
   // Who speaks in a desktop call (native-module/src/call_tree.rs): the app's
   // windows as flattened accessibility trees, read on a worker thread. macOS
   // AX (needs Accessibility; `trusted: false` without it, never a prompt),
@@ -117,11 +125,16 @@ export interface NativeModule {
     getSampleRate(): number;
     start(callback: (...args: any[]) => any, onSpeechEnded?: (...args: any[]) => any): void;
     stop(): void;
+    // The wait of stop() on a worker thread (SystemAudioCapture.ts, stopNative). Optional: an older binary has only stop().
+    stopInBackground?(): Promise<void>;
   };
   MicrophoneCapture: new (deviceId?: string | null) => {
     getSampleRate(): number;
-    start(callback: (...args: any[]) => any, onSpeechEnded?: (...args: any[]) => any): void;
+    // Settles when the microphone is open. An older binary opens it here and returns nothing.
+    start(callback: (...args: any[]) => any, onSpeechEnded?: (...args: any[]) => any): Promise<void> | void;
     stop(): void;
+    // As above.
+    stopInBackground?(): Promise<void>;
   };
 }
 

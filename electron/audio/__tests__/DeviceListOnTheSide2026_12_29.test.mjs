@@ -1,10 +1,10 @@
-// macOS makes the device lists a window asks for on a worker thread. A sound device that is slow to answer
-// held the whole app for 10 to 12 s, three times in one minute (3.3.4, a Mac with a Bluetooth headset,
-// 2026-12-29). Windows lists as before.
+// The device lists a window asks for are made on a worker thread. Windows: the first one after a start
+// loads Windows' audio system and held the whole app for 65-92 ms. macOS: a sound device that is slow to
+// answer held it for 10 to 12 s, three times in one minute (3.3.4, a Mac with a Bluetooth headset, 2026-12-29).
 //
 // The compiled class with the native module replaced; both platforms run on any computer.
 //
-// Run: npm run build:electron && node --test electron/audio/__tests__/MacDeviceListOnTheSide2026_12_30.test.mjs
+// Run: npm run build:electron && node --test electron/audio/__tests__/DeviceListOnTheSide2026_12_29.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -21,8 +21,7 @@ AudioDevices.getInputDevices = () => [{ id: 'in', name: 'as before' }];
 AudioDevices.getOutputDevices = () => [{ id: 'out', name: 'as before' }];
 const native = () => { const asked = []; return { asked, listDevices: async (outputs) => { asked.push(outputs); return outputs ? [SPEAKER, TAP] : [MIC, TAP]; } }; };
 
-{
-  const platform = 'darwin';
+for (const platform of ['win32', 'darwin']) {
   test(`${platform}: each list comes from the worker thread, without our own tap`, async () => {
     const n = native();
     assert.deepEqual(await AudioDevices.list('input', platform, n), [MIC]);
@@ -47,9 +46,8 @@ const native = () => { const asked = []; return { asked, listDevices: async (out
   });
 }
 
-test('win32: as before, the worker thread is never asked', async () => {
+test('a system without either way to list on the side lists as before', async () => {
   const n = native();
-  assert.equal((await AudioDevices.list('input', 'win32', n))[0].id, 'in');
-  assert.equal((await AudioDevices.list('output', 'win32', n))[0].id, 'out');
+  assert.equal((await AudioDevices.list('input', 'linux', n))[0].id, 'in');
   assert.equal(n.asked.length, 0);
 });
