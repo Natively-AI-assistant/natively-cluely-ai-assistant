@@ -8,6 +8,7 @@ A much faster app, answers that stay true to the user, and a sharper Auto Answer
 
 - **"I have a key"** — on the Trial ended card, for a key that came later.
 - **Meetings without a window** — when all of the app's windows were ended from outside, the running meeting ends after 30 seconds through Stop, notes included. Opening the app in that time keeps it going.
+- **Phone-only output** — a switch in Settings, Companion, Phone Mirror and in the phone's menu, off by default. From the first phone that connects, answers no longer bring the overlay up and a meeting starts and ends hidden, also while that phone is away. A new pairing link waits for a phone again (PR #887 by @tszyuileung).
 - **Default Speakers** — the first row of Output Device in Settings, Audio. A saved device that is not connected counts as none, so the meeting follows the system output (PR #875 by @bestworld91).
 - **Set-up diagnostics** — while Usage statistics is on, reports carry the settings and models in use, how the last run ended, and the computer's system version, processor, memory and graphics. Never content, keys, device names or the computer's name.
 - **Reasons in error reports** — update checks, on-device speech and microphones that could not be opened say why. A freeze report says whether the app was busy or waiting, names the call it was stuck in and where the main thread stood; a crashed window or helper says how long it had lived.
