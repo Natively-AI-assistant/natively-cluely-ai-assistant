@@ -98,6 +98,11 @@ export class MeetingMuteSync {
         return this.state().muted;
     }
 
+    /** The meeting app shows the user as muted, whatever the setting says (it is about Natively's own microphone). */
+    appShowsMute(): boolean {
+        return this.active && this.reading().muted;
+    }
+
     /**
      * The chunk the speech provider gets: the chunk itself, or zeros of the same
      * length while muted. Cheap enough for every mic chunk.
@@ -112,17 +117,23 @@ export class MeetingMuteSync {
         return () => this.listeners.delete(listener);
     }
 
-    private evaluate(): void {
+    /** What the calls being read say now, staleness applied. */
+    private reading(): MuteState {
         const now = this.now();
         const fresh = [...this.reports.values()].filter((r) => now - r.at <= STALE_MS);
         // Desktop-app calls first; Meet tabs only when no app call is fresh.
         const apps = fresh.filter((r) => r.source !== 'meet');
         const group = apps.length > 0 ? apps : fresh;
         // Muted only when every fresh call of that kind says muted.
-        const allMuted = group.length > 0 && group.every((r) => r.muted === true);
+        const muted = group.length > 0 && group.every((r) => r.muted === true);
         const latest = group.reduce<(typeof group)[number] | null>((a, r) => (!a || r.at > a.at ? r : a), null);
-        const muted = this.enabled && this.active && allMuted;
-        const next: MuteState = { muted, app: muted && latest ? latest.source : null };
+        return { muted, app: latest?.source ?? null };
+    }
+
+    private evaluate(): void {
+        const { muted: shown, app } = this.reading();
+        const muted = this.enabled && this.active && shown;
+        const next: MuteState = { muted, app: muted ? app : null };
         if (next.muted === this.current.muted && next.app === this.current.app) return;
         this.current = next;
         for (const listener of this.listeners) {

@@ -79,7 +79,7 @@ test('the plain sentence ends the way its language ends a sentence', () => {
 });
 
 test('the app actually loads the table into each language', () => {
-  const i18n = fs.readFileSync(path.resolve(dirname, '../../i18n.tsx'), 'utf8');
+  const i18n = fs.readFileSync(path.resolve(dirname, '../../i18n.tables.ts'), 'utf8');
   for (const name of ['DIRECT_ASSIST_RU', 'DIRECT_ASSIST_ZH', 'DIRECT_ASSIST_JA', 'DIRECT_ASSIST_ES']) {
     assert.match(i18n, new RegExp(`\\.\\.\\.${name},`), `${name} is spread into its dictionary`);
   }

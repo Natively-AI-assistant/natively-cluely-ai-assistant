@@ -289,7 +289,7 @@ test('App.tsx tells the orchestrator about the Welcome launch and the failed-mee
   assert.equal(recoveries.length, 2, 'both mic-permission-denied paths');
 });
 
-test('the permissions, review and found-us stages alone may pass the launch limit', async () => {
+test('the permissions, review, found-us and holiday sale stages alone may pass the launch limit', async () => {
   const { STAGES } = await import(pathToFileURL(join(__dirname, '..', 'stageCatalog.ts')).href);
   const perms = STAGES.find((s) => s.id === 'permissions');
   assert.equal(perms.bypassesLaunchCap({ permissionsRecoveryRequested: true }), true);
@@ -309,5 +309,8 @@ test('the permissions, review and found-us stages alone may pass the launch limi
     assert.equal(st.bypassesLaunchCap({ autoAnswerOffer: null }, {}), false);
     assert.equal(st.bypassesLaunchCap({ autoAnswerOffer: kind === 'paid' ? 'free' : 'paid' }, {}), false);
   }
-  assert.ok(STAGES.filter((s) => !['permissions', 'review_prompt', 'found_us', 'auto_answer_paid', 'auto_answer_free', 'server_notice'].includes(s.id)).every((s) => !s.bypassesLaunchCap), 'no other stage passes it');
+  for (const id of ['xmas_sale', 'newyear_sale']) {
+    assert.equal(STAGES.find((s) => s.id === id).bypassesLaunchCap(), true, `${id}: it ends within days (2026-12-24)`);
+  }
+  assert.ok(STAGES.filter((s) => !['permissions', 'review_prompt', 'found_us', 'auto_answer_paid', 'auto_answer_free', 'server_notice', 'xmas_sale', 'newyear_sale'].includes(s.id)).every((s) => !s.bypassesLaunchCap), 'no other stage passes it');
 });

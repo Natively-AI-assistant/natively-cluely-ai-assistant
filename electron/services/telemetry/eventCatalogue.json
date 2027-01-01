@@ -29,10 +29,38 @@
       "meaning": "true: the event name is not in this file, so its properties were not checked against an entry. Add the entry."
     }
   },
+  "computer_fields": {
+    "system": {
+      "type": "string",
+      "meaning": "The operating system by the name people know, for example 'macOS 27.0' or 'Windows 11 (26100)' (the build in brackets)."
+    },
+    "cpu_name": {
+      "type": "string",
+      "meaning": "The processor's model name, for example 'Apple M2' or '13th Gen Intel Core i7-1360P'."
+    },
+    "cpu_threads": {
+      "type": "number",
+      "meaning": "Logical processors."
+    },
+    "ram_gb": {
+      "type": "number",
+      "meaning": "Memory installed, whole GB."
+    },
+    "gpu_name": {
+      "type": "string",
+      "meaning": "The graphics card that draws the windows, for example 'NVIDIA GeForce RTX 3060'; 'software': none does. Known from about 15 s after start-up; absent before that, and when graphics are turned off. device_info's gpus lists every card."
+    },
+    "ram_share_pct": {
+      "type": "number",
+      "meaning": "The size in this event (the field its entry names as ram_share_of) as a percentage of the memory installed. For a model it is the size of its files: loaded, it takes more."
+    }
+  },
   "entry_flags": {
     "expected": "Every event of this name is an expected failure (properties.expected = true).",
     "relay": "false: kept in the local log (logs/telemetry.jsonl) only, never sent.",
-    "routine": "A frequent event: at most 150 a day per install are sent (all routine names together), and it is the first kind dropped when the queue is full. One that reports a failure is not limited."
+    "routine": "A frequent event: at most 150 a day per install are sent (all routine names together), and it is the first kind dropped when the queue is full. One that reports a failure is not limited.",
+    "computer": "true: the event also carries computer_fields, which TelemetryService adds, so a question such as 'how do large models do on 8 GB' needs no join with device_info.",
+    "ram_share_of": "The field of this event, in MB, that ram_share_pct is worked out from."
   },
   "field_keys": {
     "type": "'string', 'number' or 'boolean'; a value of another type is dropped.",
@@ -44,6 +72,7 @@
     {
       "name": "app_start",
       "tells": "The app started and telemetry was set up: one per launch. A launch with no app_start after it never got this far.",
+      "computer": true,
       "fields": {
         "platform": {
           "type": "string",
@@ -57,7 +86,7 @@
     },
     {
       "name": "update_error",
-      "tells": "The auto-updater reported an error while checking for, downloading or installing an update. Type and code only, no message.",
+      "tells": "The auto-updater reported an error while checking for, downloading or installing an update.",
       "fields": {
         "error_type": {
           "type": "string",
@@ -70,12 +99,21 @@
         "platform": {
           "type": "string",
           "meaning": "Operating system: 'darwin' (macOS), 'win32' (Windows) or 'linux'."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "What failed, in the error's own words with paths, emails, keys, hosts, queries and account ids removed; at most 300 characters."
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "The HTTP status the update server answered with, when there was one."
         }
       }
     },
     {
       "name": "main_error",
       "tells": "A main-process error the code did not catch: an uncaught exception (the app exits after it) or an unhandled promise rejection (the app keeps running). Type, code and our stack frames, no message.",
+      "computer": true,
       "fields": {
         "kind": {
           "type": "string",
@@ -144,6 +182,8 @@
     {
       "name": "resource_summary",
       "tells": "How much memory and CPU the whole app used (every process together: main, GPU, each window, helpers), read every 30 s by the stability heartbeat. scope 'meeting': one when a meeting ends, also when the app quits, restarts or Windows ends the session during it. scope 'run': one when the app quits, restarts or Windows ends the session. A meeting shorter than 30 s has samples: 0 and no numbers. Read it with memory_high when a user says the app or the computer got slow.",
+      "computer": true,
+      "ram_share_of": "mem_peak_mb",
       "fields": {
         "scope": {
           "type": "string",
@@ -169,19 +209,129 @@
           "type": "number",
           "meaning": "The mean of the CPU readings of the scope, counted as for cpu_peak_pct (a share of the whole machine, at or under about 100)."
         },
+        "computer_cpu_peak_pct": {
+          "type": "number",
+          "meaning": "The busiest reading of the whole computer in the scope, every program together, in percent of all its processors. High with a low cpu_peak_pct: another program was the load."
+        },
+        "computer_cpu_mean_pct": {
+          "type": "number",
+          "meaning": "The mean of those readings."
+        },
+        "ram_free_min_gb": {
+          "type": "number",
+          "meaning": "The least memory the system could still hand out at any reading of the scope, GB (macOS: its file cache included)."
+        },
         "samples": {
           "type": "number",
           "meaning": "How many 30 s readings the numbers come from. 0: none (a meeting shorter than one reading, or an exit before the first); then the other numbers are absent."
+        },
+        "main_mb": {
+          "type": "number",
+          "meaning": "Where the memory was at the highest reading (this field and the ones below): the app's own process, MB, any search model loaded inside it included."
+        },
+        "gpu_mb": {
+          "type": "number",
+          "meaning": "At the highest reading: the graphics process, MB."
+        },
+        "windows_mb": {
+          "type": "number",
+          "meaning": "At the highest reading: all windows together, MB."
+        },
+        "windows": {
+          "type": "number",
+          "meaning": "At the highest reading: how many window processes ran."
+        },
+        "window_max_mb": {
+          "type": "number",
+          "meaning": "At the highest reading: the largest window process, MB."
+        },
+        "speech_mb": {
+          "type": "number",
+          "meaning": "At the highest reading: the local speech model's own process, MB. Absent: none ran."
+        },
+        "auto_answer_mb": {
+          "type": "number",
+          "meaning": "At the highest reading: the Auto Answer model's own process, MB. Absent: none ran."
+        },
+        "other_mb": {
+          "type": "number",
+          "meaning": "At the highest reading: everything else: the network and audio services, MB."
+        },
+        "models": {
+          "type": "string",
+          "meaning": "At the highest reading: kinds of local model loaded at that moment, as main_freeze lists them. Empty: none.",
+          "list": true
+        },
+        "model_ids": {
+          "type": "string",
+          "meaning": "At the highest reading: which local models were loaded, by the id in our own catalogue ('custom' for any other); 'id*2': two copies in memory, for example one for each speech channel.",
+          "list": true
         }
       }
     },
     {
       "name": "memory_high",
-      "tells": "The whole app (every process together) used more than 1,536 MB of memory at a 30 s reading. Once a run, at the first reading past it; resource_summary has the peak. The record's meeting_id says whether a meeting was running.",
+      "tells": "The whole app (every process together) passed a step of memory at a 30 s reading: 1,536, 3,072, 6,144 or 10,240 MB. Each step once a run, at the first reading past it, with where the memory was and which local models were loaded; resource_summary has the peak. The record's meeting_id says whether a meeting was running.",
+      "computer": true,
+      "ram_share_of": "mem_mb",
       "fields": {
         "mem_mb": {
           "type": "number",
-          "meaning": "The reading that passed 1,536 MB: the working sets of all the app's processes added up, in MB."
+          "meaning": "The reading that passed the step: the working sets of all the app's processes added up, in MB."
+        },
+        "step_mb": {
+          "type": "number",
+          "meaning": "The step passed: 1536, 3072, 6144 or 10240 MB."
+        },
+        "main_mb": {
+          "type": "number",
+          "meaning": "Of that, the app's own process: its code, the audio side and any search model loaded inside it, MB."
+        },
+        "gpu_mb": {
+          "type": "number",
+          "meaning": "The graphics process, MB."
+        },
+        "windows_mb": {
+          "type": "number",
+          "meaning": "All windows together, MB."
+        },
+        "windows": {
+          "type": "number",
+          "meaning": "How many window processes ran."
+        },
+        "window_max_mb": {
+          "type": "number",
+          "meaning": "The largest window process, MB."
+        },
+        "speech_mb": {
+          "type": "number",
+          "meaning": "The local speech model's own process, MB. Absent: none ran."
+        },
+        "auto_answer_mb": {
+          "type": "number",
+          "meaning": "The Auto Answer model's own process, MB. Absent: none ran."
+        },
+        "other_mb": {
+          "type": "number",
+          "meaning": "Everything else: the network and audio services, MB."
+        },
+        "models": {
+          "type": "string",
+          "meaning": "Kinds of local model loaded at that moment, as main_freeze lists them. Empty: none.",
+          "list": true
+        },
+        "model_ids": {
+          "type": "string",
+          "meaning": "Which local models were loaded, by the id in our own catalogue ('custom' for any other); 'id*2': two copies in memory, for example one for each speech channel.",
+          "list": true
+        },
+        "ram_free_gb": {
+          "type": "number",
+          "meaning": "Memory the system could still hand out then without closing anything, GB (macOS: its file cache included)."
+        },
+        "pagefile_free_gb": {
+          "type": "number",
+          "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
         }
       }
     },
@@ -278,7 +428,7 @@
         },
         "reason": {
           "type": "string",
-          "meaning": "Why it was not saved: 'do_not_persist' (the user's retention setting or the meeting's do-not-save toggle)."
+          "meaning": "With persisted false, why it was not saved: 'do_not_persist' (the user's retention setting or the meeting's do-not-save toggle). On the first one, 'windows_ended': the app ended the meeting itself, because all its windows had been ended from outside."
         },
         "durationMs": {
           "type": "number",
@@ -481,6 +631,26 @@
         "streak": {
           "type": "number",
           "meaning": "Errors in a row on this channel before this one (0 = the first)."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Why speech on this computer could not start (kind 'local_unavailable'): 'low_memory' (refused, too little free memory), 'no_free_slot' (both speech slots were taken), 'download' (the model did not arrive), 'load_timeout' (the load passed its limit), 'load_…' (the load failed, and how), 'worker_stopped' (the engine ended by itself), 'needs_newer_macos' (Apple Speech before macOS 26) or 'apple_speech' (its helper failed).",
+          "values": [
+            "low_memory",
+            "no_free_slot",
+            "download",
+            "load_timeout",
+            "worker_stopped",
+            "load_unsupported-macos",
+            "load_missing-windows-runtime",
+            "load_out-of-memory",
+            "load_download-failed",
+            "load_source-unavailable",
+            "load_corrupt-files",
+            "load_unknown",
+            "needs_newer_macos",
+            "apple_speech"
+          ]
         }
       }
     },
@@ -631,7 +801,7 @@
     },
     {
       "name": "llm_completed",
-      "tells": "An AI stream finished normally: time to first token and total time.",
+      "tells": "An AI stream finished: time to first token and total time. Its times count as the provider's speed only when sample_class is normal or cold_start.",
       "relay": false,
       "fields": {
         "provider": {
@@ -678,7 +848,7 @@
     },
     {
       "name": "provider_error",
-      "tells": "An AI request failed. From the text race: every provider failed (stage 'race_exhausted') and the app fell back to Gemini. From the performance recorder: a stream that ended without a usable answer, and sample_class says how.",
+      "tells": "An AI request failed. From the text race: every provider failed (stage 'race_exhausted') and the app fell back to Gemini. From the performance recorder: a stream that ended before the answer was complete, and sample_class says how (not one the user stopped: answer_finished tells those; one cut off by sleep or a change of network is marked expected).",
       "fields": {
         "path": {
           "type": "string",
@@ -686,7 +856,7 @@
         },
         "stage": {
           "type": "string",
-          "meaning": "'race_exhausted': every provider in the race failed."
+          "meaning": "'race_exhausted': every provider in the race failed. The error fields are the last one's."
         },
         "provider": {
           "type": "string",
@@ -723,6 +893,26 @@
         "interface_class": {
           "type": "string",
           "meaning": "Network interface class at the time ('wifi', 'ethernet', 'cellular', 'unknown'...), never a network name."
+        },
+        "error_type": {
+          "type": "string",
+          "meaning": "The last provider's error class (text race only)."
+        },
+        "error_code": {
+          "type": "string",
+          "meaning": "Its code when it reads as one (for example ECONNREFUSED)."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "What failed, in the error's own words with paths, emails, keys, hosts, queries and account ids removed; at most 300 characters."
+        },
+        "error_where": {
+          "type": "string",
+          "meaning": "File and line of the first frame inside our code, never a path."
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "The provider's HTTP status, when there was one."
         }
       }
     },
@@ -1287,6 +1477,7 @@
     {
       "name": "answer_finished",
       "tells": "One per answer, when it is over: who answered, how fast and how it ended. Start here when a customer says the AI did not answer, was slow, or was not Natively. A request that ended in an error before any AI was reached is here too, with route 'none'. Not sent when no answer was needed or the question was not asked of an AI (Natively judged that nothing needed an answer, asked a clarifying question, or a newer question replaced this one first).",
+      "computer": true,
       "fields": {
         "request_id": {
           "type": "string",
@@ -2589,6 +2780,7 @@
     {
       "name": "meeting_audio",
       "tells": "What one channel of a meeting heard, and with what. Two per meeting (mic and system), also when a channel got nothing, sent when the last lines are in, or when the app quits or restarts or Windows shuts down during the meeting. Read it first when a user says the app did not hear, and read its fields together, because most of them have an innocent cause too. No seconds_captured: the capture gave nothing (see capture_backend and capture_failed). seconds_with_sound without final_lines: sound came in and no text came back, so look at the speech to text (stt_route, stt_no_text, stt_error), unless it was music or noise. No seconds_with_sound: nothing as loud as normal speech came through, which is also what a channel looks like on which nobody spoke. Then final_lines say whether speech was heard all the same, loudest_dbfs whether something quieter was there, and the other channel whether the meeting had speech at all. If that one has lines and this one has nothing, it is a muted or wrong device or somebody who only listened, and these numbers cannot say which.",
+      "computer": true,
       "fields": {
         "channel": {
           "type": "string",
@@ -2736,7 +2928,7 @@
         },
         "error_code": {
           "type": "string",
-          "meaning": "Our code for what went wrong, for example 'native_module_missing' (the audio module did not load), 'input_device_not_found' (the chosen microphone is gone), 'output_device_failed', 'wasapi_init_failed', 'wasapi_timeout', 'sck_stopped', 'mic_stream_error', 'chromium_no_track', 'permission_denied', or 'capture_error' for one without a code of its own."
+          "meaning": "Our code for what went wrong, for example 'native_module_missing' (the audio module did not load), 'input_device_not_found' (the chosen microphone is gone), 'output_device_failed', 'wasapi_init_failed', 'wasapi_timeout', 'sck_stopped', 'mic_stream_error', 'chromium_no_track', 'permission_denied', 'mic_stopped_delivering' (nothing came from it for a few seconds, it is opened again), or 'capture_error' for one without a code of its own."
         },
         "error_message": {
           "type": "string",
@@ -3103,6 +3295,7 @@
     {
       "name": "renderer_gone",
       "tells": "A window's page process ended: crashed, ran out of memory, was killed, or exited. One per time it happens. A crash (crashed, abnormal-exit, oom, launch-failed, integrity-failure) is an error; a clean exit or a kill is not.",
+      "computer": true,
       "fields": {
         "window": {
           "type": "string",
@@ -3139,12 +3332,25 @@
         "exit_code": {
           "type": "number",
           "meaning": "The process's exit code."
+        },
+        "lived_sec": {
+          "type": "number",
+          "meaning": "How long the window's process had lived, seconds. A second or two with loaded false: it never began to work, and crash reporting inside it had not started, so no native_crash follows."
+        },
+        "loaded": {
+          "type": "boolean",
+          "meaning": "Its page had finished loading."
+        },
+        "run_sec": {
+          "type": "number",
+          "meaning": "How long the app had been running, seconds."
         }
       }
     },
     {
       "name": "child_gone",
-      "tells": "A helper process of the app crashed: the graphics process, or a utility process such as the local speech model's own process (electron/utils/modelWorkerHost.ts) or the network service. Sent at once, also when no crash dump was written (out of memory, a helper that could not start); native_crash follows when there is a dump. Crashes only, never while the app quits. One per time it happens.",
+      "tells": "A helper process of the app crashed: the graphics process, or a utility process such as the local speech model's own process (electron/utils/modelWorkerHost.ts) or the network service. Sent at once, also when no crash dump was written (out of memory, a helper that could not start); native_crash follows when there is a dump. Crashes only, never while the app quits. A helper that keeps dying the same way is told the 1st, 2nd, 3rd, 10th, 100th and 1000th time of a run (nth), not every time.",
+      "computer": true,
       "fields": {
         "process": {
           "type": "string",
@@ -3157,9 +3363,10 @@
         },
         "service": {
           "type": "string",
-          "meaning": "Which utility process, by the name it was started with: 'speech' (the local speech model), 'auto_answer' (the Auto Answer decider), 'network', 'storage', 'audio', 'video_capture' (Chromium's own services), 'other'. Only for process 'utility'.",
+          "meaning": "Which utility process, by the name it was started with: 'speech' (the local speech model), 'search' (the local search models), 'auto_answer' (the Auto Answer decider), 'network', 'storage', 'audio', 'video_capture' (Chromium's own services), 'other'. Only for process 'utility'.",
           "values": [
             "speech",
+            "search",
             "auto_answer",
             "network",
             "storage",
@@ -3190,12 +3397,43 @@
         "meeting": {
           "type": "boolean",
           "meaning": "A meeting was running."
+        },
+        "nth": {
+          "type": "number",
+          "meaning": "Which crash of this helper, for this reason, in this run of the app: 1, 2, 3, 10, 100 or 1000. The largest one of a run is how often it happened, at least."
+        },
+        "model_ids": {
+          "type": "string",
+          "meaning": "Which local models were loaded, by the id in our own catalogue ('custom' for any other); 'id*2': two copies in memory, for example one for each speech channel. The models of the helper that ended are still in it.",
+          "list": true
+        },
+        "last_events": {
+          "type": "string",
+          "meaning": "The names of the last events the app recorded before it, oldest first (at most eight). The way to see what it was in the middle of when those events were never sent.",
+          "list": true
+        },
+        "ram_free_gb": {
+          "type": "number",
+          "meaning": "Memory the system could still hand out then without closing anything, GB (macOS: its file cache included)."
+        },
+        "pagefile_free_gb": {
+          "type": "number",
+          "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
+        },
+        "lived_sec": {
+          "type": "number",
+          "meaning": "How long the helper had lived, seconds; only for the app's own helpers that run local models (service speech or search). A second or two: it never began to work."
+        },
+        "run_sec": {
+          "type": "number",
+          "meaning": "How long the app had been running, seconds."
         }
       }
     },
     {
       "name": "native_crash",
-      "tells": "A process of the app crashed in native code (the audio module, a local model's runtime, Electron, a graphics driver): the summary the app read from the crash dump at its next scan, minutes or a launch later. Never the dump itself, which stays on the computer. One per dump. electron/diagnostics/crashReports.ts.",
+      "tells": "A process of the app crashed in native code (the audio module, a local model's runtime, Electron, a graphics driver): the summary the app read from the crash dump at its next scan, minutes or a launch later. Never the dump itself, which stays on the computer. One per dump, at most eight for one crash site in a run (the 1st to 5th, 10th, 100th and 1000th). electron/diagnostics/crashReports.ts.",
+      "computer": true,
       "fields": {
         "signature": {
           "type": "string",
@@ -3226,7 +3464,7 @@
         },
         "exception": {
           "type": "string",
-          "meaning": "macOS: the Mach exception ('EXC_BAD_ACCESS', 'EXC_CRASH' for an abort, 'EXC_BREAKPOINT' for a trap, 'EXC_BAD_INSTRUCTION', 'EXC_ARITHMETIC', 'EXC_RESOURCE', 'EXC_GUARD'). Windows: the exception's own name ('EXCEPTION_ACCESS_VIOLATION', 'STATUS_STACK_BUFFER_OVERRUN' (a deliberate stop, a fast fail), 'EXCEPTION_STACK_OVERFLOW', 'STATUS_HEAP_CORRUPTION', 'EXCEPTION_ILLEGAL_INSTRUCTION', 'EXCEPTION_BREAKPOINT', 'STATUS_NO_MEMORY', 'CPP_EXCEPTION', ...). 'dump_without_crash': written without a crash (a window ended because it stopped answering). 'code_0x...' (Windows) or 'exc_N' (macOS) for a code without a name."
+          "meaning": "'dump_without_crash': Chromium wrote a report and went on, nothing crashed (seen as the app closes for an update). macOS: the Mach exception ('EXC_BAD_ACCESS', 'EXC_CRASH' for an abort, 'EXC_BREAKPOINT' for a trap, 'EXC_BAD_INSTRUCTION', 'EXC_ARITHMETIC', 'EXC_RESOURCE', 'EXC_GUARD'). Windows: the exception's own name ('EXCEPTION_ACCESS_VIOLATION', 'STATUS_STACK_BUFFER_OVERRUN' (a deliberate stop, a fast fail), 'EXCEPTION_STACK_OVERFLOW', 'STATUS_HEAP_CORRUPTION', 'EXCEPTION_ILLEGAL_INSTRUCTION', 'EXCEPTION_BREAKPOINT', 'STATUS_NO_MEMORY', 'CPP_EXCEPTION', ...). 'dump_without_crash': written without a crash (a window ended because it stopped answering). 'code_0x...' (Windows) or 'exc_N' (macOS) for a code without a name."
         },
         "exception_kind": {
           "type": "string",
@@ -3311,16 +3549,35 @@
         "state_now": {
           "type": "boolean",
           "meaning": "true: meeting and models are the app's state when it read the dump, seconds after a window's or helper's crash during the same run, not notes from the crashed process itself."
+        },
+        "model_ids": {
+          "type": "string",
+          "meaning": "Which local models were loaded, by the id in our own catalogue ('custom' for any other); 'id*2': two copies in memory, for example one for each speech channel.",
+          "list": true
+        },
+        "last_events": {
+          "type": "string",
+          "meaning": "The names of the last events the app recorded before it, oldest first (at most eight). The way to see what it was in the middle of when those events were never sent. Only for the app's own process.",
+          "list": true
         }
       }
     },
     {
       "name": "main_freeze",
       "tells": "The app's main process did not answer for at least 6 s and then came back: every window stopped meanwhile (a spinning cursor, 'Not responding'). Measured from a worker thread; a computer asleep or a dialog the app opened on purpose is not counted. 10 s or more is an error. electron/diagnostics/freezeWatch.ts.",
+      "computer": true,
       "fields": {
         "freeze_sec": {
           "type": "number",
           "meaning": "How long it did not answer, seconds (one decimal)."
+        },
+        "cpu_used_sec": {
+          "type": "number",
+          "meaning": "Processor time the main process used during the freeze, all its threads, seconds. About as much as freeze_sec: it was busy. Next to none: it waited for the system, or the system held it back (watch_late_sec)."
+        },
+        "watch_late_sec": {
+          "type": "number",
+          "meaning": "The longest the watching thread itself was woken too late during the freeze, seconds. Near 0: only the main thread stood still. 1 and more: the system held the whole app back (a starved computer, or macOS resting an app in the background), so nobody may have seen a freeze."
         },
         "meeting": {
           "type": "boolean",
@@ -3335,16 +3592,91 @@
           "type": "string",
           "meaning": "The app's phase: a startup phase name, 'running' or 'quitting'."
         },
+        "slow_calls": {
+          "type": "string",
+          "meaning": "The calls the main thread was stuck in during the freeze and for how many seconds each: 'native:' names a function of our native module (sound devices, displays, the hardware id: it waits for the system), any other name is a window request (IPC channel) whose first part ran that long. Never its arguments. Empty: something else held it.",
+          "list": true
+        },
         "ipc_before": {
           "type": "string",
           "meaning": "Window requests (IPC channel names) that began just before the freeze, newest last: most likely the one whose work froze it. Empty when none did.",
           "list": true
+        },
+        "model_ids": {
+          "type": "string",
+          "meaning": "Which local models were loaded, by the id in our own catalogue ('custom' for any other); 'id*2': two copies in memory, for example one for each speech channel.",
+          "list": true
+        },
+        "last_events": {
+          "type": "string",
+          "meaning": "The names of the last events the app recorded before it, oldest first (at most eight). The way to see what it was in the middle of when those events were never sent.",
+          "list": true
+        },
+        "ram_free_gb": {
+          "type": "number",
+          "meaning": "Memory the system could still hand out then without closing anything, GB (macOS: its file cache included)."
+        },
+        "pagefile_free_gb": {
+          "type": "number",
+          "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
+        },
+        "frames": {
+          "type": "string",
+          "meaning": "Where the main thread stood when the freeze was noticed, nearest first: 'file:function' for a public function of the system, 'file+0xoffset' for a place in any program file, '<jit>' for JavaScript. As many as fit in 300 characters. macOS: exact. Windows: read off the stack, can include leftovers. Absent when it could not be read.",
+          "list": true
+        },
+        "frames_more": {
+          "type": "string",
+          "meaning": "The next places, when there are more.",
+          "list": true
+        },
+        "frames_rest": {
+          "type": "string",
+          "meaning": "The places after those.",
+          "list": true
+        },
+        "moved": {
+          "type": "boolean",
+          "meaning": "Looked at again a second later, the main thread stood somewhere else: it worked, slowly. false: it stood in one place, so frames name what held it."
+        },
+        "page_ins": {
+          "type": "number",
+          "meaning": "Memory pages the main process had to read back from the disk during the freeze. Thousands: the system had moved the app's memory out, and the freeze is the time to bring it back."
+        },
+        "computer_busy_pct": {
+          "type": "number",
+          "meaning": "How busy the whole computer was during the freeze, percent of all its processor cores. Near 100: other programs left the app no time."
+        },
+        "computer_state": {
+          "type": "string",
+          "meaning": "As the freeze ended: 'active' (someone used the computer within the last minute), 'idle' (nobody did), 'locked', 'unknown'. Only an 'active' one was surely seen.",
+          "values": [
+            "active",
+            "idle",
+            "locked",
+            "unknown"
+          ]
+        },
+        "power_event": {
+          "type": "string",
+          "meaning": "The computer's last sleep, wake, lock or unlock before the freeze was told. 'suspend': it happened in one of the short wake-ups of a sleeping computer.",
+          "values": [
+            "suspend",
+            "resume",
+            "lock-screen",
+            "unlock-screen"
+          ]
+        },
+        "power_event_sec": {
+          "type": "number",
+          "meaning": "How long ago that was, seconds."
         }
       }
     },
     {
       "name": "renderer_unresponsive",
       "tells": "A window stopped answering (its page was busy for several seconds). Once until it answers again (renderer_responsive), reloads, crashes or closes. At most 20 a launch.",
+      "computer": true,
       "fields": {
         "window": {
           "type": "string",
@@ -3667,11 +3999,12 @@
       "fields": {
         "result": {
           "type": "string",
-          "meaning": "'available' (a newer version was found; update_downloaded follows when it is downloaded), 'none' (up to date, or the feed offered an older or equal version), 'error'.",
+          "meaning": "'available' (a newer version was found; update_downloaded follows when it is downloaded), 'none' (up to date, or the feed offered an older or equal version), 'error', 'no_update_file' (a copy built by hand, without app-update.yml: no check was made at launch).",
           "values": [
             "available",
             "none",
-            "error"
+            "error",
+            "no_update_file"
           ]
         }
       }
@@ -3697,6 +4030,902 @@
         "to": {
           "type": "string",
           "meaning": "The version of this launch."
+        }
+      }
+    },
+    {
+      "name": "device_info",
+      "tells": "The computer the app runs on, once a launch, 15 s after start-up: what the shared computer_fields leave out. Read it when an app is slow, runs out of memory or draws wrongly. Never a device, computer or user name.",
+      "computer": true,
+      "fields": {
+        "when": {
+          "type": "string",
+          "meaning": "'launch': the first look of this launch. 'changed': something in it changed since.",
+          "values": [
+            "launch",
+            "changed"
+          ]
+        },
+        "changed": {
+          "type": "string",
+          "meaning": "Which of this event's fields changed. Only with when 'changed'.",
+          "list": true
+        },
+        "ram_free_gb": {
+          "type": "number",
+          "meaning": "Memory the system could still hand out then without closing anything, GB (macOS: its file cache included)."
+        },
+        "pagefile_free_gb": {
+          "type": "number",
+          "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
+        },
+        "disk_free_gb": {
+          "type": "number",
+          "meaning": "Free space on the disk that holds the app's data, GB."
+        },
+        "machine": {
+          "type": "string",
+          "meaning": "macOS: the Mac's model, for example 'MacBookAir 16.12'. Absent on Windows."
+        },
+        "gpus": {
+          "type": "string",
+          "meaning": "Graphics devices as maker:device number (hexadecimal), the one in use first, for example 'nvidia:2684,intel:a7a0'.",
+          "list": true
+        },
+        "gpu_drawing": {
+          "type": "boolean",
+          "meaning": "The windows are drawn by the graphics card. false: by the processor, which is slow."
+        },
+        "gpu_turned_off": {
+          "type": "boolean",
+          "meaning": "true: this launch started with graphics acceleration off, after graphics crashes. Absent otherwise."
+        },
+        "displays": {
+          "type": "number",
+          "meaning": "Displays connected."
+        },
+        "display_sizes": {
+          "type": "string",
+          "meaning": "Each display's size and scale, for example '1470x956@2'.",
+          "list": true
+        },
+        "on_battery": {
+          "type": "boolean",
+          "meaning": "The computer ran on battery."
+        },
+        "translated": {
+          "type": "boolean",
+          "meaning": "true: the Intel build under translation on an ARM computer. Absent otherwise."
+        },
+        "electron": {
+          "type": "string",
+          "meaning": "The Electron version."
+        },
+        "system_language": {
+          "type": "string",
+          "meaning": "The system language, two or three letters."
+        },
+        "installed_in": {
+          "type": "string",
+          "meaning": "Where the app runs from. macOS: 'applications', 'user_applications', 'moved_aside' (macOS runs it from a hidden copy: it cannot update), 'disk_image_or_volume' (started from the disk image or another disk). Windows: 'user_programs', 'program_files'. 'other': anywhere else.",
+          "values": [
+            "applications",
+            "user_applications",
+            "moved_aside",
+            "disk_image_or_volume",
+            "user_programs",
+            "program_files",
+            "other"
+          ]
+        }
+      }
+    },
+    {
+      "name": "app_settings",
+      "tells": "The user's settings (those about meetings and answers are in meeting_settings), once a launch and again after a change. A field that is ABSENT was never changed, so that version's default applies. Never a text the user typed, a path or an address: electron/services/telemetry/setupCore.mjs lists what is sent and what is not, with the reason.",
+      "fields": {
+        "when": {
+          "type": "string",
+          "meaning": "'launch': the first look of this launch. 'changed': something in it changed since.",
+          "values": [
+            "launch",
+            "changed"
+          ]
+        },
+        "changed": {
+          "type": "string",
+          "meaning": "Which of this event's fields changed. Only with when 'changed'.",
+          "list": true
+        },
+        "undetectable": {
+          "type": "boolean",
+          "meaning": "Undetectable is on."
+        },
+        "hide_dock_icon": {
+          "type": "boolean",
+          "meaning": "The Dock (macOS) or taskbar (Windows) icon is hidden."
+        },
+        "close_quits": {
+          "type": "boolean",
+          "meaning": "Closing the launcher quits the app instead of keeping it in the tray or menu bar."
+        },
+        "disguise": {
+          "type": "string",
+          "meaning": "The disguise picked for the app's name and icon.",
+          "values": [
+            "terminal",
+            "settings",
+            "activity",
+            "none"
+          ]
+        },
+        "verbose_logging": {
+          "type": "boolean",
+          "meaning": "Verbose logging is on."
+        },
+        "shortcut_guard": {
+          "type": "boolean",
+          "meaning": "The guard that keeps shortcuts from the app below is on."
+        },
+        "global_shortcuts": {
+          "type": "boolean",
+          "meaning": "Global shortcuts are on."
+        },
+        "context_debug": {
+          "type": "string",
+          "meaning": "The context debug level.",
+          "values": [
+            "off",
+            "standard",
+            "verbose"
+          ]
+        },
+        "ambient_chat": {
+          "type": "boolean",
+          "meaning": "Ambient chat is on."
+        },
+        "codex_cli": {
+          "type": "boolean",
+          "meaning": "The Codex command line is used."
+        },
+        "memory_auto_start": {
+          "type": "boolean",
+          "meaning": "The long-term memory service starts with the app."
+        },
+        "memory_turned_off": {
+          "type": "boolean",
+          "meaning": "The user turned long-term memory off."
+        },
+        "knowledge_mode": {
+          "type": "boolean",
+          "meaning": "Profile knowledge is on."
+        },
+        "phone_mirror": {
+          "type": "boolean",
+          "meaning": "Phone mirror is on."
+        },
+        "phone_mirror_lan": {
+          "type": "boolean",
+          "meaning": "Phone mirror is reachable from the local network."
+        },
+        "phone_mirror_phone_only": {
+          "type": "boolean",
+          "meaning": "Phone mirror keeps desktop windows hidden once a phone has connected."
+        },
+        "ollama_auto_start": {
+          "type": "boolean",
+          "meaning": "The app starts Ollama."
+        },
+        "browser_find_coding": {
+          "type": "boolean",
+          "meaning": "Browser: finds coding pages."
+        },
+        "browser_attach_coding": {
+          "type": "boolean",
+          "meaning": "Browser: attaches coding pages by itself."
+        },
+        "browser_ask_unknown": {
+          "type": "boolean",
+          "meaning": "Browser: asks before an unknown page."
+        },
+        "browser_ai_classifier": {
+          "type": "boolean",
+          "meaning": "Browser: an AI sorts pages."
+        },
+        "browser_find_jobs": {
+          "type": "boolean",
+          "meaning": "Browser: finds job descriptions."
+        },
+        "browser_find_docs": {
+          "type": "boolean",
+          "meaning": "Browser: finds developer docs."
+        },
+        "browser_full_page": {
+          "type": "boolean",
+          "meaning": "Browser: captures the full page."
+        },
+        "data_not_shared": {
+          "type": "string",
+          "meaning": "Kinds of data the user keeps from cloud AIs.",
+          "values": [
+            "transcript",
+            "screenshots",
+            "reference_files",
+            "profile_history",
+            "embeddings",
+            "post_call_summary",
+            "code_execution"
+          ],
+          "list": true
+        },
+        "flags_on": {
+          "type": "string",
+          "meaning": "Feature flags (electron/intelligence/intelligenceFlags.ts) that are on and are off by default.",
+          "list": true
+        },
+        "flags_off": {
+          "type": "string",
+          "meaning": "Feature flags that are off and are on by default.",
+          "list": true
+        }
+      }
+    },
+    {
+      "name": "meeting_settings",
+      "tells": "The user's settings about meetings, Auto Answer, answers and the speech relay (the rest are in app_settings), once a launch and again after a change. A field that is ABSENT was never changed, so that version's default applies. Never a text the user typed, a path or an address: electron/services/telemetry/setupCore.mjs lists what is sent and what is not, with the reason.",
+      "fields": {
+        "when": {
+          "type": "string",
+          "meaning": "'launch': the first look of this launch. 'changed': something in it changed since.",
+          "values": [
+            "launch",
+            "changed"
+          ]
+        },
+        "changed": {
+          "type": "string",
+          "meaning": "Which of this event's fields changed. Only with when 'changed'.",
+          "list": true
+        },
+        "auto_answer_on": {
+          "type": "boolean",
+          "meaning": "Auto Answer is on."
+        },
+        "auto_answer_by_trial": {
+          "type": "boolean",
+          "meaning": "Auto Answer was switched on by the trial, not by hand."
+        },
+        "auto_answer_model_removed": {
+          "type": "boolean",
+          "meaning": "The user removed the Auto Answer model."
+        },
+        "meeting_detection": {
+          "type": "boolean",
+          "meaning": "Meeting detection is on."
+        },
+        "meeting_auto_start": {
+          "type": "boolean",
+          "meaning": "A detected meeting starts by itself."
+        },
+        "reminder_minutes": {
+          "type": "number",
+          "meaning": "Calendar reminder, minutes before a meeting."
+        },
+        "meeting_auto_stop": {
+          "type": "boolean",
+          "meaning": "A meeting stops by itself when it goes quiet."
+        },
+        "auto_stop_minutes": {
+          "type": "number",
+          "meaning": "Quiet minutes before it does."
+        },
+        "catch_up": {
+          "type": "boolean",
+          "meaning": "Catch up is on."
+        },
+        "catch_up_minutes": {
+          "type": "number",
+          "meaning": "The gap in minutes that offers a catch up."
+        },
+        "follow_mute": {
+          "type": "boolean",
+          "meaning": "Natively follows the meeting app's mute."
+        },
+        "dictation": {
+          "type": "boolean",
+          "meaning": "Dictation is on."
+        },
+        "share_snapshots": {
+          "type": "boolean",
+          "meaning": "Snapshots of a shared screen are on."
+        },
+        "meeting_surface": {
+          "type": "string",
+          "meaning": "What a meeting opens.",
+          "values": [
+            "overlay",
+            "notepad"
+          ]
+        },
+        "direct_assist": {
+          "type": "boolean",
+          "meaning": "Direct Assist is on."
+        },
+        "action_button": {
+          "type": "string",
+          "meaning": "What the action button does.",
+          "values": [
+            "recap",
+            "brainstorm"
+          ]
+        },
+        "fast_response": {
+          "type": "boolean",
+          "meaning": "Fast Response is on."
+        },
+        "room_speakers": {
+          "type": "boolean",
+          "meaning": "Tells the speakers in one room apart."
+        },
+        "meeting_app_mic": {
+          "type": "boolean",
+          "meaning": "Uses the microphone the meeting app uses."
+        },
+        "retention": {
+          "type": "string",
+          "meaning": "How long meetings are kept.",
+          "values": [
+            "forever",
+            "7d",
+            "30d",
+            "never"
+          ]
+        },
+        "code_verification": {
+          "type": "boolean",
+          "meaning": "Code in answers is run before it is shown."
+        },
+        "screen_mode": {
+          "type": "string",
+          "meaning": "How screenshots are read.",
+          "values": [
+            "vision_first",
+            "vision_only",
+            "private_vision"
+          ]
+        },
+        "answer_length": {
+          "type": "string",
+          "meaning": "Answer length.",
+          "values": [
+            "shorter",
+            "smart",
+            "longer"
+          ]
+        },
+        "technical_vision_first": {
+          "type": "boolean",
+          "meaning": "Technical interviews read the screen first."
+        },
+        "live_memory": {
+          "type": "boolean",
+          "meaning": "Memory within a meeting is on."
+        },
+        "live_memory_stopped": {
+          "type": "boolean",
+          "meaning": "Memory within a meeting is stopped by its kill switch."
+        },
+        "speech_relay": {
+          "type": "boolean",
+          "meaning": "The regional speech relay is on."
+        },
+        "speech_relay_region": {
+          "type": "string",
+          "meaning": "The relay region forced.",
+          "values": [
+            "us",
+            "asia"
+          ]
+        },
+        "speech_relay_fallback": {
+          "type": "boolean",
+          "meaning": "The relay's fallback server is on."
+        },
+        "auto_answer_sharing": {
+          "type": "boolean",
+          "meaning": "true: the user shares transcripts for Auto Answer. Absent otherwise."
+        }
+      }
+    },
+    {
+      "name": "ai_setup",
+      "tells": "The AI the user picked and how it is set up, once a launch and again after a change. An AI the user runs (Ollama, a gateway, an endpoint of their own) is named by kind only and its model is 'custom', except an Ollama model from Ollama's public library. Never a key, an address or a name the user gave.",
+      "computer": true,
+      "ram_share_of": "ollama_size_mb",
+      "fields": {
+        "when": {
+          "type": "string",
+          "meaning": "'launch': the first look of this launch. 'changed': something in it changed since.",
+          "values": [
+            "launch",
+            "changed"
+          ]
+        },
+        "changed": {
+          "type": "string",
+          "meaning": "Which of this event's fields changed. Only with when 'changed'.",
+          "list": true
+        },
+        "provider": {
+          "type": "string",
+          "meaning": "The AI that answers: 'natively', 'gemini', 'openai', 'claude', 'groq', 'deepseek', 'openrouter', 'ollama', 'litellm', 'custom', 'curl', … 'none': none picked."
+        },
+        "model": {
+          "type": "string",
+          "meaning": "Its model. 'custom' for an AI the user runs."
+        },
+        "fast_provider": {
+          "type": "string",
+          "meaning": "The AI of the fast (background) model, when one is picked."
+        },
+        "fast_model": {
+          "type": "string",
+          "meaning": "The fast (background) model."
+        },
+        "keys_saved": {
+          "type": "string",
+          "meaning": "Which services have a key or a login saved. Only that there is one. Empty: none.",
+          "list": true
+        },
+        "providers_off": {
+          "type": "string",
+          "meaning": "AI providers the user switched off.",
+          "list": true
+        },
+        "own_endpoints": {
+          "type": "number",
+          "meaning": "How many endpoints of their own the user added."
+        },
+        "litellm_max_output": {
+          "type": "number",
+          "meaning": "LiteLLM: the output limit set, in tokens."
+        },
+        "ninerouter_max_output": {
+          "type": "number",
+          "meaning": "9Router: the output limit set, in tokens."
+        },
+        "fluxion_protocol": {
+          "type": "string",
+          "meaning": "Fluxion: the protocol picked.",
+          "values": [
+            "openai",
+            "anthropic"
+          ]
+        },
+        "codex_model": {
+          "type": "string",
+          "meaning": "Codex command line: its model. Only when it is used, as the three below."
+        },
+        "codex_effort": {
+          "type": "string",
+          "meaning": "Codex: reasoning effort.",
+          "values": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "codex_tier": {
+          "type": "string",
+          "meaning": "Codex: service tier.",
+          "values": [
+            "default",
+            "fast",
+            "flex"
+          ]
+        },
+        "codex_timeout_sec": {
+          "type": "number",
+          "meaning": "Codex: the time limit set, in seconds."
+        },
+        "answer_language": {
+          "type": "string",
+          "meaning": "The answer language picked. Absent: automatic."
+        },
+        "ollama_size_mb": {
+          "type": "number",
+          "meaning": "Ollama: the size of the model in use, MB."
+        },
+        "ollama_loaded_mb": {
+          "type": "number",
+          "meaning": "Ollama: what the model takes in memory with its context, MB. Only when it was loaded at that moment."
+        },
+        "ollama_gpu_pct": {
+          "type": "number",
+          "meaning": "Ollama: how much of the loaded model the graphics card holds, percent. Under 100, the rest runs on the processor and answers are many times slower: the model is too large for the card."
+        },
+        "ollama_context_tokens": {
+          "type": "number",
+          "meaning": "Ollama: the context length it was loaded with."
+        },
+        "ollama_elsewhere": {
+          "type": "boolean",
+          "meaning": "true: Ollama runs on another computer, so its model takes none of this one's memory and no size is given."
+        },
+        "ollama_params": {
+          "type": "string",
+          "meaning": "Ollama: how many parameters it has, for example '8.0B'."
+        },
+        "ollama_precision": {
+          "type": "string",
+          "meaning": "Ollama: its precision, for example 'Q4_K_M'."
+        }
+      }
+    },
+    {
+      "name": "speech_setup",
+      "tells": "How speech is turned into text, once a launch and again after a change: the provider, and for a local model which one, for which channel and at what precision. local_model says how each load went.",
+      "computer": true,
+      "ram_share_of": "size_mb",
+      "fields": {
+        "when": {
+          "type": "string",
+          "meaning": "'launch': the first look of this launch. 'changed': something in it changed since.",
+          "values": [
+            "launch",
+            "changed"
+          ]
+        },
+        "changed": {
+          "type": "string",
+          "meaning": "Which of this event's fields changed. Only with when 'changed'.",
+          "list": true
+        },
+        "provider": {
+          "type": "string",
+          "meaning": "The speech provider: 'natively', 'deepgram', 'soniox', 'local-whisper' (a local model of ours), 'apple-speech', 'custom' (a server of the user's), 'none', …"
+        },
+        "model": {
+          "type": "string",
+          "meaning": "Its model; for 'local-whisper' the id in our catalogue. Absent: the default."
+        },
+        "model_mic": {
+          "type": "string",
+          "meaning": "Local: the model for the user's own voice, when each channel has its own."
+        },
+        "model_system": {
+          "type": "string",
+          "meaning": "Local: the model for the other side, when each channel has its own."
+        },
+        "size_mb": {
+          "type": "number",
+          "meaning": "Local: the size of the picked model in our catalogue, MB; with one for each channel, both together. Absent for the default model."
+        },
+        "per_channel": {
+          "type": "boolean",
+          "meaning": "Local: each channel has its own model setting, so two models can be in memory at once."
+        },
+        "shared_copy": {
+          "type": "boolean",
+          "meaning": "Local: both channels share one copy of the model (Cohere)."
+        },
+        "precision": {
+          "type": "string",
+          "meaning": "Local: the precision each part of a Whisper or Moonshine model runs at on this computer, for example 'encoder_model=fp32 decoder_model_merged=q8'. The other models carry theirs in their files."
+        },
+        "language": {
+          "type": "string",
+          "meaning": "The spoken language picked, or 'auto'."
+        },
+        "installed_models": {
+          "type": "string",
+          "meaning": "Local speech models on the disk as id:MB, the largest first. Empty: none.",
+          "list": true
+        },
+        "dictionary_words": {
+          "type": "number",
+          "meaning": "How many words the user's dictionary has. Never the words."
+        },
+        "max_sample_rate": {
+          "type": "number",
+          "meaning": "The highest sample rate sent, when limited."
+        },
+        "max_channels": {
+          "type": "number",
+          "meaning": "The most channels sent, when limited."
+        },
+        "dual_stream": {
+          "type": "boolean",
+          "meaning": "Two speech connections at once are allowed."
+        }
+      }
+    },
+    {
+      "name": "search_setup",
+      "tells": "How the user's documents are searched, once a launch and again after a change: the search (embedding) model that really runs, the reranker, and how much there is to search. Read it when the app's memory is high: a search model runs inside the app's own process.",
+      "computer": true,
+      "ram_share_of": "embed_size_mb",
+      "fields": {
+        "when": {
+          "type": "string",
+          "meaning": "'launch': the first look of this launch. 'changed': something in it changed since.",
+          "values": [
+            "launch",
+            "changed"
+          ]
+        },
+        "changed": {
+          "type": "string",
+          "meaning": "Which of this event's fields changed. Only with when 'changed'.",
+          "list": true
+        },
+        "embed_choice": {
+          "type": "string",
+          "meaning": "The search model was picked by the user or by the app.",
+          "values": [
+            "manual",
+            "auto"
+          ]
+        },
+        "embed_provider": {
+          "type": "string",
+          "meaning": "What turns text into vectors: 'local', 'natively', 'openai', 'gemini', 'ollama', 'voyage', 'custom', … Absent: none yet."
+        },
+        "embed_model": {
+          "type": "string",
+          "meaning": "Its model; for 'local' the id in our catalogue."
+        },
+        "embed_dimensions": {
+          "type": "number",
+          "meaning": "Numbers per vector."
+        },
+        "embed_runtime": {
+          "type": "string",
+          "meaning": "Local: what runs it.",
+          "values": [
+            "onnx",
+            "gguf"
+          ]
+        },
+        "embed_size_mb": {
+          "type": "number",
+          "meaning": "Local: the model's files, MB."
+        },
+        "embed_max_input": {
+          "type": "number",
+          "meaning": "Local: the longest text it reads at once, in tokens."
+        },
+        "embed_batch": {
+          "type": "number",
+          "meaning": "Local: the most texts it is given at once, when limited."
+        },
+        "rerank_provider": {
+          "type": "string",
+          "meaning": "What sorts the found passages: 'local', 'natively', 'jina', 'voyage', 'openrouter', 'custom', 'none', …"
+        },
+        "rerank_model": {
+          "type": "string",
+          "meaning": "Its model. 'built_in': the one that ships with the app."
+        },
+        "rerank_candidates": {
+          "type": "number",
+          "meaning": "How many passages it sorts, when set."
+        },
+        "installed_models": {
+          "type": "string",
+          "meaning": "Local search and reranking models on the disk as id:MB, the largest first.",
+          "list": true
+        },
+        "files": {
+          "type": "number",
+          "meaning": "Files in the active mode."
+        },
+        "files_kb": {
+          "type": "number",
+          "meaning": "Their text together, KB."
+        },
+        "largest_file_kb": {
+          "type": "number",
+          "meaning": "The largest one's text, KB."
+        },
+        "file_kinds": {
+          "type": "string",
+          "meaning": "Their kinds as extension:count, for example 'csv:2,pdf:1'. Never a file name.",
+          "list": true
+        },
+        "modes": {
+          "type": "number",
+          "meaning": "Modes in the app."
+        },
+        "own_modes": {
+          "type": "number",
+          "meaning": "Modes the user made."
+        }
+      }
+    },
+    {
+      "name": "local_model",
+      "tells": "A model on the user's own computer finished loading, failed to load, or ended by itself. At most 40 loads a run; every failure is told. status is 'error' for one that ended by itself or failed for no reason of the computer's or the network's.",
+      "computer": true,
+      "ram_share_of": "size_mb",
+      "fields": {
+        "what": {
+          "type": "string",
+          "meaning": "'loaded', 'failed' (it never got ready), 'died' (it ended by itself after it was ready).",
+          "values": [
+            "loaded",
+            "failed",
+            "died"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "meaning": "What it is for, as in main_freeze's models.",
+          "values": [
+            "stt_whisper",
+            "stt_nemotron",
+            "stt_preload",
+            "model_check",
+            "embed",
+            "rerank",
+            "router",
+            "decider",
+            "other"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "meaning": "Its id in our catalogue; 'custom' for any other. Absent when it was not known (a downloaded model being checked)."
+        },
+        "runtime": {
+          "type": "string",
+          "meaning": "What runs it: 'onnx', 'gguf' (llama.cpp), 'coreml' (the Apple Neural Engine).",
+          "values": [
+            "onnx",
+            "gguf",
+            "coreml"
+          ]
+        },
+        "precision": {
+          "type": "string",
+          "meaning": "The precision it was loaded at, as in speech_setup."
+        },
+        "size_mb": {
+          "type": "number",
+          "meaning": "Its size in our catalogue, MB."
+        },
+        "threads": {
+          "type": "number",
+          "meaning": "Processor threads it was given. Absent: the default of 1."
+        },
+        "load_ms": {
+          "type": "number",
+          "meaning": "From the start of its worker until it was ready or failed, ms. A speech model loading ahead of a meeting also waits for its turn in this time."
+        },
+        "ran_sec": {
+          "type": "number",
+          "meaning": "'died': how long it had been running, seconds."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "'failed' and 'died': why, as a fixed word. 'process_ended': its process or thread ended without a word.",
+          "values": [
+            "memory",
+            "no_free_slot",
+            "timeout",
+            "runtime_missing",
+            "file_missing",
+            "damaged_file",
+            "network",
+            "not_supported",
+            "process_ended",
+            "other"
+          ]
+        },
+        "exit_code": {
+          "type": "number",
+          "meaning": "The exit code of the process or thread that ended."
+        },
+        "ram_free_gb": {
+          "type": "number",
+          "meaning": "Memory the system could still hand out then without closing anything, GB (macOS: its file cache included)."
+        },
+        "pagefile_free_gb": {
+          "type": "number",
+          "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
+        },
+        "main_mb": {
+          "type": "number",
+          "meaning": "The app's own process right after, MB. Search models load inside it; speech models have a process of their own."
+        }
+      }
+    },
+    {
+      "name": "previous_run",
+      "tells": "The launch before this one did not end the normal way: it vanished (a native crash, a force quit, the system ending it, a power cut), crashed or was ended while frozen. Told at the next launch. `launch` is that run's app_session_id: query it for the run's own events.",
+      "computer": true,
+      "ram_share_of": "app_mb",
+      "fields": {
+        "how": {
+          "type": "string",
+          "meaning": "'vanished', 'crash', 'signal', or how it ended when it was frozen before that. As app_run_ended says it."
+        },
+        "frozen": {
+          "type": "boolean",
+          "meaning": "true: the app was not answering when it ended."
+        },
+        "minutes": {
+          "type": "number",
+          "meaning": "How long it ran."
+        },
+        "computer_restarted": {
+          "type": "boolean",
+          "meaning": "The computer has started again since: it may have gone down with it."
+        },
+        "version": {
+          "type": "string",
+          "meaning": "The version that ran."
+        },
+        "launch": {
+          "type": "string",
+          "meaning": "The app_session_id of that run. Absent for a version before this event."
+        },
+        "models": {
+          "type": "string",
+          "meaning": "Kinds of local model loaded at that moment, as main_freeze lists them. Empty: none.",
+          "list": true
+        },
+        "model_ids": {
+          "type": "string",
+          "meaning": "Which local models were loaded, by the id in our own catalogue ('custom' for any other); 'id*2': two copies in memory, for example one for each speech channel.",
+          "list": true
+        },
+        "main_mb": {
+          "type": "number",
+          "meaning": "The app's own process at the last note (every 30 s, when it moved), MB."
+        },
+        "app_mb": {
+          "type": "number",
+          "meaning": "Every process of the app together at the last note, MB."
+        },
+        "ram_free_gb": {
+          "type": "number",
+          "meaning": "Memory the system could still hand out at the last note (every 30 s), GB. Near 0 with a 'vanished' run: it probably ran out of memory."
+        },
+        "last_events": {
+          "type": "string",
+          "meaning": "The names of the last events the app recorded before it, oldest first (at most eight). The way to see what it was in the middle of when those events were never sent.",
+          "list": true
+        },
+        "audio_start": {
+          "type": "string",
+          "meaning": "Audio channels whose start had not finished: 'system', 'mic'.",
+          "list": true
+        },
+        "startup_phase": {
+          "type": "string",
+          "meaning": "The last start-up phase, for a run that never finished starting."
+        },
+        "gpu_turned_off": {
+          "type": "boolean",
+          "meaning": "true: that run had graphics acceleration off."
+        },
+        "frames": {
+          "type": "string",
+          "meaning": "Only when frozen: where the main thread stood when the freeze was noticed, nearest first: 'file:function' for a public function of the system, 'file+0xoffset' for a place in any program file, '<jit>' for JavaScript. As many as fit in 300 characters. macOS: exact. Windows: read off the stack, can include leftovers. Absent when it could not be read.",
+          "list": true
+        },
+        "frames_more": {
+          "type": "string",
+          "meaning": "The next places, when there are more.",
+          "list": true
+        },
+        "frames_rest": {
+          "type": "string",
+          "meaning": "The places after those.",
+          "list": true
         }
       }
     }

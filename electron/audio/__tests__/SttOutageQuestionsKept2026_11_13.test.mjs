@@ -93,7 +93,7 @@ test('D2: the stall watchdog never runs, nor restarts the channel, while a stand
     const coord = main.slice(main.indexOf('private readonly sttGap = new SttGapRecoveryCoordinator({'));
     const block = coord.slice(0, coord.indexOf('\n  });'));
     assert.match(block, /watchdogEnabled: \(source\) => this\._sttGapProvider\[source\]\.streaming && !this\._sttFailover\[source\]\?\.active/);
-    const restart = block.slice(block.indexOf('restartStt: (source) => {'));
+    const restart = block.slice(block.indexOf('restartStt: (source, unanswered) => {'));
     const guard = restart.indexOf('if (this._sttFailover[source]?.active) return;');
     assert.ok(guard > 0 && guard < restart.indexOf('stt.stop();'), 'the stand-in is not stopped by a stall restart');
 });

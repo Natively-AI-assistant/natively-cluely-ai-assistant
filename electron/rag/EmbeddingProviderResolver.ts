@@ -130,11 +130,16 @@ export interface EmbeddingResolution {
   /**
    * The provider the user PINNED (manual mode) that failed its startup probe
    * for a transient reason, when the resolution fell through to the bundled
-   * model. The pipeline keeps re-probing it so the session recovers its
-   * embedding space without a restart (2026-09-11 — see resolveWithDemotion).
+   * model; in auto mode the first one that could not be reached, whatever was
+   * selected after it. The pipeline keeps re-probing it so the session recovers
+   * its embedding space without a restart (2026-09-11 — see resolveWithDemotion).
    */
   demotedPinned: IEmbeddingProvider | null;
 }
+
+/** The account has nothing left: an answer, not an outage. */
+const isOutOfCredits = (provider: IEmbeddingProvider): boolean =>
+  !!(provider as { lastProbeError?: { quotaExhausted?: boolean } | null }).lastProbeError?.quotaExhausted;
 
 export class EmbeddingProviderResolver {
   /** Cloud providers get a bounded probe-retry before we demote (hysteresis). */
@@ -157,6 +162,11 @@ export class EmbeddingProviderResolver {
     // would change the active embedding SPACE and strand the corpus.
     'openai', 'gemini', 'natively', 'voyage', 'openrouter', 'custom', 'ninerouter',
   ]);
+
+  /** Whether the model runs elsewhere, so that one large request is much faster than many. A custom endpoint may be on this computer. */
+  static isHosted(name: string): boolean {
+    return name !== 'custom' && EmbeddingProviderResolver.CLOUD_PROVIDER_NAMES.has(name);
+  }
 
   /**
    * Probe a provider's availability. For CLOUD providers (which require a real
@@ -446,7 +456,7 @@ export class EmbeddingProviderResolver {
       // re-probed in the background only on a transient outcome (see
       // resolveWithDemotion), and that is how the session gets its embedding
       // space back, without a restart, once credits are added.
-      if ((provider as { lastProbeError?: { quotaExhausted?: boolean } | null }).lastProbeError?.quotaExhausted) {
+      if (isOutOfCredits(provider)) {
         console.warn(`[EmbeddingProviderResolver] ${provider.name} account is out of credits — not retrying at startup.`);
         return 'transient';
       }
@@ -576,8 +586,14 @@ export class EmbeddingProviderResolver {
    * every minute and demotes as soon as it answers; a STARTUP demotion had no
    * such path, so a ten-second blip cost the user their embedding space until
    * they relaunched. A transiently-failed pinned provider is handed back so the
-   * pipeline can schedule the same re-probe. Permanent auth failures and
-   * providers the user never pinned are not — there is nothing to wait for.
+   * pipeline can schedule the same re-probe. Permanent auth failures are not:
+   * there is nothing to wait for.
+   *
+   * Without a pin (auto mode, the default) the first provider that could not be
+   * reached is handed back as well (2026-12-25): opened three seconds before the
+   * network was there, the app ran on the bundled model all session, indexed
+   * every meeting and file anew with it, and sent them all to the provider again
+   * at the next start. The pipeline waits a limited time for that one.
    */
   static async resolveWithDemotion(config: AppAPIConfig): Promise<EmbeddingResolution> {
     // Measure only what this resolve can actually USE, and do it concurrently.
@@ -615,10 +631,13 @@ export class EmbeddingProviderResolver {
       const outcome = await EmbeddingProviderResolver.probeAvailable(provider);
       if (outcome === 'available') {
         console.log(`[EmbeddingProviderResolver] Selected provider: ${provider.name} (${provider.dimensions}d)`);
-        return { provider, demotedPinned: null };
+        return { provider, demotedPinned };
       }
-      if (outcome === 'transient' && chosenProvider && provider.name === chosenProvider
-          && EmbeddingProviderResolver.CLOUD_PROVIDER_NAMES.has(provider.name)) {
+      // Nothing pinned: the first that was only out of reach, such as when the
+      // app opens at login before the network is there. Not one that is out of
+      // credits, which can last for weeks.
+      if (outcome === 'transient' && !demotedPinned && EmbeddingProviderResolver.CLOUD_PROVIDER_NAMES.has(provider.name)
+          && (chosenProvider ? provider.name === chosenProvider : !isOutOfCredits(provider))) {
         demotedPinned = provider;
       }
       // Say which it actually is. Printed unconditionally, "trying next" read as

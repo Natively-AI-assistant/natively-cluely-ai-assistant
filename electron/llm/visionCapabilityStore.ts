@@ -17,8 +17,7 @@
 // A store that cannot persist still works in memory; a corrupt or foreign file
 // starts empty. Neither ever blocks a screenshot.
 
-import fs from 'node:fs';
-import path from 'node:path';
+import { readTextFileSync, writeFileAtomicSync } from '../services/outputs/atomicFile';
 import { VISION_TEST_FRESH_MS } from './visionProbeOutcome';
 
 const SCHEMA_VERSION = 1;
@@ -118,6 +117,26 @@ export class VisionCapabilityStore {
     return this.save();
   }
 
+  /** Copy settings before switching model IDs, then retire the old keys once the switch succeeds. */
+  migrateOverrides(provider: string, baseURL: string, aliases: ReadonlyMap<string, string>, removeAliases: boolean): boolean {
+    if (this.unread) return false;
+    const key = catalogueKey(provider, baseURL);
+    const previous = this.overrides.get(key);
+    if (!previous) return true;
+    const next = { ...previous };
+    for (const [alias, model] of aliases) {
+      if (!Object.hasOwn(previous, alias)) continue;
+      // Keep an explicit Off if both rows had settings.
+      if (previous[alias] === false || !Object.hasOwn(next, model)) next[model] = previous[alias];
+      if (removeAliases) delete next[alias];
+    }
+    if (sameAnswers(previous, next)) return true;
+    this.overrides.set(key, next);
+    if (this.save()) return true;
+    this.overrides.set(key, previous);
+    return false;
+  }
+
   /** Forget a saved test result, so the model is tested afresh. */
   forgetTest(provider: string, baseURL: string, wireModel: string): void {
     const key = catalogueKey(provider, baseURL);
@@ -129,11 +148,22 @@ export class VisionCapabilityStore {
     this.save();
   }
 
+  /** The file is there but another program held it: this session's answers stay in memory, so the user's own are not saved over. */
+  private unread = false;
+
   private load(): void {
     if (!this.filePath) return;
+    let text: string;
     try {
-      if (!fs.existsSync(this.filePath)) return;
-      const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as PersistedShape;
+      const saved = readTextFileSync(this.filePath);
+      if (saved.state === 'missing') return;
+      text = saved.text;
+    } catch {
+      this.unread = true;
+      return;
+    }
+    try {
+      const parsed = JSON.parse(text) as PersistedShape;
       if (parsed?.version !== SCHEMA_VERSION || !parsed.providers || typeof parsed.providers !== 'object') return;
       for (const [key, cat] of Object.entries(parsed.providers)) {
         if (cat && typeof cat.fetchedAt === 'number' && cat.models && typeof cat.models === 'object') {
@@ -173,17 +203,14 @@ export class VisionCapabilityStore {
   /** True when the file was written (or there is no file to write). */
   private save(): boolean {
     if (!this.filePath) return true;
+    if (this.unread) return false;
     try {
       const payload: PersistedShape = {
         version: SCHEMA_VERSION, providers: Object.fromEntries(this.providers),
         tests: Object.fromEntries(this.tests), overrides: Object.fromEntries(this.overrides),
       };
-      fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-      // tmp + rename, as ProviderPerformanceStore and SettingsManager do: a crash
-      // mid-write leaves the previous good file, not a truncated one.
-      const tmp = `${this.filePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(payload));
-      fs.renameSync(tmp, this.filePath);
+      // Whole or not at all: a crash mid-write leaves the previous good file.
+      writeFileAtomicSync(this.filePath, JSON.stringify(payload));
       return true;
     } catch {
       // Cannot persist: answers stay in memory for this session.

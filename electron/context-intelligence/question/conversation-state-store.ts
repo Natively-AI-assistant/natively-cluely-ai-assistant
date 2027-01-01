@@ -21,8 +21,9 @@
 // referent aid, never evidence (§12.3).
 
 import type { EvidenceScope } from '../contracts/types';
+import { isProviderTransportError } from '../../llm/answerPolish';
 import {
-  advance, appendTurn, withTurnScreen, resolveReference, MAX_SUMMARY_CHARS, MAX_TURN_ANSWER_CHARS, SHARED_SESSION_BUCKET,
+  advance, anchorsBefore, appendTurn, withTurnScreen, resolveReference, MAX_SUMMARY_CHARS, MAX_TURN_ANSWER_CHARS, SHARED_SESSION_BUCKET,
   type ConversationState, type HistoryTurn, type ResolvedReference,
 } from './conversation-state';
 
@@ -231,6 +232,9 @@ export function recordAnswerSummary(
     screenSource?: string;
   },
 ): HistoryTurn | null {
+  // The provider's failure, shown instead of an answer: the turn stays open, as
+  // it does for an answer that was cut off.
+  if (isProviderTransportError(String(answerText ?? ''))) return null;
   const s = store();
   let cur = s.get(sessionId);
   if (!cur && question?.trim()) {
@@ -279,7 +283,8 @@ export function recordAnswerSummary(
     // Only a caller passing `{ anchor: true }` may do this — see the
     // parameter's docblock for why the deferred what-to-answer writer must
     // not.
-    ...(opts?.anchor && !opts.aside && turnQuestion ? { previousQuestion: turnQuestion } : {}),
+    ...(opts?.anchor && !opts.aside && turnQuestion
+      ? { previousQuestion: turnQuestion, anchorsBefore: anchorsBefore(turnQuestion, cur) } : {}),
   });
   // The turn this call wrote, for a writer that completes it later (the screen
   // text). null when appendTurn refused it (no question, or no answer).
@@ -305,6 +310,19 @@ export function attachScreenToAnsweredTurn(
   if (!turns) return false;
   s.set(sessionId, { ...cur, turns });
   return true;
+}
+
+/**
+ * Writes the screen text of `turn` (null: it was never recorded, nothing is
+ * written), as often as more of it has been read. Every write puts a new object
+ * into the ring, so the writer follows its turn.
+ */
+export function turnScreenWriter(sessionId: string, turn: HistoryTurn | null): (screenText: string) => void {
+  let mine = turn;
+  return (screenText) => {
+    const at = mine ? (getConversationState(sessionId)?.turns ?? []).indexOf(mine) : -1;
+    if (at >= 0 && attachScreenToAnsweredTurn(sessionId, mine!.a, screenText, { turn: mine })) mine = getConversationState(sessionId)!.turns![at];
+  };
 }
 
 /**
@@ -335,7 +353,7 @@ export function resolveAgainstSession(
   sessionId: string,
   question: string,
   scope?: EvidenceScope,
-  opts?: { heard?: boolean; modeId?: string },
+  opts?: { heard?: boolean; modeId?: string; speech?: string },
 ): ResolvedReference {
   // `scope` (T7): when the caller knows this turn's scope, a referent from a
   // DIFFERENT scope is not resolved against. Optional so existing callers are

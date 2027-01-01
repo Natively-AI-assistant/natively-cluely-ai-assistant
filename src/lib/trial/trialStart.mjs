@@ -37,6 +37,7 @@ const REFUSALS = {
   trial_daily_limit: 'Free trials are paused for the moment. Please try again later.',
   invalid_hwid: 'Could not read device ID. Restart the app and try again.',
   hardware_id_unavailable: 'Could not read device ID. Restart the app and try again.',
+  credential_store_unreadable: 'Could not read your saved keys. Restart the app and try again.',
 };
 
 /**

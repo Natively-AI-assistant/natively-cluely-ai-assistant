@@ -298,7 +298,9 @@ function mcpStatus(): McpServerStatus {
     // shows its public URL, so a port is picked and kept the first time it is
     // asked for (with the token it is stored under; neither leaves main while
     // off). Turning on then listens there, or moves once if the port was taken.
-    if (!st.mcpSettings().port) st.setMcp({ port: randomMcpPort(), ...(st.mcpSettings().token ? {} : { token: newMcpToken() }) });
+    // Not while the saved connections cannot be read: nobody asked to save, and
+    // the port is in there.
+    if (!st.mcpSettings().port && st.isLoaded()) st.setMcp({ port: randomMcpPort(), ...(st.mcpSettings().token ? {} : { token: newMcpToken() }) });
     const s = st.mcpSettings();
     const running = !!mcpServer;
     const port = mcpServer?.port ?? s.port;

@@ -74,7 +74,7 @@ export interface ResumeBase {
  * What a resumed meeting's notes keep from the saved meeting (2026-11-02), as
  * Regenerate keeps them: the speaker names (the user's renames, the calendar's
  * and the call's), the people who were in the call, what was shared on screen
- * in the first part, and a follow-up draft already written. Without this the
+ * and attached to the notes in the first part, and a follow-up draft already written. Without this the
  * resumed Stop wrote the notes from the second part's session alone, and the
  * first part's names and screens were lost.
  */
@@ -82,7 +82,27 @@ export interface ResumeCarry {
     speakerLabels?: Record<string, string>;
     callParticipants?: string[];
     sharedScreens?: any[];
+    attachedImages?: AttachedPicture[];
     followUpDraft?: unknown;
+}
+
+/** A picture the user attached to the notes, as the meeting keeps it: what it shows, never where its file was. */
+export interface AttachedPicture { name?: string; description: string; at: number }
+
+/**
+ * The pictures attached to the notes, each once, oldest first: the newest 12,
+ * as many as the notes read. Of two records of one picture the later counts
+ * (its description can come in after the first was taken).
+ */
+export function attachedPictures(...lists: unknown[]): AttachedPicture[] {
+    const each = new Map<string, AttachedPicture>();
+    for (const e of lists.flatMap((list): any[] => (Array.isArray(list) ? list : []))) {
+        if (!e || typeof e.description !== 'string' || !e.description.trim()) continue;
+        const name = typeof e.name === 'string' ? e.name : '';
+        const at = Number.isFinite(e.at) ? e.at : 0;
+        each.set(`${at}|${name}`, { ...(name ? { name } : {}), description: e.description.trim(), at });
+    }
+    return [...each.values()].sort((a, b) => a.at - b.at).slice(-12);
 }
 
 const labelMap = (v: unknown): Record<string, string> | undefined => {
@@ -115,7 +135,7 @@ const mergeNames = (earlier: string[], later: string[]): string[] => [...new Set
  * notes (the placeholder, whose notes are empty), what Stop saved with it
  * (its recovery metadata: the screens, and an earlier resume's carry).
  */
-export function resumeCarryFrom(detailed: unknown, pending?: { sharedScreens?: unknown; resumeCarry?: unknown } | null): ResumeCarry | undefined {
+export function resumeCarryFrom(detailed: unknown, pending?: { sharedScreens?: unknown; attachedImages?: unknown; resumeCarry?: unknown } | null): ResumeCarry | undefined {
     const d = (detailed && typeof detailed === 'object') ? detailed as Record<string, unknown> : {};
     const earlier = (pending?.resumeCarry && typeof pending.resumeCarry === 'object') ? pending.resumeCarry as ResumeCarry : {};
     const carry: ResumeCarry = {};
@@ -125,6 +145,8 @@ export function resumeCarryFrom(detailed: unknown, pending?: { sharedScreens?: u
     if (people.length > 0) carry.callParticipants = people;
     const screens = mergeScreens(screenList(earlier.sharedScreens), [...screenList(d.sharedScreens), ...screenList(pending?.sharedScreens)]);
     if (screens.length > 0) carry.sharedScreens = screens;
+    const pictures = attachedPictures(earlier.attachedImages, pending?.attachedImages, d.attachedImages);
+    if (pictures.length > 0) carry.attachedImages = pictures;
     const draft = d.followUpDraft ?? earlier.followUpDraft;
     if (draft !== undefined && draft !== null) carry.followUpDraft = draft;
     return Object.keys(carry).length > 0 ? carry : undefined;
@@ -147,6 +169,7 @@ export function applyResumeCarry<T extends Record<string, any>>(summary: T, carr
     if (carry.speakerLabels) out.speakerLabels = { ...(labelMap(summary.speakerLabels) ?? {}), ...carry.speakerLabels };
     if (carry.callParticipants?.length) out.callParticipants = mergeNames(carry.callParticipants, nameList(summary.callParticipants));
     if (carry.sharedScreens?.length) out.sharedScreens = mergeScreens(carry.sharedScreens, screenList(summary.sharedScreens));
+    if (carry.attachedImages?.length) out.attachedImages = attachedPictures(carry.attachedImages, summary.attachedImages);
     if (out.followUpDraft === undefined && carry.followUpDraft !== undefined) out.followUpDraft = carry.followUpDraft;
     return out as T;
 }
@@ -178,7 +201,7 @@ export function resumeBaseFrom(
 
 /**
  * A resumed part that added nothing the notes are written from (2026-11-03,
- * Evin): no new line, no new answer, no shared screen, the user's notes as
+ * Evin): no new line, no new answer, no shared screen or attached picture, the user's notes as
  * they were and no other template picked. Its Stop keeps the saved meeting and
  * its notes exactly as they were; anything new rewrites the notes over the
  * whole meeting.
@@ -187,6 +210,7 @@ export function resumedPartAddedNothing(input: {
     lines: number;
     answers: number;
     sharedScreens: number;
+    attachedImages?: number;
     userNotes: string | null | undefined;
     savedUserNotes: string | null | undefined;
     noteTemplatePicked: boolean;
@@ -195,6 +219,7 @@ export function resumedPartAddedNothing(input: {
     return input.lines <= 0
         && input.answers <= 0
         && input.sharedScreens <= 0
+        && !input.attachedImages
         && !input.noteTemplatePicked
         && notes(input.userNotes) === notes(input.savedUserNotes);
 }

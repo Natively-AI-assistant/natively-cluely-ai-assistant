@@ -556,6 +556,9 @@ interface RerankerSettingsProps {
     renderParts?: (parts: RerankerSettingsParts) => React.ReactNode;
 }
 
+/** The download that is running. It outlives the page, which is unmounted when its tab is left. */
+let runningDownload: { id: string; result: Promise<{ success: boolean; error?: string; message?: string } | undefined> } | null = null;
+
 export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts }) => {
     const t = useT();
     const aipTheme = useResolvedTheme();
@@ -1014,13 +1017,11 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
     const filteredOnnxModels = useMemo(() => filteredCatalogModels.filter(m => m.runtime === 'onnx'), [filteredCatalogModels]);
     const filteredGgufModels = useMemo(() => filteredCatalogModels.filter(m => m.runtime === 'gguf'), [filteredCatalogModels]);
 
-    const installCatalogModel = useCallback(async (id: string) => {
+    /** Shows a download to its end: one started here, or one that was running when the page opened. */
+    const followDownload = useCallback(async (id: string, result: NonNullable<typeof runningDownload>['result']) => {
         setBusyCatalogId(id);
-        setCatalogListError(null);
-        setCatalogError(null);
-        setFileCheckNotes(prev => { const next = { ...prev }; delete next[id]; return next; });
         try {
-            const res = await window.electronAPI.installLocalRerankerModel?.(id);
+            const res = await result;
             if (res && !res.success && res.error !== 'cancelled') {
                 setCatalogListError(res.message || t('Download failed.'));
             }
@@ -1030,6 +1031,23 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
             setModelProgress(prev => { const next = { ...prev }; delete next[id]; return next; });
         }
     }, [loadCatalogModels, t]);
+
+    const installCatalogModel = useCallback(async (id: string) => {
+        setCatalogListError(null);
+        setCatalogError(null);
+        setFileCheckNotes(prev => { const next = { ...prev }; delete next[id]; return next; });
+        const download = { id, result: Promise.resolve(window.electronAPI.installLocalRerankerModel?.(id)) };
+        runningDownload = download;
+        const ended = () => { if (runningDownload === download) runningDownload = null; };
+        download.result.then(ended, ended);
+        await followDownload(id, download.result);
+    }, [followDownload]);
+
+    // The tab was left and opened again: the row offered "Download" once more, without progress
+    // or Cancel, while the download went on (2026-12-24).
+    useEffect(() => {
+        if (runningDownload) followDownload(runningDownload.id, runningDownload.result).catch(() => { /* reported where it was started */ });
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const useCatalogModel = useCallback(async (id: string | null) => {
         setBusyCatalogId(id ?? 'built-in');
@@ -1205,10 +1223,9 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
         }
     };
 
-    // The main process tests whichever provider is SELECTED — it does not take
-    // one as an argument, and it must not, because probing a provider would
-    // otherwise mean quietly switching to it. So Test is offered only on the
-    // card that is already active.
+    // Without an argument the main process tests the reranker in use. The
+    // Custom Endpoint card names what it shows (provider, address, model, key);
+    // testing it switches nothing.
     const runTest = async (override?: { provider?: RerankerProvider; model?: string; apiKey?: string; endpoint?: string }) => {
         setTesting(true);
         setTestResult(null);

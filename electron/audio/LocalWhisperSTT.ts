@@ -49,15 +49,20 @@ import { resampleToF32 } from './whisper/audioResampler';
 import { VadProcessor } from './whisper/vadProcessor';
 import { filterHallucination } from './whisper/hallucinationFilter';
 import { agreedPrefix } from './whisper/agreementPrefix';
+import {
+    asShownBefore, quietestPlace, splitWhereSettled, withoutLoop,
+    SETTLE_AFTER_SAMPLES, SETTLE_KEEP_SAMPLES, SETTLE_MIN_SAMPLES, SETTLE_RETRY_SAMPLES,
+} from './whisper/settledSpeech';
 import { isGlossaryEcho } from './sttContextTerms';
-import { configureTransformersCache, getModelSizeMb, purgeCorruptModel } from './whisper/modelManager';
+import { getModelSizeMb, purgeCorruptModel } from './whisper/modelManager';
 import { clearLoadSentinel, modelPreloader, writeLoadSentinel } from './whisper/modelPreloader';
 import { buildWorkerInitMessage } from './whisper/inferenceConfig';
 import { resolveWhisperWorkerPath } from './whisper/workerPathResolver';
 import type { WhisperModelId, WorkerOutMessage } from './whisper/types';
 import { acquireOnnxSlotWithin, checkMemoryForModelSize, describeModelMemoryShortfall, type ModelMemoryCheck } from '../utils/onnxThreadConfig';
-import { retireOnnxWorker, trackOnnxWorker } from '../utils/onnxWorkerShutdown';
-import { classifyLocalModelLoadFailure, describeLocalModelLoadFailure } from './whisper/loadFailure';
+import { describeLocalModel, retireOnnxWorker, trackOnnxWorker } from '../utils/onnxWorkerShutdown';
+import { speechModelAbout } from './whisper/speechModelAbout';
+import { classifyLocalModelLoadFailure, describeLocalModelLoadFailure, type LocalModelLoadFailureKind } from './whisper/loadFailure';
 import { listMissingVcRuntimeDlls, resolveOnnxBindingDir } from './whisper/windowsVcRuntime';
 
 /**
@@ -81,9 +86,12 @@ const WORKER_SLOW_LOAD_WARN_MS = 30_000;
  * LocalWhisperSTT instance mid-meeting.
  */
 export const LOCAL_STT_UNAVAILABLE_CODE = 'local_stt_unavailable';
-function markLocalSttUnavailable(err: unknown): Error {
+/** Why it could not start, as the stt_error event may say it: ours, never the engine's words. */
+type LocalSttFailure = 'low_memory' | 'no_free_slot' | 'download' | 'load_timeout' | 'worker_stopped' | `load_${LocalModelLoadFailureKind}`;
+function markLocalSttUnavailable(err: unknown, reason: LocalSttFailure): Error {
     const e = err instanceof Error ? err : new Error(String(err));
     (e as any).code = LOCAL_STT_UNAVAILABLE_CODE;
+    (e as any).reason = reason;
     return e;
 }
 
@@ -122,7 +130,7 @@ function localSttMemoryRefusal(check: ModelMemoryCheck): Error {
     return markLocalSttUnavailable(new Error(
         `Local STT could not start: insufficient available memory (${describeModelMemoryShortfall(check)}). ` +
         `Close other apps to free memory, choose a smaller local model, or use a cloud STT provider.`,
-    ));
+    ), 'low_memory');
 }
 import { NEMOTRON_AUTO_LANG_ID, resolveNemotronLangId } from './whisper/nemotron/languageTable';
 import { acquireSharedNemotronWorker } from './whisper/nemotron/sharedWorkerRegistry';
@@ -369,6 +377,22 @@ export class LocalWhisperSTT extends EventEmitter {
     // "stable" interim. The lastEmittedText is what we've already shown.
     private lastPartialText = '';
     private lastEmittedText = '';
+    // Long speech (whisper/settledSpeech.ts): the words of the open segment that are
+    // settled, and how many of its samples they stand for. Live passes get the sound
+    // after them; the final still gets the whole segment.
+    private readonly settlesLongSpeech: boolean;
+    private readonly cutsLoops: boolean;
+    private settledText = '';
+    private settledSamples = 0;
+    /** The pass on its way asks for the words before this sample, to settle them; 0: an ordinary one. */
+    private settling = 0;
+    /** No new try before the open segment is this long. */
+    private settleFrom = 0;
+    /** The end of the sound the last live text came from. */
+    private liveSamples = 0;
+    private livePassSamples = 0;
+    /** The segment all of these belong to. */
+    private settledSegmentId = 0;
     private streamingTaskInFlight = false;
     private streamingTaskId: string | null = null;
     /** Log-throttle state for a deterministic worker error repeating per audio window. */
@@ -381,9 +405,8 @@ export class LocalWhisperSTT extends EventEmitter {
         this.isNemotronModel = LocalWhisperSTT.isNemotronModelId(modelId);
         this.isParakeetModel = LocalWhisperSTT.isParakeetModelId(modelId);
         this.isCohereModel = LocalWhisperSTT.isCohereModelId(modelId);
-        this.sharesWorker = this.isNemotronModel || (this.isCohereModel && cohereChannelsShareWorker());
+        this.sharesWorker = this.isNemotronModel || (this.isCohereModel && cohereChannelsShareWorker(modelId));
         this.waitsBehindOtherChannel = this.isCohereModel && this.sharesWorker;
-        configureTransformersCache();
 
         // Tune the streaming loop for this specific model's characteristics.
         // Moonshine: ~100ms inference, deterministic single-pass output, no
@@ -396,6 +419,13 @@ export class LocalWhisperSTT extends EventEmitter {
         this.streamingIntervalBaseMs = profile.intervalMs;
         this.streamingMinAudioMs = profile.minAudioMs;
         this.skipAgreement = profile.skipAgreement;
+        // Cohere: a pass costs as much as the sound is long, and the live text stays as good (seven
+        // talks, Nano, 2026-12-29: 0.8 % of the words shown were wrong before, 0.9 % now, a quarter
+        // less processor time). Not Moonshine: a small gain, and 6.2 % wrong instead of 5.1 %. Not
+        // Whisper: its encoder costs the same for one second as for thirty. Nemotron gets each
+        // sound once. Parakeet was not measured.
+        this.settlesLongSpeech = LocalWhisperSTT.isCohereModelId(modelId);
+        this.cutsLoops = this.settlesLongSpeech || modelId.toLowerCase().includes('moonshine');
         this.streamingNextDelayMs = this.streamingIntervalBaseMs;
         console.log(`[LocalWhisperSTT] streaming profile for ${modelId}: interval=${profile.intervalMs}ms minAudio=${profile.minAudioMs}ms skipAgreement=${profile.skipAgreement}`);
     }
@@ -647,18 +677,28 @@ export class LocalWhisperSTT extends EventEmitter {
 
     start(): void {
         if (this.isActive) return;
-        // Restarted while the previous stop() still holds a SHARED worker for
-        // its last sentence (Nemotron, or Cohere Transcribe with shared
-        // channels). Give that hold back first. Without this, spawnWorker
-        // joined the worker a second time under the same channel id and the
-        // old drain limit stayed armed: when it came up it compared workers,
-        // found the same shared one, and closed the channel the NEW meeting
-        // was using, 15 s in and without an error. The first hold was never
-        // released either, so the worker outlived every meeting. The sentence
-        // still in flight belongs to the meeting that ended; it is dropped,
-        // which is what the drain limit would have done with it.
-        // A worker of this channel's own is not shared and is left to its drain.
-        if (this.sharesWorker && this.worker) this.beginWorkerTermination(this.worker);
+        // Restarted while the previous stop() still holds the worker for its
+        // last sentence. Give that hold back first. The sentence still in
+        // flight belongs to the meeting that ended; it is dropped, which is
+        // what the drain limit would have done with it.
+        //
+        // A SHARED worker (Nemotron, or Cohere Transcribe with shared
+        // channels): spawnWorker joined it a second time under the same
+        // channel id and the old drain limit stayed armed: when it came up it
+        // compared workers, found the same shared one, and closed the channel
+        // the NEW meeting was using, 15 s in and without an error. The first
+        // hold was never released either, so the worker outlived every meeting.
+        //
+        // A worker of this channel's own: the new one and its slot were put
+        // over it, so the drain limit found another worker and left. The old
+        // model stayed loaded and kept one of the two speech slots until the
+        // app was restarted, and in every later meeting the system-audio
+        // channel failed after 20 s (two Windows PCs on 3.3.3, 2026-12-25).
+        //
+        // Its last sentence came out in the new meeting, as did speech that
+        // still waited for the model to load (2026-12-24).
+        if (this.worker) this.beginWorkerTermination(this.worker);
+        this.pendingAudio = [];
         this.isDrainingFinals = false;
         this.drainingFinalsInFlight = 0;
         this.isActive = true;
@@ -782,12 +822,11 @@ export class LocalWhisperSTT extends EventEmitter {
         segs.forEach(s => this.dispatchFinal(s.samples));
 
         // Soft-commit: if a segment has grown past MAX_SEGMENT_MS, force a
-        // final pass and start a new (tail-keep) segment. The softCommit
+        // final pass and go on in a new segment, cut at a quiet place. The softCommit
         // bumps the segment id, so the boundary check below picks it up.
         let continuesSpeech = false;
-        const open = this.vad.peekOpenSegment();
-        if (open && open.durationMs >= LocalWhisperSTT.MAX_SEGMENT_MS) {
-            const committed = this.vad.softCommit();
+        if (this.vad.openSegmentMs() >= LocalWhisperSTT.MAX_SEGMENT_MS) {
+            const committed = this.vad.softCommit(this.isNemotronModel ? this.nemotronSentSamples : 0);
             if (committed) {
                 this.dispatchFinal(committed.samples);
                 // The segment that opens now is the same speech carrying on,
@@ -858,19 +897,23 @@ export class LocalWhisperSTT extends EventEmitter {
         if (!this.isActive) return;
         this.streamingTimer = setTimeout(() => {
             this.streamingTimer = null;
-            // Wrap tick in try/catch — a throw here (worker disposed mid-post,
-            // VAD nulled, etc.) would otherwise leave the chain unscheduled
-            // and silently kill all partials for the rest of the session.
-            try {
-                this.streamingTick();
-            } catch (e) {
-                console.warn('[LocalWhisperSTT] streamingTick threw, continuing loop:', e);
-                // Treat as a stall so the backoff timer kicks in if the
-                // throw is persistent (e.g. recurring postMessage error).
-                this.recordStreamingStall();
-            }
+            this.guardedStreamingTick();
             this.scheduleNextStreamingTick();
         }, this.streamingNextDelayMs);
+    }
+
+    private guardedStreamingTick(): void {
+        // Wrap tick in try/catch — a throw here (worker disposed mid-post,
+        // VAD nulled, etc.) would otherwise leave the chain unscheduled
+        // and silently kill all partials for the rest of the session.
+        try {
+            this.streamingTick();
+        } catch (e) {
+            console.warn('[LocalWhisperSTT] streamingTick threw, continuing loop:', e);
+            // Treat as a stall so the backoff timer kicks in if the
+            // throw is persistent (e.g. recurring postMessage error).
+            this.recordStreamingStall();
+        }
     }
 
     /**
@@ -1064,7 +1107,14 @@ export class LocalWhisperSTT extends EventEmitter {
             copy = open.samples.slice(this.nemotronSentSamples, this.nemotronSentSamples + aligned);
             this.nemotronSentSamples += aligned;
         } else {
-            copy = open.samples.slice();
+            if (this.settlesLongSpeech && this.vad.currentSegmentId() !== this.settledSegmentId) {
+                // A sentence that ended without a final (no worker just then) reset nothing.
+                this.settledSegmentId = this.vad.currentSegmentId();
+                this.forgetLiveText();
+            }
+            this.settling = this.placeToSettle(open.samples);
+            this.livePassSamples = open.samples.length;
+            copy = open.samples.slice(this.settledSamples, this.settling || undefined);
         }
         // Logged BEFORE arming, deliberately: LocalWhisperStuckWorker.test.mjs
         // asserts armStreamingWatchdog() and worker.postMessage sit within 200
@@ -1082,6 +1132,37 @@ export class LocalWhisperSTT extends EventEmitter {
             { type: 'transcribe', taskId, audio: copy, language: this.language, streaming: true, nemotronReset, channelId: this.nemotronChannelId },
             [copy.buffer]
         );
+    }
+
+    /**
+     * Where the open segment can be settled now, or 0. A sentence of 13 s without a pause was
+     * transcribed from its start seventeen times: 1.8 processor cores for as long as somebody
+     * talked (Cohere Nano, Apple M4, 2026-12-29).
+     */
+    private placeToSettle(samples: Float32Array): number {
+        if (!this.settlesLongSpeech || !this.lastPartialText.includes(' ')) return 0;
+        if (samples.length - this.settledSamples <= SETTLE_AFTER_SAMPLES || samples.length < this.settleFrom) return 0;
+        return quietestPlace(samples, this.settledSamples + SETTLE_MIN_SAMPLES, this.liveSamples - SETTLE_KEEP_SAMPLES);
+    }
+
+    /** The words of the first part have come. Whatever they are, the live text goes on at once. */
+    private settle(heard: string): void {
+        const cut = this.settling;
+        this.settling = 0;
+        const parts = splitWhereSettled(this.lastPartialText, heard);
+        if (parts) {
+            this.settledText = this.withSettled(parts.done);
+            this.settledSamples = cut;
+            this.lastPartialText = parts.rest;
+        } else {
+            this.settleFrom = this.livePassSamples + SETTLE_RETRY_SAMPLES;
+        }
+        this.guardedStreamingTick();
+    }
+
+    /** A live text of the open part, behind the words that are settled. */
+    private withSettled(text: string): string {
+        return this.settledText ? `${this.settledText} ${text.trim()}`.trim() : text;
     }
 
     private recordStreamingStall(): void {
@@ -1121,7 +1202,8 @@ export class LocalWhisperSTT extends EventEmitter {
         this.streamingStallCount = 0;
         this.streamingNextDelayMs = this.streamingIntervalBaseMs;
 
-        const cleaned = this.cleanResult(text);
+        let cleaned = this.cleanResult(text);
+        if (this.settling > 0) { this.settle(cleaned); return; }
         if (this.isNemotronModel) {
             // Mirrors the `← result` log so the partial path is no longer the
             // one silent leg. Distinguishes engine-returned-nothing from
@@ -1141,6 +1223,9 @@ export class LocalWhisperSTT extends EventEmitter {
             );
         }
         if (!cleaned) return;
+        if (this.cutsLoops) cleaned = withoutLoop(cleaned);
+        if (this.settledText) cleaned = asShownBefore(cleaned.trim(), this.lastPartialText);
+        this.liveSamples = this.livePassSamples;
 
         // Streaming-class models (Moonshine) produce stable, deterministic
         // output — emit each partial directly. Skipping LA-2's two-pass
@@ -1170,7 +1255,7 @@ export class LocalWhisperSTT extends EventEmitter {
             return;
         }
 
-        const agreed = this.longestCommonPrefix(this.lastPartialText, cleaned);
+        const agreed = this.withSettled(this.longestCommonPrefix(this.lastPartialText, cleaned));
         this.lastPartialText = cleaned;
 
         if (agreed.length > this.lastEmittedText.length) {
@@ -1236,9 +1321,15 @@ export class LocalWhisperSTT extends EventEmitter {
         return agreedPrefix(a, b);
     }
 
-    private resetAgreementState(): void {
+    private forgetLiveText(): void {
         this.lastPartialText = '';
         this.lastEmittedText = '';
+        this.settledText = '';
+        this.settledSamples = this.settling = this.settleFrom = this.liveSamples = 0;
+    }
+
+    private resetAgreementState(): void {
+        this.forgetLiveText();
         // Invalidate any in-flight streaming task so its late `partial`
         // response is dropped by the taskId guard below instead of mutating
         // the next segment's agreement baseline.
@@ -1374,7 +1465,7 @@ export class LocalWhisperSTT extends EventEmitter {
                         `Local STT model ${this.modelId} is still downloading (${lastProgress}%) and has made no progress for ` +
                         `${Math.round(WORKER_READY_TIMEOUT_MS / 1000)}s — nothing on the ${label} channel was transcribed. ` +
                         `Check the internet connection, or choose a cloud STT provider for this meeting.`,
-                    )));
+                    ), 'download'));
                 }), WORKER_READY_TIMEOUT_MS);
                 (stallTimer as any).unref?.();
             };
@@ -1392,7 +1483,7 @@ export class LocalWhisperSTT extends EventEmitter {
                 () => finish(resolve),
                 (err: unknown) => finish(() => {
                     if (abandoned()) { resolve(); return; }
-                    reject(markLocalSttUnavailable(err instanceof Error ? err : new Error(String(err))));
+                    reject(markLocalSttUnavailable(err, 'download'));
                 }),
             );
         });
@@ -1420,14 +1511,15 @@ export class LocalWhisperSTT extends EventEmitter {
         // Every OTHER cause (memory, network, a missing runtime, an
         // unsupported OS) leaves a good download exactly where it is.
         let purged = false;
-        if (classifyLocalModelLoadFailure(message, ctx) === 'corrupt-files') {
+        const kind = classifyLocalModelLoadFailure(message, ctx);
+        if (kind === 'corrupt-files') {
             try {
                 purged = purgeCorruptModel(this.modelId as WhisperModelId, message);
             } catch (e) {
                 console.error('[LocalWhisperSTT] Corrupt-model purge failed:', e);
             }
         }
-        return markLocalSttUnavailable(new Error(describeLocalModelLoadFailure(message, { ...ctx, purged })));
+        return markLocalSttUnavailable(new Error(describeLocalModelLoadFailure(message, { ...ctx, purged })), `load_${kind}`);
     }
 
     private async spawnWorker(): Promise<void> {
@@ -1505,7 +1597,7 @@ export class LocalWhisperSTT extends EventEmitter {
                         `Local STT model ${this.modelId} did not finish loading within ${Math.round(WORKER_READY_TIMEOUT_MS / 1000)}s ` +
                         `on the ${channelId} channel — nothing from this channel was transcribed. ` +
                         `Choose a smaller local model or a cloud STT provider.`,
-                    ));
+                    ), 'load_timeout');
                 }
                 ({ worker, release } = outcome);
             } catch (err: any) {
@@ -1543,7 +1635,7 @@ export class LocalWhisperSTT extends EventEmitter {
                 }
                 // Slot timeout, a second Nemotron model, a worker that died
                 // mid-join: nothing restarts this instance either.
-                throw markLocalSttUnavailable(err);
+                throw markLocalSttUnavailable(err, /no ONNX session slot/.test(message) ? 'no_free_slot' : 'worker_stopped');
             } finally {
                 if (deadline) clearTimeout(deadline);
             }
@@ -1599,13 +1691,18 @@ export class LocalWhisperSTT extends EventEmitter {
         // the instance down and emits 'error' so main shows an STT failure.
         // A preload that is still loading (or warm for a model this channel
         // cannot take) must not hold the slot this LIVE channel needs.
-        modelPreloader.yieldUnclaimedWorkerIfStarving();
+        // One that is still loading gives its slot back when the load is over,
+        // which can take as long as any load may: longer than the 20 s a slot
+        // that nobody has promised is waited for.
+        const slotWaitMs = modelPreloader.yieldUnclaimedWorkerIfStarving() === 'deferred'
+            ? WORKER_READY_TIMEOUT_MS
+            : LocalWhisperSTT.ONNX_SLOT_WAIT_MS;
         let slotRelease: () => void;
         try {
             slotRelease = await acquireOnnxSlotWithin(
                 'high',
                 1,
-                LocalWhisperSTT.ONNX_SLOT_WAIT_MS,
+                slotWaitMs,
                 `LocalWhisperSTT/${this.channelLabel}`,
             );
         } catch (err) {
@@ -1613,7 +1710,7 @@ export class LocalWhisperSTT extends EventEmitter {
             // session that no longer exists — swallowing it is correct; the
             // live session has its own wait.
             if (generation !== this.spawnGeneration || !this.isActive) return;
-            throw markLocalSttUnavailable(err);
+            throw markLocalSttUnavailable(err, 'no_free_slot');
         }
         if (generation !== this.spawnGeneration || !this.isActive) {
             // stop() ran while we waited: hand the slot straight back instead
@@ -1632,6 +1729,7 @@ export class LocalWhisperSTT extends EventEmitter {
         this.attachWorkerListeners();
         this.worker.postMessage(buildWorkerInitMessage(this.modelId));
         this.armWorkerReadyDeadline();
+        describeLocalModel(this.worker, speechModelAbout(this.modelId, () => buildWorkerInitMessage(this.modelId)));
     }
 
     private armWorkerReadyDeadline(): void {
@@ -1688,7 +1786,7 @@ export class LocalWhisperSTT extends EventEmitter {
                 `Local STT model ${this.modelId} did not finish loading within ${Math.round(WORKER_READY_TIMEOUT_MS / 1000)}s ` +
                 `on the ${label} channel — nothing from this channel was transcribed. ` +
                 `Choose a smaller local model or a cloud STT provider.`,
-            )));
+            ), 'load_timeout'));
         }, WORKER_READY_TIMEOUT_MS);
         (this.workerReadyTimer as any).unref?.();
     }
@@ -1982,7 +2080,7 @@ export class LocalWhisperSTT extends EventEmitter {
                     `The local STT engine stopped unexpectedly on the ${label} channel (worker exited unexpectedly, code=${code}) — ` +
                     `nothing further will be transcribed on it. End and restart the meeting; if it keeps happening, ` +
                     `choose a smaller local model or use a cloud STT provider.`,
-                )));
+                ), 'worker_stopped'));
             }
         };
         this.worker.on('exit', exitHandler);

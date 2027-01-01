@@ -41,9 +41,10 @@
 //
 //   HARD CAP (1000 tokens). A single unit above the cap is subdivided at BLANK-
 //   LINE PARAGRAPH BOUNDARIES ONLY — never mid-sentence, never at a character
-//   offset. Fenced code blocks and tables are ATOMIC and are never split even
-//   when that yields one oversized chunk: half a table is not smaller evidence,
-//   it is wrong evidence, and a truncated code block is unreadable.
+//   offset. Fenced code blocks and tables are ATOMIC and may pass the cap: half
+//   a table is not smaller evidence, it is wrong evidence, and a truncated code
+//   block is unreadable. Only one that no prompt has room for is split, into
+//   smaller tables and code blocks (splitBlock).
 //
 // ── THE PREFIX CONTRACT ─────────────────────────────────────────────────────
 //
@@ -74,6 +75,8 @@ export interface SemanticChunkOptions {
   maxTokens?: number;
   /** A merged run stops growing once it crosses this. */
   mergeUntilTokens?: number;
+  /** A table or code block above this is split. */
+  maxBlockTokens?: number;
 }
 
 export const DEFAULT_CHUNK_OPTIONS: Required<SemanticChunkOptions> = {
@@ -81,6 +84,10 @@ export const DEFAULT_CHUNK_OPTIONS: Required<SemanticChunkOptions> = {
   targetTokens: 350,
   maxTokens: 1000,
   mergeUntilTokens: 250,
+  // What a prompt has room for when files are searched (LARGE_PACK_EVIDENCE_TOKENS, 10,000) less the
+  // item's own tags. Measured with tables of 60 to 600 rows: below this the whole table reaches the
+  // prompt and every row asked for is found, so splitting it earlier only loses the overview.
+  maxBlockTokens: 9500,
 };
 
 /**
@@ -105,6 +112,49 @@ export const DEFAULT_CHUNK_OPTIONS: Required<SemanticChunkOptions> = {
 // chunks — the stale-index defect the version exists to prevent.
 export const CHUNKER_VERSION = 4;   // also covers dense (real-PDF) heading detection, added before v4 shipped
 
+/**
+ * The version of the chunks THIS content gets; the index hash is built from it.
+ *
+ * Splitting oversized blocks (2026-12-24) and keeping code with comments whole
+ * (2026-12-25) changed the chunks of the few files that have either. A bump would
+ * have every user pay for embedding every file again.
+ */
+export const chunkerVersionOf = (content: string): string =>
+  `${CHUNKER_VERSION}${hasOversizedBlock(content) ? 's' : ''}${hasHeadingLinesInCode(content) ? 'f' : ''}${hasListFence(content) ? 'l' : ''}`;
+
+/** Does a list item open a code block in this file? */
+function hasListFence(content: string): boolean {
+  if (!content.includes('```') && !content.includes('~~~')) return false;
+  return normalizeLineEndings(content).split('\n').some((line) => LIST_FENCE_RE.test(line));
+}
+
+/** Does code in this file have lines that would count as headings outside of it? */
+function hasHeadingLinesInCode(content: string): boolean {
+  if (!content.includes('```') && !content.includes('~~~')) return false;
+  const lines = normalizeLineEndings(content).split('\n');
+  const code = linesInCode(lines);
+  if (code.size === 0) return false;
+  for (const i of headingsOf(lines, NO_LINES).keys()) if (code.has(i)) return true;
+  return false;
+}
+
+function hasOversizedBlock(content: string): boolean {
+  const cap = DEFAULT_CHUNK_OPTIONS.maxBlockTokens;
+  if (approxTokens(content) <= cap) return false;
+  content = normalizeLineEndings(content);
+  // The running table, and the last fence line: nearly every file ends here.
+  let table = -1, fence = -1, at = 0, maybe = false;
+  for (const line of content.split('\n')) {
+    const end = at + line.length;
+    if (!TABLE_ROW_RE.test(line)) table = -1;
+    else if (table < 0) table = at;
+    if ((table >= 0 && end - table > cap * 4) || (fence >= 0 && end - fence > cap * 4)) { maybe = true; break; }
+    if (FENCE_RE.test(line)) fence = at;
+    at = end + 1;
+  }
+  return maybe && parseSections(content).some((s) => s.units.some((u) => u.atomic && approxTokens(u.text) > cap));
+}
+
 // ── Line endings ────────────────────────────────────────────────────────────
 //
 // WINDOWS LINE ENDINGS BROKE HEADING DETECTION (found 2026-09-19). Everything
@@ -125,8 +175,15 @@ export function normalizeLineEndings(text: string): string {
 const HEADING_RE = /^\s*(?:(#{1,6})\s+(.*)$|(\d+(?:\.\d+){0,3})\s+(\S.*)$)/;
 const PAGE_MARKER_RE = /^\s*\[Page\s+\d+\]\s*$/;
 const FENCE_RE = /^\s*(?:```|~~~)/;
+/** A list item that opens a block itself: "1. ```bash". Its end stands alone, and was taken for a beginning. */
+const LIST_FENCE_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)+(`{3,}|~{3,})[^`]*$/;
+/** The marks that begin or end a code block, and what follows them on the line. */
+const FENCE_PARTS_RE = /^\s*(`+|~+)(.*)$/s;
+const NO_LINES: ReadonlySet<number> = new Set();
 /** A markdown table row. Two in a row make a table. */
 const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
+/** The line under a table's header: "|---|:--:|". */
+const TABLE_RULE_RE = /^\s*\|[\s:|-]*-[\s:|-]*\|\s*$/;
 
 interface Heading { level: number; text: string }
 
@@ -142,6 +199,34 @@ function headingOf(line: string): Heading | null {
   // "2.1.3 Title" — depth is the number of dot-separated components.
   const num = m[3]!;
   return { level: num.split('.').length, text: `${num} ${m[4]!.trim()}` };
+}
+
+/**
+ * The lines inside code blocks. "# sort first" is a comment there and "200 OK" is output, but both read as
+ * headings: the code was cut at each of them, and no question got the whole of it (2026-12-25).
+ *
+ * "```js" ends nothing: the block before it has lost its end, and its lines count as text, as they always did.
+ * When a block that begins with a bare "```" has no end, any mark before it may be the one that is missing;
+ * which lines are code is a guess then, and none count as code.
+ */
+function linesInCode(lines: string[]): ReadonlySet<number> {
+  const inside = new Set<number>();
+  let open: { at: number; mark: string; named: boolean } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const item: RegExpExecArray | null = open ? null : LIST_FENCE_RE.exec(lines[i]);
+    if (item) { open = { at: i, mark: item[1], named: true }; continue; }
+    if (!FENCE_RE.test(lines[i])) continue;
+    const [, mark, rest] = FENCE_PARTS_RE.exec(lines[i])!;
+    if (mark[0] === '`' && rest.includes('`')) continue;                                          // ```inline```
+    if (open && (mark[0] !== open.mark[0] || mark.length < open.mark.length)) continue;           // a block shown inside this one
+    if (open && !rest.trim()) {
+      for (let k = open.at + 1; k < i; k++) inside.add(k);
+      open = null;
+    } else {
+      open = { at: i, mark, named: rest.trim() !== '' };
+    }
+  }
+  return open && !open.named ? NO_LINES : inside;
 }
 
 /**
@@ -163,7 +248,7 @@ function unitsOf(body: string[]): Unit[] {
   for (let i = 0; i < body.length; i++) {
     const line = body[i];
 
-    if (FENCE_RE.test(line)) {
+    if (FENCE_RE.test(line) || LIST_FENCE_RE.test(line)) {
       flush();
       const fenced = [line];
       i++;
@@ -348,11 +433,11 @@ const NUMERIC_VALUE_RE = /^[\d.,%$€£\s]+[A-Za-z%]{0,4}$/;
  * table used to switch plain-text detection off for the whole file (30 chunks
  * became 7; review finding). Two ATX lines, or one that opens the document.
  */
-function isMarkdown(lines: string[]): boolean {
+function isMarkdown(lines: string[], code: ReadonlySet<number>): boolean {
   let count = 0; let firstContent = -1;
   for (let i = 0; i < lines.length; i++) {
     if (firstContent < 0 && lines[i].trim()) firstContent = i;
-    if (ATX_RE.test(lines[i])) { count++; if (count >= 2 || i === firstContent) return true; }
+    if (ATX_RE.test(lines[i]) && !code.has(i)) { count++; if (count >= 2 || i === firstContent) return true; }
   }
   return false;
 }
@@ -453,10 +538,12 @@ function sentenceCaseCandidate(lines: string[], i: number): boolean {
   return looksLikeBody(lines[j]);
 }
 
-function plainTextHeadings(lines: string[]): Map<number, Heading> {
+function plainTextHeadings(lines: string[], code: ReadonlySet<number>): Map<number, Heading> {
   const out = new Map<number, Heading>();
-  if (isMarkdown(lines)) return out;
-  if (isDenseText(lines)) return dropEmptyHeadings(lines, denseTextHeadings(lines));
+  if (isMarkdown(lines, code)) return out;
+  // Last, so that a file without a heading in its code comes out as it always did.
+  const outside = (found: Map<number, Heading>) => dropEmptyHeadings(lines, new Map([...found].filter(([i]) => !code.has(i))));
+  if (isDenseText(lines)) return outside(denseTextHeadings(lines));
   const blank = (i: number) => i < 0 || i >= lines.length || lines[i].trim() === '' || PAGE_MARKER_RE.test(lines[i]);
   const found: Array<{ i: number; text: string }> = [];
   const labelled: Array<{ i: number; text: string }> = [];
@@ -492,7 +579,23 @@ function plainTextHeadings(lines: string[]): Map<number, Heading> {
     if ((counts.get(f.text.toLowerCase()) ?? 0) >= REPEATED_HEADING_MIN) continue;   // a recurring label, not a section
     out.set(f.i, { level: 2, text: f.text });
   }
-  return dropEmptyHeadings(lines, out);
+  return outside(out);
+}
+
+/** Every heading of a file, by line. */
+function headingsOf(lines: string[], code: ReadonlySet<number>): Map<number, Heading> {
+  const out = plainTextHeadings(lines, code);
+  // In dense text a wrapped line that happens to start with a number ("118
+  // minutes by Leopold Eklund.") matched the numbered-section rule: 70 false
+  // sections in one 70k handbook. There, only the dense detector may name a
+  // heading (it still recognises "2.1 Methods", with the continuation test).
+  if (!isMarkdown(lines, code) && isDenseText(lines)) return out;
+  for (let i = 0; i < lines.length; i++) {
+    if (out.has(i) || code.has(i) || PAGE_MARKER_RE.test(lines[i])) continue;
+    const h = headingOf(lines[i]);
+    if (h) out.set(i, h);
+  }
+  return out;
 }
 
 function parseSections(content: string): Section[] {
@@ -510,16 +613,10 @@ function parseSections(content: string): Section[] {
   };
 
   const lines = content.split('\n');
-  const plain = plainTextHeadings(lines);
-  const dense = !isMarkdown(lines) && isDenseText(lines);
+  const headings = headingsOf(lines, linesInCode(lines));
   for (let li = 0; li < lines.length; li++) {
     const line = lines[li];
-    if (PAGE_MARKER_RE.test(line)) { body.push(line); continue; }
-    // In dense text a wrapped line that happens to start with a number ("118
-    // minutes by Leopold Eklund.") matched the numbered-section rule: 70 false
-    // sections in one 70k handbook. There, only the dense detector may name a
-    // heading (it still recognises "2.1 Methods", with the continuation test).
-    const h = plain.get(li) ?? (dense ? null : headingOf(line));
+    const h = headings.get(li);
     if (!h) { body.push(line); continue; }
     flush();
     // Pop siblings and deeper levels; what remains is this heading's ancestry.
@@ -584,8 +681,9 @@ function hasSingleRoot(sections: Section[]): boolean {
  * A sentence is never split by tiers 1-2, and tier 3 only runs when the text
  * offers no sentence to preserve.
  */
-function subdivide(unit: Unit, maxTokens: number, targetTokens: number): string[] {
-  if (unit.atomic) return [unit.text];
+function subdivide(unit: Unit, o: Required<SemanticChunkOptions>): string[] {
+  const { maxTokens, targetTokens } = o;
+  if (unit.atomic) return approxTokens(unit.text) > o.maxBlockTokens ? splitBlock(unit.text, maxTokens, targetTokens) : [unit.text];
 
   // An UNSTRUCTURED unit — no line breaks and no sentence terminators — is
   // subdivided at the SOFT target rather than the hard cap. This is not a
@@ -626,6 +724,49 @@ function subdivide(unit: Unit, maxTokens: number, targetTokens: number): string[
 }
 
 /**
+ * A table or code block no prompt has room for, as smaller ones.
+ *
+ * Whole, a price list of 2,000 rows was one chunk of 38,000 tokens. The prompt
+ * got its first rows whatever was asked, so a row from the middle on never
+ * reached the model, and an embedder with an input limit refused the file again
+ * on every question (2026-12-24). Every piece of a table has the header, as in a
+ * split CSV file, and every piece of a code block its fence.
+ */
+function splitBlock(text: string, maxTokens: number, targetTokens: number): string[] {
+  const lines = text.split('\n');
+  const mark = /^\s*(`{3,}|~{3,})/.exec(lines[0])?.[1];
+  const closed = mark !== undefined && lines.length > 1 && FENCE_RE.test(lines[lines.length - 1]);
+  const head = mark !== undefined ? 1 : TABLE_RULE_RE.test(lines[1] ?? '') ? 2 : 0;
+  const top = lines.slice(0, head);
+  const tail = mark !== undefined ? [mark] : [];
+  const body = lines.slice(head, closed ? -1 : undefined);
+
+  // A row is found by its own words, so tables take the soft target. Code reads better in longer runs.
+  // Never less than the header itself, or a wide one repeated on every row would multiply the text.
+  const headChars = top.join('\n').length;
+  const limit = Math.max(4 * (mark !== undefined ? maxTokens : targetTokens) - headChars, headChars);
+  const out: string[] = [];
+  let from = 0, size = 0;
+  const cut = (to: number): void => {
+    out.push([...top, ...body.slice(from, to), ...tail].join('\n'));
+    from = to;
+  };
+  for (let i = 0; i < body.length; i++) {
+    if (i > from && size + body[i].length + 1 > limit) {
+      let to = i;
+      // Between two functions rather than inside one, when a blank line is not too far back.
+      if (mark !== undefined) for (let j = i; j > from + (i - from) / 2; j--) if (!body[j - 1].trim()) { to = j; break; }
+      cut(to);
+      size = 0;
+      for (let j = from; j < i; j++) size += body[j].length + 1;
+    }
+    size += body[i].length + 1;
+  }
+  if (from < body.length) cut(body.length);
+  return out;
+}
+
+/**
  * Chunk `content` into boundary-driven, heading-path-prefixed chunks.
  *
  * `tagFor` lets a caller supply the leading `[Section N.N | pX]` token for a
@@ -653,7 +794,7 @@ export function semanticChunks(
     // Split oversized units first, so packing only ever sees packable pieces.
     const pieces: Unit[] = [];
     for (const u of section.units) {
-      for (const part of subdivide(u, o.maxTokens, o.targetTokens)) pieces.push({ text: part, atomic: u.atomic });
+      for (const part of subdivide(u, o)) pieces.push({ text: part, atomic: u.atomic });
     }
 
     const emit = (bodyText: string) => {

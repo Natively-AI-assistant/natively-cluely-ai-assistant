@@ -8,6 +8,24 @@ Every implementation, bug fix, refactor, dependency update, configuration change
 
 ---
 
+## Releases: only the owner releases
+
+Only the owner of this project decides when a version is released, and the owner uploads it. This rule is non-negotiable and applies to every agent and every session.
+
+Never do any of the following without the owner's explicit order for that exact version, given at that moment:
+
+* Publish a GitHub release, or create a draft release
+* Create or push a version tag (`v*`)
+* Upload installers, blockmaps or `latest*.yml`
+* Mark a release as Latest, or edit or delete a release
+* Make a version public in any other way, such as the website or Homebrew
+
+"Continue on autopilot", "continue until it is ready", "until the release is out", or an earlier plan that ends in a release is not that order. Prepare and test the version, say once that it is ready, then stop.
+
+Committing or pushing to `main` is not a release, and permission for it is not permission to release.
+
+---
+
 ## MCP Tools: code-review-graph
 
 This project has a knowledge graph. Use the `code-review-graph` MCP tools for exploring code, tracing callers and impact, and reviewing changes, in place of Grep, Glob, or broad filesystem exploration. When you already know which file or region you need, read it directly.

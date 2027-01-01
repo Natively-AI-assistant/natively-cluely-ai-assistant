@@ -63,9 +63,9 @@ describe('cacheable prefix — stable core first', () => {
     assert.equal(a, b);
   });
 
-  test('cloud core is large enough for the Gemini explicit-cache floor (4500 chars)', () => {
+  test('the cloud core carries the whole core, not a stub of it (4500 chars at least)', () => {
     const p = v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud' });
-    assert.ok(p.length >= 4500, `cloud composition ${p.length} chars — below GeminiPromptCache MIN_PROMPT_CHARS`);
+    assert.ok(p.length >= 4500, `cloud composition ${p.length} chars`);
   });
 });
 

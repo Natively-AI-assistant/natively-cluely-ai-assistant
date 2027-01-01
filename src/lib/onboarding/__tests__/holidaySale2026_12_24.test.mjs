@@ -1,5 +1,5 @@
 // The holiday sale card in the schedule: one stage per season, for people who
-// can take the offer, ahead of the promos that can wait; and the ledger keeps
+// can take the offer, past the waits other cards keep; and the ledger keeps
 // the two seasons apart. No platform input: the same on macOS and Windows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,16 +51,17 @@ test('never in a meeting, and only on the launcher\'s home screen in front', () 
   for (const id of ['xmas_sale', 'newyear_sale']) {
     const t = byId[id].triggers;
     assert.equal(t.requiresMeetingInactive && t.requiresForeground && t.requiresHomepageMounted, true, id);
-    assert.equal(byId[id].bypassesLaunchCap, undefined, `${id}: still one card per launch`);
+    assert.equal(byId[id].bypassesLaunchCap(), true, `${id}: it may follow this launch's one card`);
   }
 });
 
-test('it goes before the other promos, and spends the same 72-hour budget', () => {
+test('it waits for no other card\'s rule, but its showing holds the promos back for 72 hours', () => {
   const old = emptyLedger(XMAS - 30 * DAY_MS);
-  assert.equal(pickPromotional(['profile_ad', 'max_ultra', 'support', 'xmas_sale'], old, XMAS), 'xmas_sale');
+  assert.equal(pickPromotional(['xmas_sale'], old, XMAS), null, 'not one of the promos that share the budget');
   const shown = applyOutcome(old, 'xmas_sale', 'shown', XMAS);
   assert.equal(msUntilCardAllowed(shown, 'max_ultra', XMAS), 3 * DAY_MS);
-  assert.ok(msUntilCardAllowed(emptyLedger(XMAS), 'xmas_sale', XMAS) > 0, 'not on the first day');
+  const busy = { ...emptyLedger(XMAS), lastPromoShownAt: XMAS - 1, lastServerNoticeShownAt: XMAS - 1 };
+  assert.equal(msUntilCardAllowed(busy, 'xmas_sale', XMAS), 0, 'day one, a promo and a notice a moment ago');
 });
 
 test('"Not now" or a checkout at Christmas leaves the New Year card its own turn', () => {
@@ -71,6 +72,16 @@ test('"Not now" or a checkout at Christmas leaves the New Year card its own turn
     assert.ok(wait === null || wait > DAY_MS, `${outcome}: Christmas is done`);
     assert.equal(msUntilCardAllowed(l, 'newyear_sale', at(2026, 11, 31)), 0, `${outcome}: New Year may show`);
   }
+});
+
+test('a Max, Ultra or Unlimited key is not offered its own plan, also while its Pro part is not active here', () => {
+  const user = (isPremium, usage) => cardInputsFromSources({ creds: { hasNativelyKey: true }, licence: { isPremium, plan: 'pro' }, usage: { billing_period: 'monthly', ...usage } });
+  for (const plan of ['max', 'Ultra', 'unlimited']) {
+    assert.equal(shows('xmas_sale', XMAS, user(false, { ok: true, plan })), false, plan);
+    assert.equal(shows('newyear_sale', NEW_YEAR, user(true, { ok: true, plan })), false, plan);
+  }
+  for (const plan of ['standard', 'pro']) assert.equal(shows('xmas_sale', XMAS, user(false, { ok: true, plan })), true, plan);
+  assert.equal(shows('xmas_sale', XMAS, user(false, { ok: false, status: 403, plan: 'max' })), true, 'a lapsed Max key may buy again');
 });
 
 test('how the key is paid for comes from the server\'s own answer', () => {

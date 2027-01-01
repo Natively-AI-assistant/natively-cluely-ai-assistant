@@ -34,7 +34,7 @@ export interface MeetingAudioDeps {
   emit: (name: string, properties: Record<string, unknown>) => void;
   fallback: { mic: string | null; system: string | null };
   ownSpeechServer: () => boolean;
-  countDevices: () => { inputs: number; outputs: number };
+  countDevices: () => Promise<{ inputs: number; outputs: number }>;
   now: () => number;
   defer: (fn: () => void) => void;
   setTimer: (fn: () => void, ms: number) => unknown;

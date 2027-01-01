@@ -3,7 +3,7 @@ export type CardId =
   | 'max_ultra' | 'natively_api_existing' | 'profile_ad' | 'jd_ad' | 'review_prompt' | 'support'
   | 'purchase_reason' | 'found_us' | 'auto_answer_paid' | 'auto_answer_free'
   | 'server_notice' | 'xmas_sale' | 'newyear_sale';
-export type CardClass = 'onboarding' | 'promo' | 'survey' | 'server';
+export type CardClass = 'onboarding' | 'promo' | 'survey' | 'server' | 'sale';
 export type Outcome = 'shown' | 'acted' | 'later' | 'never' | 'interrupted';
 
 export interface CardConfig {

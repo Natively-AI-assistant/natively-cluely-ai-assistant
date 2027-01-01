@@ -67,7 +67,7 @@ test('opens once the statuses are read, and every way out reports after the geni
   const dismiss = rendered.slice(rendered.indexOf('const handleDismiss'), rendered.indexOf('const isMac'));
   assert.ok(/closeThen\(\(\) => \{\s*localStorage\.setItem\(STORAGE_KEY, '1'\);\s*onDismiss\(\);\s*\}\);/.test(dismiss));
   assert.ok(rendered.includes('onBackdropClick={handleDismiss}'));
-  assert.ok(modal.includes("pointerEvents: closing ? 'none' : 'auto'"), 'clicks pass through while it drains away');
+  assert.ok(modal.includes("pointerEvents: closing || drawing ? 'none' : 'auto'"), 'clicks pass through while it drains away');
 });
 
 test('the genie pours the card out whole: nothing inside animates in on top of it', () => {

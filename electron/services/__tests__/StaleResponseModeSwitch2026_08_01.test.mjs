@@ -235,10 +235,12 @@ describe('Defect G contract: renderer tears down in-flight chat UI on mode chang
     const fnBody = rendererSource.slice(fnIdx, fnIdx + 2500);
     assert.ok(fnBody.includes('cancelChatStream?.()'), 'must stop the main-process stream');
     assert.ok(fnBody.includes('flushToken()'), 'must finalize partial streamed text (keeps it as committed history)');
-    // The tokenless-placeholder cleanup must be scoped to the exact in-flight
+    // The tokenless-placeholder cleanup (dropEmptySlotRow) must be scoped to the exact in-flight
     // row: matched by id AND still streaming AND empty — committed rows never match.
+    assert.ok(fnBody.indexOf('dropEmptySlotRow();') > fnBody.indexOf('flushToken()'), 'must drop the tokenless placeholder after that');
+    const dropIdx = rendererSource.indexOf('const dropEmptySlotRow = useCallback(');
     assert.ok(
-      /m\.id === danglingId && m\.isStreaming && !m\.text/.test(fnBody),
+      /m\.id === danglingId && m\.isStreaming && !m\.text/.test(rendererSource.slice(dropIdx, rendererSource.indexOf('}, []);', dropIdx))),
       'placeholder removal must be scoped to the in-flight tokenless row only (id + isStreaming + empty text)',
     );
   });

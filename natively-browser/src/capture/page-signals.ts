@@ -33,6 +33,19 @@ function safeQuery(doc: ParentNode, sel: string): boolean {
   }
 }
 
+// "discard-changes" and "flashcard-search" name no payment card.
+const OTHER_CARDS_RE = /(dis|flash|wild|score|post|index)[-_]?card|cardinal/gi;
+
+function hasCardNamedInput(doc: ParentNode): boolean {
+  try {
+    return Array.from(doc.querySelectorAll('input[name*="card" i], input[id*="card" i]')).some((input) =>
+      ['name', 'id'].some((attr) => /card/i.test((input.getAttribute(attr) || '').replace(OTHER_CARDS_RE, ''))),
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Gather page signals. `visibleTextSample` should be a short, lowercased slice of
  * visible text (the caller caps it) used only for keyword presence — it is not
@@ -46,10 +59,7 @@ export function gatherPageSignals(
   const sample = (visibleTextSample || '').toLowerCase();
 
   const hasPasswordField = safeQuery(doc, 'input[type="password"]');
-  const hasCardInput =
-    safeQuery(doc, 'input[autocomplete="cc-number"]') ||
-    safeQuery(doc, 'input[name*="card" i]') ||
-    safeQuery(doc, 'input[id*="card" i]');
+  const hasCardInput = safeQuery(doc, 'input[autocomplete="cc-number"]') || hasCardNamedInput(doc);
   const hasLoginForm =
     hasPasswordField ||
     safeQuery(doc, 'form[action*="login" i]') ||

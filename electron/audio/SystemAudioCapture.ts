@@ -42,6 +42,20 @@ function flushNativeCaptureLog(): string[] {
     return messages;
 }
 
+/**
+ * Windows: the native side waits for the stream to close on a worker thread; 0.1-0.2 s on this
+ * thread kept the main window from coming up after Stop (2026-12-29). macOS keeps the wait here:
+ * a new tap must not be opened while the old one is being torn down. An older native module has
+ * only stop().
+ */
+export function stopNative(
+    monitor: { stop(): void; stopInBackground?: () => Promise<void> } | null | undefined,
+    platform: NodeJS.Platform = process.platform,
+): Promise<void> | void {
+    if (platform === 'win32' && typeof monitor?.stopInBackground === 'function') return monitor.stopInBackground();
+    monitor?.stop();
+}
+
 export class SystemAudioCapture extends EventEmitter {
     private isRecording: boolean = false;
     private deviceId: string | null = null;
@@ -400,14 +414,14 @@ export class SystemAudioCapture extends EventEmitter {
             // main thread back to the IPC caller before the native teardown
             // begins. The resolve() at the end of this body is what makes
             // `await capture.stop()` mean "native HAL handle is now released".
-            setImmediate(() => {
+            setImmediate(async () => {
                 // No backend yet: the run is still setting up, and the native
                 // stop lets it finish that in the background instead of
                 // waiting for it (lib.rs SystemAudioCapture::stop).
                 let settingUp = false;
                 try { settingUp = startToken !== null && typeof monitor?.getActiveBackend === 'function' && String(monitor.getActiveBackend() ?? '') === ''; } catch { settingUp = false; }
                 try {
-                    monitor?.stop();
+                    await stopNative(monitor);
                 } catch (e) {
                     console.error('[SystemAudioCapture] Error stopping (deferred):', e);
                 }
@@ -441,6 +455,9 @@ export class SystemAudioCapture extends EventEmitter {
         // dead. See MicrophoneCapture.destroy() for the parallel rationale.
         await this.stop();
         this.removeAllListeners();
+        // The native side can still deliver an error it had queued (a device that is gone often sends
+        // more than one). Without a listener emitting it throws, which would end the app.
+        this.on('error', () => {});
         this.monitor = null;
     }
 }

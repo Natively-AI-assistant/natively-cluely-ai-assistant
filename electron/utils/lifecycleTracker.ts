@@ -38,6 +38,8 @@ const LOCAL_FILE_CHECK = {
   },
 };
 import type { AudioStartState, CaptureChannel, SystemStartStage } from '../audio/captureStartGuard';
+import { lastEvents } from '../diagnostics/eventTrail';
+import { memoryNow } from '../diagnostics/computer';
 
 // PHASE-2E: a tiny local LogFn alias. We intentionally do NOT import from
 // ./redactForLog here — the tracker is wired into the very first lifecycle
@@ -120,6 +122,15 @@ export interface LifecycleMarker {
   rssMb?: number;
   /** Every process of the app together (MB, app.getAppMetrics) at the last heartbeat. */
   appMb?: number;
+  /** Memory the system could still hand out (GB, diagnostics/computer.ts memoryNow) at the last heartbeat. */
+  ramFreeGb?: number;
+  // Added 2026-12-26, for the previous_run report (telemetry/previousRun.ts):
+  /** This launch's app_session_id: every event the run sent carries it. */
+  launchId?: string;
+  /** Which local models (diagnosticState modelIds), written with `models`. */
+  modelIds?: string[];
+  /** The names of the last events (diagnostics/eventTrail.ts), written with every marker write. */
+  events?: string[];
 }
 
 /** A renderer, GPU or helper process that died while the app kept running (process_gone). */
@@ -664,11 +675,47 @@ export class LifecycleTracker {
 
   /** This run started with hardware acceleration off (utils/gpuFallback.ts). */
   /** The kinds of local model loaded now (diagnosticState). Written at once: a model's native crash gives no later chance. */
-  noteModels(models: string[]): void {
-    const next = Array.isArray(models) ? models.filter((m) => typeof m === 'string').slice(0, 12) : [];
-    const prev = this.marker.models ?? [];
-    if (prev.length === next.length && prev.every((m, i) => m === next[i])) return;
+  noteModels(models: string[], ids: string[] = []): void {
+    const strings = (list: unknown): string[] => (Array.isArray(list) ? list.filter((m) => typeof m === 'string').slice(0, 12) : []);
+    const same = (a: string[], b: string[]): boolean => a.length === b.length && a.every((m, i) => m === b[i]);
+    const next = strings(models);
+    const nextIds = strings(ids);
+    if (same(this.marker.models ?? [], next) && same(this.marker.modelIds ?? [], nextIds)) return;
     this.marker.models = next;
+    if (nextIds.length) this.marker.modelIds = nextIds; else delete this.marker.modelIds;
+    if (this.previous === undefined) return;
+    try { this.writeMarker(); } catch { /* best-effort */ }
+  }
+
+  /** The computer's last sleep, wake, lock or unlock in this run, and when; undefined before the first. */
+  lastPowerEvent(): { event: string; at: string } | undefined {
+    return this.marker.power;
+  }
+
+  /** This launch's id in our diagnostics (desktopRelay.ts), so the next launch can point at this run's events. */
+  noteLaunchId(id: string): void {
+    this.marker.launchId = String(id).slice(0, 40);
+    if (this.previous === undefined) return;
+    try { this.writeMarker(); } catch { /* best-effort */ }
+  }
+
+  /**
+   * The stability heartbeat (every 30 s): the app's memory, what the computer had
+   * left and the last events, so a run that vanishes says how it was half a minute before, not five.
+   * Written only when one of them moved.
+   */
+  noteBeat(appMb: number): void {
+    const mb = Number.isFinite(appMb) && appMb > 0 ? Math.round(appMb) : undefined;
+    const events = lastEvents();
+    const free = memoryNow().ram_free_gb;
+    const freeBefore = this.marker.ramFreeGb ?? 0;
+    // Free memory moves all the time: a third of it is worth a write, so a run that dies of it says so.
+    const moved = (mb !== undefined && Math.abs(mb - (this.marker.appMb ?? 0)) >= 64)
+      || (free !== undefined && Math.abs(free - freeBefore) >= Math.max(0.2, freeBefore / 3));
+    if (!moved && events.join() === (this.marker.events ?? []).join()) return;
+    if (mb !== undefined) this.marker.appMb = mb;
+    if (free !== undefined) this.marker.ramFreeGb = free;
+    try { this.marker.rssMb = Math.round(process.memoryUsage().rss / 1048576); } catch { /* */ }
     if (this.previous === undefined) return;
     try { this.writeMarker(); } catch { /* best-effort */ }
   }
@@ -834,6 +881,8 @@ export class LifecycleTracker {
   private writeMarker(): void {
     const file = this.markerPath();
     if (!file) return;
+    const events = lastEvents();
+    if (events.length) this.marker.events = events;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       writeFileAtomic(file, JSON.stringify(this.marker, null, 2));

@@ -472,13 +472,21 @@ export class OrganiseStore {
     });
   }
 
-  private prunePeople(): void {
-    this.db.prepare(`
-      DELETE FROM people
-       WHERE id NOT IN (SELECT DISTINCT person_id FROM person_meetings)
-         AND (notes IS NULL OR notes = '')
-         AND title_source IS NULL AND company_source IS NULL
-    `).run();
+  /** People left with no meeting go, and companies left with no people, unless the user wrote about them. */
+  prunePeople(): void {
+    this.guard('prunePeople', undefined, () => {
+      this.db.prepare(`
+        DELETE FROM people
+         WHERE id NOT IN (SELECT DISTINCT person_id FROM person_meetings)
+           AND (notes IS NULL OR notes = '')
+           AND title_source IS NULL AND company_source IS NULL
+      `).run();
+      const companies = this.db.prepare(`SELECT domain FROM companies WHERE notes IS NULL OR notes = ''`).all() as any[];
+      if (companies.length === 0) return;
+      const met = new Set((this.db.prepare('SELECT email FROM people WHERE email IS NOT NULL').all() as any[]).map((r) => companyDomainForEmail(r.email)));
+      const remove = this.db.prepare('DELETE FROM companies WHERE domain = ?');
+      for (const c of companies) if (!met.has(c.domain)) remove.run(c.domain);
+    });
   }
 
   /** Saved meetings whose people have not been read yet (oldest first, bounded). */

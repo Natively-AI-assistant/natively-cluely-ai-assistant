@@ -100,14 +100,7 @@ afterEach(async () => {
   // fail the next test setup.
   try { fs.rmSync(roots.skillsRoot, { recursive: true, force: true }); } catch {}
   try { fs.rmSync(roots.stagingRoot, { recursive: true, force: true }); } catch {}
-  // Also remove any natively-skill-upload-* dirs we may have leaked (paranoid).
-  try {
-    for (const e of fs.readdirSync(os.tmpdir(), { withFileTypes: true })) {
-      if (e.isDirectory() && e.name.startsWith(STAGING_DIR_PREFIX)) {
-        fs.rmSync(path.join(os.tmpdir(), e.name), { recursive: true, force: true });
-      }
-    }
-  } catch {}
+  // Nothing else in the temp folder: SkillsSwitchAndNestedFolder runs at the same time and has its own uploads there.
 });
 
 // ---------------------------------------------------------------------------

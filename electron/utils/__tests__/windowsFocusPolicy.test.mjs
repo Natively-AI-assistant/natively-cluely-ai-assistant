@@ -166,9 +166,14 @@ const preloadSource = read('electron/preload.ts');
 const ipcHandlersSource = read('electron/ipcHandlers.ts');
 
 test('overlay, pill and toggle windows are placed under the no-activate policy at creation', () => {
-  for (const win of ['this.overlayWindow', 'this.pillWindow', 'this.toggleWindow']) {
+  // Pill and toggle go through one setUp (since 2026-12-29 the toggle comes up a
+  // moment later, in the pill's page process).
+  assert.match(windowHelperSource, /setUp\(pill, 'overlay-pill'\)/);
+  assert.match(windowHelperSource, /setUp\(this\.toggleWindow, 'overlay-toggle'\)/);
+  const setUp = windowHelperSource.slice(windowHelperSource.indexOf('const setUp = '), windowHelperSource.indexOf("setUp(pill, 'overlay-pill')"));
+  for (const [source, win] of [[windowHelperSource, 'this.overlayWindow'], [setUp, 'win']]) {
     assert.match(
-      windowHelperSource,
+      source,
       new RegExp(`attachNoActivate\\(${win.replace(/[.$]/g, '\\$&')}\\)`),
       `BUG: ${win} must call attachNoActivate() right after construction — without it, every ` +
         'click on that window activates Natively on Windows and steals foreground focus.',

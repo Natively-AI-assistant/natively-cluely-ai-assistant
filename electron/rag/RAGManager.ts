@@ -11,12 +11,13 @@ import type { AppAPIConfig } from './EmbeddingProviderResolver';
 import { EmbeddingPipeline } from './EmbeddingPipeline';
 import { RAGRetriever } from './RAGRetriever';
 import { LiveRAGIndexer } from './LiveRAGIndexer';
+import { setMeetingProbe, wakeRestingModels } from '../utils/modelWorkerHost';
 import { buildRAGPrompt, NO_CONTEXT_FALLBACK, NO_GLOBAL_CONTEXT_FALLBACK } from './prompts';
 import { loadWholeMeetingContext } from './wholeMeetingContext';
 import type { ProviderDataScopePolicy } from '../llm/ProviderRouter';
 import { isSpokenSavedLine } from '../intelligence/savedTranscriptOrigin';
 import { buildSummaryTextForSearch } from './summaryTextForSearch';
-import { CHUNK_BACKFILL_KEYS, SUMMARY_BACKFILL_KEYS, finishBackfillWalk, hasBackfillRearm, takeBackfillRearm } from './backfillRearm';
+import { CHUNK_BACKFILL_KEYS, SUMMARY_BACKFILL_KEYS, finishBackfillWalk, hasBackfillRearm, requestBackfillRearm, takeBackfillRearm } from './backfillRearm';
 import { runObservedMeetingDelete } from '../db/meetingDeleteObservers';
 
 /**
@@ -46,6 +47,7 @@ export const RAG_STREAM_INCOMPLETE_CODA = '\n\n_(Answer incomplete — the model
 async function* raceGeneratorWithDeadline(
     stream: AsyncGenerator<string, void, unknown>,
     stallMs: number,
+    onStall: () => void,
 ): AsyncGenerator<string, void, unknown> {
     const DEADLINE = Symbol('rag-stream-deadline');
     try {
@@ -63,6 +65,7 @@ async function* raceGeneratorWithDeadline(
             if (timer) clearTimeout(timer);
             if (res === DEADLINE) {
                 console.warn(`[RAGManager] Stream stalled for ${stallMs}ms — aborting.`);
+                onStall();
                 try { const p = stream.return?.(undefined); if (p && typeof (p as any).then === 'function') (p as Promise<unknown>).catch(() => {}); } catch { /* already closed */ }
                 return;
             }
@@ -154,9 +157,13 @@ export class RAGManager {
         this.embeddingPipeline = new EmbeddingPipeline(config.db, this.vectorStore);
         this.retriever = new RAGRetriever(this.vectorStore, this.embeddingPipeline);
         this.liveIndexer = new LiveRAGIndexer(this.vectorStore, this.embeddingPipeline);
-        // The pipeline signals when the user's pinned embedding space is active
-        // again; the sweep deferred while a stand-in was running belongs here.
-        this.embeddingPipeline.setPinnedSpaceRestoredHandler(() => this.scheduleAutoReindex());
+        setMeetingProbe(() => this.isMeetingLive());
+        // The pipeline signals when it no longer runs on a stand-in; what was
+        // deferred until then belongs here.
+        this.embeddingPipeline.setPinnedSpaceRestoredHandler(() => {
+            this.scheduleAutoReindex();
+            this.scheduleChunkBackfill();
+        });
 
         // Forward the WHOLE embedding config. Hand-listing fields here is what
         // dropped nativelyApiKey / nativelyTrialToken / nativelyApiUrl /
@@ -382,22 +389,40 @@ export class RAGManager {
 
     private async *streamMeetingAnswer(prompt: string, abortSignal?: AbortSignal): AsyncGenerator<string, void, unknown> {
         if (!this.llmHelper) throw new Error('LLM helper not initialized');
-        // Stream response
+        if (abortSignal?.aborted) return;
         const streamOutcome: { incomplete?: boolean } = {};
-        const stream = this.llmHelper.streamChatWithGemini(prompt, undefined, undefined, true, undefined, streamOutcome);
-
-        for await (const chunk of raceGeneratorWithDeadline(stream, RAG_STREAM_STALL_MS)) {
-            if (abortSignal?.aborted) break;
-            yield chunk;
+        // Ends the provider's call as soon as nobody reads it any more: Stop, a
+        // newer question, a stall. Leaving the loop alone did not: the provider
+        // went on writing, and billing, an answer that was thrown away.
+        const call = new AbortController();
+        const stop = () => call.abort();
+        abortSignal?.addEventListener('abort', stop, { once: true });
+        let stalled = false;
+        let started = false;
+        try {
+            const stream = this.llmHelper.streamChatWithGemini(prompt, undefined, undefined, true, call.signal, streamOutcome);
+            for await (const chunk of raceGeneratorWithDeadline(stream, RAG_STREAM_STALL_MS, () => { stalled = true; })) {
+                if (abortSignal?.aborted) break;
+                started = true;
+                yield chunk;
+            }
+        } finally {
+            abortSignal?.removeEventListener('abort', stop);
+            call.abort();
         }
+        if (abortSignal?.aborted) return;
+        // Silent before its first word: a failure, not an empty answer. The live
+        // question goes on to the normal chat, a meeting's page says it failed.
+        if (stalled && !started) throw new Error(`The AI did not answer within ${RAG_STREAM_STALL_MS / 1000} seconds`);
         // F7 (code-review 2026-08-14): surface an incomplete stream to the
         // reader. Without this, a capped or post-commit-failed stream ended
         // normally, ipcHandlers sent rag:stream-complete, and the renderer
         // finalized a mid-sentence bubble as a complete answer that then
         // entered conversation state. The coda makes the truncation VISIBLE
         // in the rendered/persisted answer (skipped on user abort — that is
-        // a cancellation, not a truncation).
-        if (streamOutcome.incomplete && !abortSignal?.aborted) {
+        // a cancellation, not a truncation). A stream that fell silent half
+        // way is cut off just the same (2026-12-24).
+        if (streamOutcome.incomplete || stalled) {
             yield RAG_STREAM_INCOMPLETE_CODA;
         }
     }
@@ -440,24 +465,7 @@ export class RAGManager {
         // Build prompt with intent hint
         const prompt = buildRAGPrompt(query, formatted, 'global', context.intent);
 
-        // Stream response
-        const streamOutcome: { incomplete?: boolean } = {};
-        const stream = this.llmHelper.streamChatWithGemini(prompt, undefined, undefined, true, undefined, streamOutcome);
-
-        for await (const chunk of raceGeneratorWithDeadline(stream, RAG_STREAM_STALL_MS)) {
-            if (abortSignal?.aborted) break;
-            yield chunk;
-        }
-        // F7 (code-review 2026-08-14): surface an incomplete stream to the
-        // reader. Without this, a capped or post-commit-failed stream ended
-        // normally, ipcHandlers sent rag:stream-complete, and the renderer
-        // finalized a mid-sentence bubble as a complete answer that then
-        // entered conversation state. The coda makes the truncation VISIBLE
-        // in the rendered/persisted answer (skipped on user abort — that is
-        // a cancellation, not a truncation).
-        if (streamOutcome.incomplete && !abortSignal?.aborted) {
-            yield RAG_STREAM_INCOMPLETE_CODA;
-        }
+        yield* this.streamMeetingAnswer(prompt, abortSignal);
     }
 
     /**
@@ -508,6 +516,7 @@ export class RAGManager {
         // Set before the readiness check: a meeting is live whether or not it
         // can be indexed as it goes (see isMeetingLive).
         this._meetingLive = true;
+        wakeRestingModels();
         // The bundled local model counts as not ready until its first embed, so
         // a user on it gets no live semantic index, keywords only. Starting it
         // anyway was measured on 2026-10-15 (3-hour meeting, 15 questions, real
@@ -561,14 +570,16 @@ export class RAGManager {
     }
 
     /**
-     * Stop JIT indexing (flushes remaining segments).
-     * Call when the meeting session ends.
-     * NOTE: The post-meeting processMeeting() will later replace JIT chunks
-     * with the complete, properly indexed version.
+     * Stop JIT indexing. Call when the meeting session ends.
+     * NOTE: The post-meeting processMeeting() replaces the JIT chunks with the
+     * complete, properly indexed version and every caller deletes them, so what
+     * was not indexed yet is not embedded any more: that was one paid request
+     * per meeting, and with a slow provider the next meeting's start waited for
+     * it, up to a minute (2026-12-29).
      */
     async stopLiveIndexing(): Promise<void> {
         this._meetingLive = false;
-        await this.liveIndexer.stop();
+        await this.liveIndexer.stop({ flush: false });
     }
 
     // Process-wide, like _jobGuards: a manager constructed while a meeting is
@@ -990,6 +1001,20 @@ export class RAGManager {
     }
 
     /**
+     * A meeting recovered after a crash or a quit: put its transcript in search,
+     * as Stop does for every other one. Through the re-index below, which waits
+     * for the embedding provider and for a running meeting, and leaves a meeting
+     * that is indexed already alone.
+     */
+    indexRecoveredMeeting(meetingId: string): void {
+        if (!this.isDatabaseUsable()) return;
+        const row = this.db.prepare('SELECT rowid AS rid FROM meetings WHERE id = ?').get(meetingId) as { rid: number } | undefined;
+        if (!row) return;
+        requestBackfillRearm(this.db, row.rid);
+        this.scheduleChunkBackfill();
+    }
+
+    /**
      * Put past meetings' transcripts back in search.
      *
      * Until 2026-10-04 the final save of a meeting deleted the chunks indexed
@@ -1013,7 +1038,7 @@ export class RAGManager {
      */
     async backfillMeetingChunks(maxMeetings = 50): Promise<number> {
         if (this._chunkBackfillInFlight || !this.isDatabaseUsable()) return 0;
-        if (!this.embeddingPipeline.getActiveSpaceKey() || this.embeddingPipeline.isRunningOnUnpinnedFallback()) return 0;
+        if (!this.embeddingPipeline.getActiveSpaceKey() || this.embeddingPipeline.isRunningOnStandIn()) return 0;
         const CURSOR_KEY = RAGManager.CHUNK_BACKFILL_CURSOR_KEY;
         const waitForLiveMeeting = () => {
             if (this._chunkBackfillLiveWaits >= RAGManager.CHUNK_BACKFILL_MAX_LIVE_WAITS) return;
@@ -1033,6 +1058,8 @@ export class RAGManager {
             stranded = await this.queueStrandedMeetings();
             if (!this.isDatabaseUsable()) return stranded;
             await this.requeueUnusableStoredVectors();
+            if (!this.isDatabaseUsable()) return stranded;
+            stranded += await this.reindexMeetingsStoredInPart(maxMeetings);
             if (!this.isDatabaseUsable()) return stranded;
             // Meetings were added outside the save path (rag/backfillRearm): go
             // back to the top and stop at the first of them. Taken here, at the
@@ -1074,36 +1101,12 @@ export class RAGManager {
                     // A meeting that just started, a provider that just dropped
                     // out, or a quit: stop BEFORE this meeting, cursor on the last
                     // one actually handled.
-                    if (!this.isDatabaseUsable() || !this.embeddingPipeline.isReady() || this.embeddingPipeline.isRunningOnUnpinnedFallback()) { interrupted = true; break; }
+                    if (!this.isDatabaseUsable() || !this.embeddingPipeline.isReady() || this.embeddingPipeline.isRunningOnStandIn()) { interrupted = true; break; }
                     if (this.isMeetingLive()) { interrupted = true; waitForLiveMeeting(); break; }
                     examined++;
-                    let leftUnqueued = false;
-                    if (!this._reprocessInFlight.has(row.id)) {
-                        this._reprocessInFlight.add(row.id);
-                        try {
-                            const meeting = this.loadMeetingForIndexing(row.id);
-                            const segments = (meeting?.transcript || []).filter(isSpokenSavedLine).map((t: any) => ({
-                                speaker: t.speaker,
-                                text: t.text,
-                                timestamp: t.timestamp,
-                            }));
-                            if (segments.length > 0) {
-                                const summary = buildSummaryTextForSearch(meeting.detailedSummary, meeting.summary) || undefined;
-                                const { chunkCount } = await this.processMeeting(row.id, segments, summary, { providerLoad: 'await' });
-                                // Chunks saved but nothing queued: the provider
-                                // dropped out, or the app is quitting. Counting
-                                // that as done would put the cursor past a
-                                // meeting nobody will embed.
-                                if (chunkCount > 0 && !this.hasQueuedOrEmbeddedChunks(row.id)) leftUnqueued = true;
-                                else if (chunkCount > 0) indexed++;
-                            }
-                        } catch (e: any) {
-                            console.warn(`[RAGManager] Transcript re-index skipped ${row.id}:`, e?.message || e);
-                        } finally {
-                            this._reprocessInFlight.delete(row.id);
-                        }
-                    }
-                    if (leftUnqueued) { interrupted = true; break; }
+                    const outcome = await this.indexPastMeeting(row.id);
+                    if (outcome === 'unqueued') { interrupted = true; break; }
+                    if (outcome === 'indexed') indexed++;
                     cursor = row.rid;
                     saveCursor.run(CURSOR_KEY, String(cursor));
                     await new Promise<void>(resolve => setImmediate(resolve));
@@ -1124,6 +1127,80 @@ export class RAGManager {
             this._chunkBackfillInFlight = false;
         }
         return indexed + stranded;
+    }
+
+    /**
+     * One past meeting into search. 'unqueued': its chunks are saved but nothing
+     * is queued, because the provider dropped out or the app is quitting.
+     * Counting that as done would put a cursor past a meeting nobody will embed.
+     */
+    private async indexPastMeeting(id: string): Promise<'indexed' | 'nothing' | 'unqueued'> {
+        if (this._reprocessInFlight.has(id)) return 'nothing';
+        this._reprocessInFlight.add(id);
+        try {
+            const meeting = this.loadMeetingForIndexing(id);
+            const segments = (meeting?.transcript || []).filter(isSpokenSavedLine).map((t: any) => ({
+                speaker: t.speaker,
+                text: t.text,
+                timestamp: t.timestamp,
+            }));
+            if (segments.length === 0) return 'nothing';
+            const summary = buildSummaryTextForSearch(meeting.detailedSummary, meeting.summary) || undefined;
+            const { chunkCount } = await this.processMeeting(id, segments, summary, { providerLoad: 'await' });
+            if (chunkCount === 0) return 'nothing';
+            return this.hasQueuedOrEmbeddedChunks(id) ? 'indexed' : 'unqueued';
+        } catch (e: any) {
+            console.warn(`[RAGManager] Transcript re-index skipped ${id}:`, e?.message || e);
+            return 'nothing';
+        } finally {
+            this._reprocessInFlight.delete(id);
+        }
+    }
+
+    /** The letters of scripts written without spaces: Thai, Lao, Burmese, Khmer, Japanese, Chinese. */
+    private static readonly NO_SPACES = '[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f]';
+
+    /**
+     * Index again, once, the meetings in a language without spaces whose chunks
+     * hold less than half of what was said. Until 2026-12-25 nearly every turn of
+     * them was left out (TranscriptPreprocessor.ts). Newest first, with its own
+     * cursor; for every other meeting this is one look at its lines.
+     */
+    private async reindexMeetingsStoredInPart(maxMeetings: number): Promise<number> {
+        const KEY = 'chunk_text_loss_cursor_v1';
+        const stored = (this.db.prepare('SELECT value FROM app_state WHERE key = ?').get(KEY) as { value?: string } | undefined)?.value;
+        if (stored === 'done') return 0;
+        let cursor = stored !== undefined && Number.isFinite(Number(stored)) ? Number(stored) : Number.MAX_SAFE_INTEGER;
+        const save = this.db.prepare('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)');
+        const next = this.db.prepare(`
+            SELECT m.rowid AS rid, m.id,
+                   (SELECT SUM(LENGTH(t.content)) FROM transcripts t WHERE t.meeting_id = m.id AND t.content GLOB @noSpaces) AS said,
+                   (SELECT SUM(LENGTH(c.cleaned_text)) FROM chunks c WHERE c.meeting_id = m.id) AS kept
+            FROM meetings m WHERE m.rowid < @cursor AND m.id != 'live-meeting-current'
+            ORDER BY m.rowid DESC LIMIT 1
+        `);
+        const noSpaces = new RegExp(RAGManager.NO_SPACES);
+        let indexed = 0;
+        while (indexed < maxMeetings) {
+            if (!this.isDatabaseUsable() || this.isMeetingLive() || this.embeddingPipeline.isRunningOnStandIn()) break;
+            const row = next.get({ cursor, noSpaces: `*${RAGManager.NO_SPACES}*` }) as { rid: number; id: string; said: number | null; kept: number | null } | undefined;
+            if (!row) { save.run(KEY, 'done'); break; }
+            const inPart = (said: number) => (row.kept ?? 0) * 2 < said;
+            // Typed chat and answers are among those lines: count again what was spoken.
+            if (inPart(row.said ?? 0) && inPart((this.loadMeetingForIndexing(row.id)?.transcript || [])
+                .filter((t: any) => isSpokenSavedLine(t) && noSpaces.test(t.text ?? ''))
+                .reduce((n: number, t: any) => n + t.text.length, 0))) {
+                if (!(await this.embeddingPipeline.ensureProviderLoaded())) break;
+                const outcome = await this.indexPastMeeting(row.id);
+                if (outcome === 'unqueued') break;
+                if (outcome === 'indexed') indexed++;
+            }
+            cursor = row.rid;
+            save.run(KEY, String(cursor));
+            await new Promise<void>(resolve => setImmediate(resolve));
+        }
+        if (indexed > 0) console.log(`[RAGManager] Indexed ${indexed} past meeting(s) again that search held only in part`);
+        return indexed;
     }
 
     /**
@@ -1208,6 +1285,8 @@ export class RAGManager {
     private get _reindexInFlight(): boolean { return this._jobGuards.reindexing; }
     private set _reindexInFlight(v: boolean) { this._jobGuards.reindexing = v; }
     private _autoReindexTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Asked for while one was running: the provider changed under it, and what it had done by then is in the wrong space. */
+    private _reindexAgain = false;
     private static readonly AUTO_REINDEX_DEFER_MS = 15_000;
     private static readonly REINDEX_LIVE_RECHECK_MS = 30_000;
     private static readonly REINDEX_MAX_LIVE_WAITS = 20; // ~10 min cap, then bail + retry next launch
@@ -1217,19 +1296,19 @@ export class RAGManager {
     scheduleAutoReindex(): void {
         const activeSpace = this.embeddingPipeline.getActiveSpaceKey();
         if (!activeSpace) return;
-        // Never migrate the corpus INTO a stand-in space. A pinned provider that
-        // is missing or down leaves something else active, and to
+        // Never migrate the corpus INTO a stand-in space. A provider that is
+        // pinned and missing, or down, leaves something else active, and to
         // getIncompatibleSpaceCount() that is indistinguishable from the user
         // deliberately switching provider — so the sweep would clear every
         // vector in the pinned space and re-embed the corpus at the stand-in's
-        // width, then do it all again in reverse when the pin came back.
-        // Deferred, not cancelled: promoteFallbackProvider re-arms this the
-        // moment the pinned provider is active again, and the sweep then also
-        // reconciles anything indexed at the stand-in's width in the meantime.
-        if (this.embeddingPipeline.isRunningOnUnpinnedFallback()) {
+        // width, then do it all again in reverse when the provider came back.
+        // Deferred, not cancelled: the pipeline re-arms this the moment the
+        // provider is active again (or, in auto mode, was given up), and the sweep
+        // then also reconciles anything indexed at the stand-in's width meanwhile.
+        if (this.embeddingPipeline.isRunningOnStandIn()) {
             console.warn(
                 `[RAGManager] Deferring re-index: running on ${this.embeddingPipeline.getActiveProviderName()} `
-                + `(${activeSpace}) while the selected embedding provider is unavailable. `
+                + `(${activeSpace}) while the embedding provider is unavailable. `
                 + `Existing vectors are left in their own space and will be used again as soon as it returns.`
             );
             if (this._autoReindexTimer) clearTimeout(this._autoReindexTimer);
@@ -1281,7 +1360,8 @@ export class RAGManager {
     /** Shared guarded re-index routine for both the auto and manual paths. */
     private async _runReindex(): Promise<void> {
         if (this._reindexInFlight) {
-            console.log('[RAGManager] Re-index already in flight — skipping duplicate trigger.');
+            console.log('[RAGManager] Re-index already in flight — looking again once it is done.');
+            this._reindexAgain = true;
             return;
         }
         const activeSpace = this.embeddingPipeline.getActiveSpaceKey();
@@ -1321,6 +1401,8 @@ export class RAGManager {
                 }
                 // Atomic clear + enqueue (crash-safe — see requeueMeetingForReindex).
                 await this.embeddingPipeline.requeueMeetingForReindex(meetingId);
+                // A thousand meetings in one go stopped the whole app for five seconds (2026-12-25).
+                await new Promise<void>(resolve => setImmediate(resolve));
             }
 
             console.log(`[RAGManager] Re-index: requeued ${total} meeting(s). Awaiting background embedding...`);
@@ -1352,6 +1434,10 @@ export class RAGManager {
             console.log(`[RAGManager] Re-index ${stillPending > 0 ? 'partially ' : ''}complete (${stillPending} queue item(s) still pending).`);
         } finally {
             this._reindexInFlight = false;
+            if (this._reindexAgain) {
+                this._reindexAgain = false;
+                this.scheduleAutoReindex();
+            }
         }
     }
 

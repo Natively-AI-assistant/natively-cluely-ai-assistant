@@ -41,6 +41,19 @@ describe('scheduleAnswerPathWarmup', () => {
         for (const step of w.defaultWarmSteps()) assert.doesNotThrow(() => step.run(), step.name);
     });
 
+    // 2026-12-25: measured on the app's own bundle, a question right after the start left after 101 ms, now 60.
+    test('the default steps cover the plan, the search request and both prompts, one short step each, and keep nothing', () => {
+        const steps = w.defaultWarmSteps();
+        const names = steps.map((s) => s.name);
+        for (const name of ['answer_plan', 'web_search_request', 'heard_turn', 'typed_turn']) assert.ok(names.includes(name), name);
+        assert.equal(names.filter((n) => n === 'diagram_request').length, 3, 'one sample question a slice');
+        const said = []; const { log, warn, error } = console;
+        for (const k of ['log', 'warn', 'error']) console[k] = (...a) => said.push(a.join(' '));
+        try { for (const step of steps) step.run(); } finally { Object.assign(console, { log, warn, error }); }
+        assert.deepEqual(said, [], 'nothing in the log');
+        assert.equal(globalThis.__nativelyV3ConversationStateV1__?.has('warmup') ?? false, false, 'no conversation is kept');
+    });
+
     test('the engine schedules it when a meeting conversation begins', () => {
         const src = fs.readFileSync(path.resolve(__dirname, '../../IntelligenceEngine.ts'), 'utf8');
         const start = src.indexOf('public beginMeetingConversation(');
@@ -67,4 +80,18 @@ describe('diagram resolver reads the meeting only for a chart (F-LAT-02)', () =>
         const b = dr.resolveDiagramRequest({ question: 'Can you chart the user growth forecast for the next 12 months?', featureEnabled: true, material: () => 'We have 12,000 users today, growing 8% a month.' });
         assert.deepEqual(b, a);
     });
+});
+
+test('the overlay prepares the answer path when it opens without a meeting too, and not when it stays hidden', () => {
+  const source = fs.readFileSync(new URL('../../WindowHelper.ts', import.meta.url), 'utf8');
+  const start = source.indexOf('public switchToOverlay(');
+  const body = source.slice(start, source.indexOf('// Show Overlay FIRST', start));
+  assert.match(body, /if \(!opts\?\.hidden\) \{\s*try \{\s*\(require\('\.\/llm\/answerPathWarmup'\)[^\n]*\.scheduleAnswerPathWarmup\(\);/);
+});
+
+test('the launcher prepares it when its question field is opened', () => {
+  const read = (p) => fs.readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
+  assert.match(read('src/components/TopSearchPill.tsx'), /if \(state !== 'idle'\) void window\.electronAPI\?\.prepareFirstAnswer\?\.\(\)/);
+  assert.match(read('electron/preload.ts'), /prepareFirstAnswer: \(\) => ipcRenderer\.invoke\('prepare-first-answer'\)/);
+  assert.match(read('electron/ipcHandlers.ts'), /safeHandle\('prepare-first-answer', async \(\) => \{\s*\(require\('\.\/llm\/answerPathWarmup'\)[^\n]*\.scheduleAnswerPathWarmup\(\);/);
 });

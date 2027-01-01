@@ -16,15 +16,15 @@ function readSrc(relPath) {
     return fs.readFileSync(path.resolve(root, relPath), 'utf8');
 }
 
-test('LocalReranker writes the onnx load sentinel before new Worker(...)', () => {
+test('LocalReranker writes the onnx load sentinel before the worker starts', () => {
     const src = readSrc('electron/rag/LocalReranker.ts');
     const write = src.indexOf("writeOnnxLoadSentinel('reranker',");
     // Wrapped in trackOnnxWorker() since 2026-10-14 so the quit path can find it,
     // and labelled with what it runs since 2026-12-22 (crash and freeze reports).
-    const spawn = src.indexOf("this.worker = trackOnnxWorker(new Worker(this.getWorkerPath()), 'rerank');", src.indexOf('private getWorker'));
+    const spawn = src.indexOf("trackOnnxWorker(spawnModelWorker(this.getWorkerPath(), SEARCH_WORKER), 'rerank');", src.indexOf('private getWorker'));
     assert.ok(write > -1, 'LocalReranker must write the reranker sentinel');
     assert.ok(spawn > -1, 'getWorker() must construct the Worker');
-    assert.ok(write < spawn, 'sentinel write must happen BEFORE new Worker(...)');
+    assert.ok(write < spawn, 'sentinel write must happen BEFORE the worker starts');
 });
 
 test('LocalReranker clears the sentinel on worker `ready` message', () => {

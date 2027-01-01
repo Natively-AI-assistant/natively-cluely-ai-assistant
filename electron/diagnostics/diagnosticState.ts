@@ -8,7 +8,7 @@
  * come from the meeting start and stop, the startup phases, the audio start
  * guard and the local-model worker registry.
  *
- * No content: whether a meeting runs, which kinds of local model are loaded,
+ * No content: whether a meeting runs, which local models are loaded,
  * a phase name, which audio channels are starting. Same on macOS and Windows.
  */
 
@@ -16,6 +16,8 @@ export interface DiagnosticState {
   meeting: boolean;
   /** Kinds of local model loaded (onnxWorkerShutdown LocalModelKind, or 'other'), sorted. */
   models: string[];
+  /** Which models they are (onnxWorkerShutdown liveLocalModelIds): our catalogue's ids, 'id*2' for two copies. */
+  modelIds: string[];
   /** The last startup phase, then 'running', then 'quitting'. */
   phase: string;
   /** Audio channels whose native start is under way ('system', 'mic'), sorted. */
@@ -24,11 +26,11 @@ export interface DiagnosticState {
 
 type Sink = (state: DiagnosticState) => void;
 
-const state: DiagnosticState = { meeting: false, models: [], phase: 'starting', audioStarting: [] };
+const state: DiagnosticState = { meeting: false, models: [], modelIds: [], phase: 'starting', audioStarting: [] };
 const sinks = new Set<Sink>();
 
 function copy(): DiagnosticState {
-  return { ...state, models: [...state.models], audioStarting: [...state.audioStarting] };
+  return { ...state, models: [...state.models], modelIds: [...state.modelIds], audioStarting: [...state.audioStarting] };
 }
 
 const sameList = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -51,6 +53,11 @@ export function updateDiagnosticState(patch: Partial<DiagnosticState>): void {
     if (!Array.isArray(next)) continue;
     const clean = [...new Set(next.filter((x) => typeof x === 'string' && x).map((x) => x.slice(0, 24)))].sort().slice(0, 12);
     if (!sameList(clean, state[key])) { state[key] = clean; changed = true; }
+  }
+  if (Array.isArray(patch.modelIds)) {
+    // Characters the crash notes accept (ANNOTATION_ALLOW natively_model_ids).
+    const clean = patch.modelIds.filter((x) => typeof x === 'string' && /^[A-Za-z0-9_./*-]{1,80}$/.test(x)).slice(0, 8);
+    if (!sameList(clean, state.modelIds)) { state.modelIds = clean; changed = true; }
   }
   if (!changed) return;
   for (const sink of sinks) {
@@ -77,6 +84,7 @@ export function __resetDiagnosticStateForTests(): void {
   sinks.clear();
   state.meeting = false;
   state.models = [];
+  state.modelIds = [];
   state.phase = 'starting';
   state.audioStarting = [];
 }

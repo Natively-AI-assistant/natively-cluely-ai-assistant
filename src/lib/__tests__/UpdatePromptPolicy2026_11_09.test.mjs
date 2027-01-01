@@ -79,7 +79,7 @@ test('the user closing the card or its toast records the version; the macOS rele
 test('the card opens only when nothing else holds the screen, and holds the scheduler slot', () => {
   assert.match(banner, /isOpen=\{cardOpen\}/);
   assert.match(banner, /const cardOpen = wantsCard && holdsSlot;/);
-  assert.match(app, /const updateCardMayOpen = !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen\s*&& !showTrialExpiredModal && !trialEndedDue && !orchState\?\.activeToasterId;/);
+  assert.match(app, /const updateCardMayOpen = homeLanded && !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen\s*&& !showTrialExpiredModal && !trialEndedDue && !orchState\?\.activeToasterId;/);
   assert.match(app, /<UpdateBanner canOpen=\{updateCardMayOpen\} claimSlot=\{claimUpdateSlot\} releaseSlot=\{releaseUpdateSlot\} \/>/);
   assert.match(app, /orch \? orch\.claimExternalCard\('update', \{ force \}\) : true/);
   assert.match(app, /orch\?\.releaseExternalCard\('update'\)/);

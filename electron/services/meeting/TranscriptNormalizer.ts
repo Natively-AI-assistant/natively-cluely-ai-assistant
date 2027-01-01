@@ -16,7 +16,7 @@ export interface RawTranscriptSegment {
 export const TYPED_SPEAKER = 'Me (typed)';
 export const ASSISTANT_REPLY_SPEAKER = 'Assistant';
 
-const FILLER_WORDS = new Set(['uh', 'um', 'ah', 'hmm', 'er', 'erm']);
+const FILLER_WORDS = new Set(['uh', 'ah', 'hmm', 'erm']);
 const UNKNOWN_SPEAKER_RE = /^(unknown|speaker|participant|audio|system|ai|assistant|model)$/i;
 // AI-generated turns (Defect B, 2026-08-01). NOTE: 'system' is deliberately NOT here —
 // in this codebase 'system' means the system-AUDIO channel (a real remote human;
@@ -28,14 +28,46 @@ export function isAssistantTurn(seg: Pick<RawTranscriptSegment, 'speaker' | 'ori
   return AI_SPEAKER_RE.test(String(seg.speaker || '').trim());
 }
 
-export function cleanTranscriptLine(text: string): string {
+// What is part of a word, in every alphabet. \b takes é or ü for the end of one:
+// until 2026-12-24 "créer un compte" lost its "er" and "ahí" its "ah".
+const IN_WORD = '[\\p{L}\\p{N}\\p{M}_]';
+const REPEATED_WORD_RE = new RegExp(`(?<!${IN_WORD})(\\w+)(\\s+\\1(?!${IN_WORD})){2,}`, 'giu');
+/** Read out one by one in a phone or account number: "4 4 4 7" is not "4 7". */
+const NUMBER_WORDS = new Set(('zero one two three four five six seven eight nine null eins zwei drei vier sechs sieben acht neun '
+  + 'nul twee drie vijf zes zeven negen deux trois quatre cinq sept huit neuf cero uno dos tres cuatro cinco seis siete ocho nueve '
+  + 'dois quatro sete oito nove due tre quattro cinque sei sette otto').split(' '));
+/** Not one half of "uh-huh". */
+const fillers = (sounds: string) => new RegExp(`(?<!${IN_WORD}|\\p{L}-)(${sounds})(?!${IN_WORD}|-\\p{L})[,.]?\\s*`, 'giu');
+const ENGLISH_FILLERS_RE = fillers('uh|um|ah|hmm|er|erm');
+/** "um" and "er" are words elsewhere: German "er" (he) and "um" (at), Danish "er" (is), Portuguese "um" (a). */
+const OTHER_FILLERS_RE = fillers('uh|ah|hmm|erm');
+/**
+ * "You know" only when set off as a filler ("late, you know, again"), not in
+ * "do you know the deadline"; "I mean" where a sentence starts, not in "what I
+ * mean is" or "I mean it".
+ */
+const LEADS_IN = '(?:^|[.,!?;:…–—-]|\\b(?:and|but|or|well|yeah|like|because))\\s*';
+const YOU_KNOW_RE = new RegExp(`\\byou know\\b(?<=${LEADS_IN}you know)(?=\\s*(?:[.,!?;:…–—]|$))[,.]?\\s*`, 'gi');
+const I_MEAN_RE = new RegExp(`\\bi mean\\b(?<=(?:${LEADS_IN}|\\bso\\s+)i mean)(?!\\s+(?:it|that)(?:\\s+(?:when|if|in|as|and|with)\\b|\\s*(?:[.,!?;:…]|$)))[,.]?\\s*`, 'gi');
+
+export function cleanTranscriptLine(text: string, inEnglish = isEnglish([text || ''])): string {
   return (text || '')
-    .replace(/\b(\w+)(\s+\1\b){2,}/gi, '$1')
-    .replace(/\b(uh|um|ah|hmm|er|erm)\b[,.]?\s*/gi, '')
-    .replace(/\b(you know|i mean)\b[,.]?\s*/gi, '')
+    .replace(REPEATED_WORD_RE, (all, word) => (/\d/.test(word) || NUMBER_WORDS.has(word.toLowerCase()) ? all : word))
+    // "The ER" and "an ER diagram" are not hesitations.
+    .replace(inEnglish ? ENGLISH_FILLERS_RE : OTHER_FILLERS_RE, (all, sound) => (sound === 'ER' ? all : ''))
+    .replace(YOU_KNOW_RE, '')
+    .replace(I_MEAN_RE, '')
     .replace(/\s+/g, ' ')
     .replace(/\s+([.,!?;:])/g, '$1')
     .trim();
+}
+
+const ENGLISH_WORDS_RE = /\b(?:the|and|you|your|that|this|with|they|what|when|how|would|should|could|are|were|from|there|about|because|just|think|know|our|not|but|can|yes|yeah|it's|that's|i'm|don't)\b/gi;
+const OTHER_WORDS_RE = /(?![\x00-\x7f])\p{L}|\b(?:und|der|das|ist|nicht|ein|eine|ich|wir|sie|mit|auf|auch|aber|oder|wird|uns|het|een|dat|niet|ik|wij|zijn|voor|ook|maar|og|det|ikke|jeg|til|av|som|har|och|att|inte|jag|que|uma|para|mais|isso|ele|ela|por)\b/giu;
+/** Whether the meeting is in English, so that "um" and "er" are fillers. True when nothing tells. */
+function isEnglish(lines: string[]): boolean {
+  const count = (re: RegExp) => lines.reduce((sum, line) => sum + (line.match(re)?.length ?? 0), 0);
+  return count(ENGLISH_WORDS_RE) >= count(OTHER_WORDS_RE);
 }
 
 // Map a raw transcript speaker string to a stable canonical speaker id + display name.
@@ -73,7 +105,9 @@ function isInterimNoise(text: string): boolean {
   const stripped = text.toLowerCase().replace(/[\s.,!?;:]/g, '');
   if (!stripped) return true;
   if (FILLER_WORDS.has(stripped)) return true;
-  return stripped.length <= 1;
+  // A single Latin letter is a broken-off word. A digit, or one character of
+  // Chinese or Korean, is an answer ("对" is "yes").
+  return stripped.length <= 1 && !/^(?:\p{N}|(?!\p{Script=Latin})\p{L})$/u.test(stripped);
 }
 
 export class TranscriptNormalizer {
@@ -87,6 +121,7 @@ export class TranscriptNormalizer {
     let lastTimestamp: number | undefined;
 
     let assistantExcluded = 0;
+    const inEnglish = isEnglish((Array.isArray(segments) ? segments : []).filter(raw => !isAssistantTurn(raw)).map(raw => String(raw?.text || '')));
 
     for (let i = 0; i < (Array.isArray(segments) ? segments.length : 0); i++) {
       const raw = segments[i];
@@ -109,7 +144,7 @@ export class TranscriptNormalizer {
         continue;
       }
       const isTyped = !isChatReply && raw?.origin === 'manual_chat';
-      const text = cleanTranscriptLine(raw?.text || '');
+      const text = cleanTranscriptLine(raw?.text || '', inEnglish);
       // A typed line is deliberate, so a one-word message ("hi", "ok") is
       // dropped only when empty — the interim-noise rule is for STT fragments.
       if (!text || (!isTyped && !isChatReply && isInterimNoise(text))) {
@@ -124,10 +159,12 @@ export class TranscriptNormalizer {
           : canonicalSpeaker(raw?.speaker);
       const uncertainSpeaker = base.uncertainSpeaker;
       // Provider diarization id (e.g. "speaker_2") wins over the channel-derived id, and its
-      // display name follows from it ("Speaker 2") rather than the channel default.
+      // display name follows from it ("Speaker 2") rather than the channel default. A name
+      // already on the line (a rename, the call's, the calendar's) stays (2026-12-24).
       const resolvedSpeakerId = raw?.speakerId || base.speakerId;
       const speakerId = resolvedSpeakerId;
-      const speaker = raw?.speakerId && !isTyped && !isChatReply ? displayNameForId(resolvedSpeakerId, base.speaker) : base.speaker;
+      const isNamed = !/^(me|unknown|assistant|speaker_\d+)$/.test(base.speakerId);
+      const speaker = raw?.speakerId && !isTyped && !isChatReply && !isNamed ? displayNameForId(resolvedSpeakerId, base.speaker) : base.speaker;
       const timestamp = typeof raw?.timestamp === 'number' && Number.isFinite(raw.timestamp) ? raw.timestamp : 0;
       const key = `${speaker.toLowerCase()}::${text.toLowerCase()}`;
       if (key === previousKey) {

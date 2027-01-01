@@ -27,6 +27,7 @@ const {
   SAFE_DOCUMENT_EXTENSIONS,
   SAFE_DOCUMENT_MAX_BYTES,
   computeParseTimeoutMs,
+  parseDocumentHere,
   htmlToText,
 } = await import(moduleUrl);
 
@@ -137,7 +138,9 @@ test('calls parser.destroy() exactly once on a successful PDF parse', async () =
   const { PDFParse } = require('pdf-parse');
   const destroySpy = mock.method(PDFParse.prototype, 'destroy');
   try {
-    await extractSafeDocumentText(path.join(fixturesRoot, 'p01', 'resume.pdf'));
+    // The parser itself: extractSafeDocumentText runs it in a thread, out of this spy's reach.
+    const filePath = path.join(fixturesRoot, 'p01', 'resume.pdf');
+    await parseDocumentHere({ filePath, extension: '.pdf', binary: fs.readFileSync(filePath), timeoutMs: 30_000 });
     assert.equal(destroySpy.mock.callCount(), 1, 'expected destroy() to be called exactly once');
   } finally {
     destroySpy.mock.restore();

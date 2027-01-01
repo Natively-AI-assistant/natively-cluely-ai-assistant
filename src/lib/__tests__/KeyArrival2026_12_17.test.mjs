@@ -177,7 +177,7 @@ test('every string has a row in every language, and no row is left over', () => 
   const used = [...new Set([...c.matchAll(/\bt\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\)/g)].map((m) => m[1] ?? m[2]))].filter((s) => s !== 'Close');
   assert.ok(used.length >= 13, String(used.length));
   assert.deepEqual([...KEY_ARRIVAL_EN].sort(), [...used].sort());
-  const dict = read('src/i18n.tsx');
+  const dict = read('src/i18n.tables.ts');
   for (const [lang, table] of Object.entries({ RU: KEY_ARRIVAL_RU, ZH: KEY_ARRIVAL_ZH, JA: KEY_ARRIVAL_JA, ES: KEY_ARRIVAL_ES, PT: KEY_ARRIVAL_PT })) {
     for (const s of used) {
       assert.ok(table[s]?.trim() && table[s] !== s, `${lang}: ${s}`);

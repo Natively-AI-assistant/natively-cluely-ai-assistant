@@ -78,6 +78,11 @@ function makeReadySTT({ stubWs, pcmSamples = 0 } = {}) {
     stt.mode = 'ws';
     stt.isSessionReady = true;
     stt.ws = stubWs;
+    // A second of speech is at the server and not committed: what these commits
+    // are for. (The live model sends no commit when nothing is there, which
+    // OpenAI answers with an error: OpenAiSttLostConnection2026_12_24.)
+    stt.appendedSinceCommitSamples = 24_000;
+    stt.speechSinceCommit = true;
     if (pcmSamples > 0) {
         const chunk = new Int16Array(pcmSamples);
         for (let i = 0; i < pcmSamples; i++) chunk[i] = i % 1000;

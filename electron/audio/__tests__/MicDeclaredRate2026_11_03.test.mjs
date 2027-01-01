@@ -31,11 +31,11 @@ const { describeMicRate, CANONICAL_MIC_STT_RATE } = await import(
   pathToFileURL(path.join(repo, 'dist-electron/electron/audio/micRateDiagnostics.js')).href
 );
 
-/** The body of `impl <name> { ... }`'s start(): from `pub fn start(` to the DSP loop. */
+/** The body of `impl <name> { ... }`'s start(): from its `pub fn start` to the DSP loop. */
 function threadSetup(structName) {
   const implAt = libRs.indexOf(`impl ${structName} {`);
   assert.ok(implAt > 0, `impl ${structName} not found`);
-  const startAt = libRs.indexOf('pub fn start(', implAt);
+  const startAt = libRs.slice(implAt).search(/pub fn start(?:<'env>)?\(/) + implAt;
   const loopAt = libRs.indexOf('loop {', startAt);
   assert.ok(startAt > implAt && loopAt > startAt, `${structName}.start() DSP loop not found`);
   return libRs.slice(startAt, loopAt);

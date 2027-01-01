@@ -65,7 +65,7 @@ export function settlePick(choice: CompareChoice, a: VersionRef, b: VersionRef):
 }
 
 /** Fields that belong to the meeting, not to one version of its notes: kept when an earlier version becomes the notes. */
-const MEETING_FIELDS = ['speakerLabels', 'meetingMemory', 'sharedScreens'];
+const MEETING_FIELDS = ['speakerLabels', 'meetingMemory', 'sharedScreens', 'attachedImages'];
 
 export interface ComparisonSide {
     /** 'current' or the earlier version's id. */

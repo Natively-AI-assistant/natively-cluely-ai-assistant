@@ -43,7 +43,7 @@ test('every string of the shared-copy row and the Cohere family line is translat
   const rows = new Set(table.COHERE_SPEECH_EN);
   for (const s of used) assert.ok(rows.has(s), `no translation row for: ${s}`);
   for (const r of rows) assert.ok(used.includes(r), `leftover row: ${r}`);
-  const i18n = read('i18n.tsx');
+  const i18n = read('i18n.tables.ts');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     const column = table[`COHERE_SPEECH_${lang}`];
     for (const s of used) assert.ok(column[s] && column[s] !== s, `${lang} missing: ${s}`);

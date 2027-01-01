@@ -2282,6 +2282,9 @@ export function ProfileIntelligenceSettings({
     const [coverLetter, setCoverLetter] = useState<any>(null);
     const [coverLetterGenerating, setCoverLetterGenerating] = useState(false);
     const [coverLetterError, setCoverLetterError] = useState('');
+    // Main keeps the letter with its job description. As for the dossier, setting null is
+    // CORRECT: the previous company's letter stayed under a new job (2026-12-24).
+    const applyCoverLetter = (data: any) => setCoverLetter(data?.coverLetter ?? null);
 
     // ── Measure & update indicator on section change ───────────────────────────
     useLayoutEffect(() => {
@@ -2406,7 +2409,7 @@ export function ProfileIntelligenceSettings({
                     ? await window.electronAPI?.profileGetProfile?.()
                     : null;
                 if (stopped) return;
-                if (data) setProfileData(data);
+                if (data) { setProfileData(data); applyCoverLetter(data); }
                 setProfileStatus(st);
                 // An ADOPTED JD ingest lands here instead of in doJdUpload, so it
                 // needs the same dossier hydration — otherwise a JD uploaded just
@@ -2515,7 +2518,7 @@ export function ProfileIntelligenceSettings({
                 ]);
                 if (token.cancelled) return;
                 if (status) setProfileStatus(status);
-                if (data) setProfileData(data);
+                if (data) { setProfileData(data); applyCoverLetter(data); }
                 setProfileUploadStatus('ready');
             } else {
                 setProfileError(failureText(result, 'Upload failed'));
@@ -2552,6 +2555,7 @@ export function ProfileIntelligenceSettings({
                 // fire-and-forget, so this ack lands ~20-60s before company research
                 // finishes. The aotStatus poll below is what catches that.
                 applyCompanyDossier(data);
+                applyCoverLetter(data);
                 setJdUploadStatus('ready');
             } else {
                 setJdError(failureText(result, 'JD upload failed'));
@@ -2730,6 +2734,7 @@ export function ProfileIntelligenceSettings({
                                     setProfileStatus({ hasProfile: false, profileMode: false });
                                     const freshData = await window.electronAPI?.profileGetProfile?.();
                                     setProfileData(freshData ?? null);
+                                    applyCoverLetter(freshData);
                                 } catch { /**/ }
                             }}
                         >
@@ -2839,6 +2844,7 @@ export function ProfileIntelligenceSettings({
                                     const data = await window.electronAPI?.profileGetProfile?.();
                                     setProfileData(data ?? null);
                                     setCompanyDossier(null);
+                                    applyCoverLetter(data);
                                 } catch { /**/ }
                             }}
                         >

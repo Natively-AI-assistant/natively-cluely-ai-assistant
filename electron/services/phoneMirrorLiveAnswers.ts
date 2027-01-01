@@ -28,7 +28,7 @@ export interface LiveAnswerPhoneSink {
   publishUserMessage(id: string, content: string, opts?: { awaitingAnswer?: boolean }): void;
   publishToken(streamId: string, token: string, opts?: { label?: string }): void;
   publishDone(streamId: string, fullContent: string, opts?: { label?: string }): void;
-  publishError(streamId: string, message: string): void;
+  publishError(streamId: string, message: string, opts?: { label?: string }): void;
   publishDiscard(streamId: string): void;
   publishAssistantMessage(id: string, content: string, label: string): void;
 }
@@ -108,6 +108,12 @@ export interface LiveAnswerMirror {
    * beginDirectAssist tombstone); the phone drops them the same way.
    */
   supersedeLegacyAnswers(): void;
+  /**
+   * The Stop key: every answer still being written ends with the words it has,
+   * as on the overlay. `through` is the newest engine run that is over
+   * (IntelligenceEngine.stopRunningAnswer): what those runs still send is not shown.
+   */
+  endStoppedAnswers(through: number): void;
 }
 
 let activeMirror: LiveAnswerMirror | null = null;
@@ -115,6 +121,11 @@ let activeMirror: LiveAnswerMirror | null = null;
 /** Called by the Direct Assist IPC handler when a request starts. */
 export function supersedeLegacyPhoneAnswers(): void {
   try { activeMirror?.supersedeLegacyAnswers(); } catch { /* mirror only */ }
+}
+
+/** Called by the Stop key's IPC handler, before the stopped presses return (their own ending discards the card). */
+export function endStoppedPhoneAnswers(through: number): void {
+  try { activeMirror?.endStoppedAnswers(through); } catch { /* mirror only */ }
 }
 
 export interface IntelligenceEventSource {
@@ -158,6 +169,12 @@ const FAMILIES_FOR_ERROR_MODE: Record<string, string[]> = {
   recap: ['recap', 'custom_button', 'live_helper'],
   clarify: ['clarify', 'live_helper'],
   follow_up_questions: ['follow_up_questions'],
+};
+
+/** The buttons of the phone page whose call can fail before a word was written. */
+const LABEL_OF_FAMILY: Record<string, string | undefined> = {
+  recap: PHONE_LABELS.recap, clarify: PHONE_LABELS.clarify, follow_up: PHONE_LABELS.followUp,
+  code_hint: PHONE_LABELS.codeHint, brainstorm: PHONE_LABELS.brainstorm,
 };
 
 interface OpenStream {
@@ -401,7 +418,12 @@ export function wireLiveAnswersToPhone(
       for (const family of families) {
         if (family === 'what_to_answer') continue; // the engine discards its own row (suggested_answer_discard)
         const open = findIdless(family);
-        if (!open) continue;
+        if (!open) {
+          // Failed before its first word: pressed on the phone, its Thinking stood there for 40 s (2026-12-26).
+          const label = LABEL_OF_FAMILY[family];
+          if (label && currentPress()) sink()?.publishError(`${family}-failed`, message, { label });
+          continue;
+        }
         removeIdless(open);
         if (!open.retired) sink()?.publishError(open.id, message);
       }
@@ -447,7 +469,7 @@ export function wireLiveAnswersToPhone(
       if (activeMirror === mirror) activeMirror = null;
     },
     supersedeLegacyAnswers() {
-      retiredThrough = maxGenerationSeen;
+      retiredThrough = Math.max(retiredThrough, maxGenerationSeen);
       for (const open of openWta.values()) sink()?.publishDiscard(open.id);
       openWta.clear();
       for (const open of openIdless) {
@@ -455,6 +477,15 @@ export function wireLiveAnswersToPhone(
         sink()?.publishDiscard(open.id);
         open.retired = true;
       }
+    },
+    endStoppedAnswers(through) {
+      // A run passes on the word that was on its way when it ended, then takes
+      // its row back: that reopened the card on the phone and removed it whole.
+      retiredThrough = Math.max(retiredThrough, through);
+      const open = [...openWta.values(), ...openIdless];
+      openWta.clear();
+      openIdless.length = 0;
+      for (const stream of open) endAsWritten(stream);
     },
   };
   activeMirror = mirror;

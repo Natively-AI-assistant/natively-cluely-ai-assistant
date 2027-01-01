@@ -46,6 +46,8 @@ export interface AnswerRef {
   ending?: AnswerEnding;
   /** A draft taken over while it ran: the reveal ends the request, not the run. */
   revealing?: boolean;
+  /** Another answer took its place, or the user stopped it: it returns no answer, and nothing went wrong. */
+  replaced?: boolean;
 }
 
 /** Anything that can say who answered (LLMHelper; the fakes in tests may not). */

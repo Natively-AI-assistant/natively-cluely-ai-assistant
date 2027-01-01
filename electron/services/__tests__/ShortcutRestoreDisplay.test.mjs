@@ -118,6 +118,7 @@ function helperFixture(mode = 'launcher', platform = 'darwin') {
       if (name === './services/KeybindManager') return { KeybindManager: { getInstance: () => ({ setMode() {} }) } };
       if (name.startsWith('node:')) return require(name);
       if (name === './utils/shortcutRestore') return { shortcutRestoreBounds, shortcutRestoreDisplay };
+      if (name === './utils/rendererLiveness') return require('../../../dist-electron/electron/utils/rendererLiveness.js');
       if (name === './utils/launcherAspect') return require('../../../dist-electron/electron/utils/launcherAspect.js');
       if (name === '../src/lib/overlayCustomSize.mjs') return { OVERLAY_PANEL_INSET: 12 };
       return {};
@@ -127,6 +128,7 @@ function helperFixture(mode = 'launcher', platform = 'darwin') {
   Object.assign(helper, {
     currentWindowMode: mode, launcherWindow: window, overlayWindow: window,
     pillSize: { width: 200, height: 44 }, isWindowVisible: false,
+    hiddenPages: { windowsChanged() {} },
     positionOverlayAuxWindows: () => calls.push(['aux']),
     repositionOverlayPopovers: () => {},
     showMainWindow: inactive => calls.push(['show', inactive]),

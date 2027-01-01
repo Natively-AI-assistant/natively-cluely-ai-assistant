@@ -39,7 +39,7 @@
 import { execFile } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
-import sharp from 'sharp';
+import sharp from '../../utils/lazySharp';
 
 /**
  * Run a program with argv arguments — no shell. Scripts passed as a single

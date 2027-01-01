@@ -40,10 +40,9 @@ function canonicalFiles() {
     const block = src.slice(i, src.indexOf('];', i));
     return [...block.matchAll(/'([^']+\/[^']+)'/g)].map(m => m[1]);
   };
-  const files = [...grab('REQUIRED_MODEL_FILES'), ...grab('OPTIONAL_MODEL_FILES')];
-  // Nine since 2026-09-05: the four mobilebert-uncased-mnli files left with the
-  // intent classifier. The floor guards the regex above going blind, not the
-  // catalogue size, so it tracks the real count.
+  const files = grab('REQUIRED_MODEL_FILES');
+  // Nine: five of the embedder, four of the reranker. The floor guards the
+  // regex above going blind, not the catalogue size, so it tracks the real count.
   assert.ok(files.length >= 9, 'expected the full model list, found ' + files.length);
   return files;
 }
@@ -104,8 +103,21 @@ test('a model that is not bundled does not ride along', () => {
     // old vectors are re-embedded. The reranker's ms-marco-MiniLM stays.
     'Xenova/all-MiniLM-L6-v2/onnx/model_quantized.onnx',
     'Xenova/all-MiniLM-L6-v2/config.json',
+    // Smart Turn, the end-of-turn model of the old Auto Answer engine. The engine
+    // went (5fc608e68), its model shipped on: 8.7 MB nothing opened, until 2026-12-29.
+    'pipecat-ai/smart-turn-v3/smart-turn-v3.1-cpu.onnx',
+    'pipecat-ai/smart-turn-v3/manifest.json',
   ]) {
     assert.equal(shipped(rel), false, rel + ' would be shipped - the filter is too broad');
+  }
+});
+
+test('the installer step, the release check and the app name no file that is not shipped', () => {
+  // A release check that still asks for a removed model stops the release; an installer step
+  // that still fetches it costs every checkout the download.
+  for (const file of ['scripts/download-models.js', 'scripts/verify-packaged-local-assets.mjs', 'electron/services/LocalFallbackAssets.ts']) {
+    const named = [...fs.readFileSync(path.join(repoRoot, file), 'utf8').matchAll(/['"]([\w.-]+\/[\w.-]+\/[\w./-]+\.(?:onnx|json))['"]/g)].map((m) => m[1]);
+    assert.deepEqual(named.filter((rel) => !shipped(rel)), [], file);
   }
 });
 
@@ -114,7 +126,7 @@ test('the matcher itself works, or this file proves nothing', () => {
   assert.equal(matches('Xenova/ms-marco-MiniLM-L-6-v2/**', 'Xenova/bge-reranker-large/config.json'), false);
   // A prefix that is not a path boundary must not match.
   assert.equal(matches('Xenova/ms-marco/**', 'Xenova/ms-marco-MiniLM-L-6-v2/config.json'), false);
-  assert.equal(matches('pipecat-ai/**', 'pipecat-ai/smart-turn-v3/smart-turn-v3.1-cpu.onnx'), true);
+  assert.equal(matches('Xenova/**', 'Xenova/multilingual-e5-small/onnx/model_quantized.onnx'), true);
   // Prefix trap: the selected model's glob must not also match its sibling.
   assert.equal(matches('Xenova/multilingual-e5-small/**', 'Xenova/multilingual-e5-small/onnx/model_quantized.onnx'), true);
   assert.equal(matches('Xenova/multilingual-e5-small/**', 'Xenova/multilingual-e5-base/onnx/model_quantized.onnx'), false);

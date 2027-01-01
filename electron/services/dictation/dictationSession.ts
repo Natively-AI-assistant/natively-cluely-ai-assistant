@@ -25,6 +25,8 @@ export interface LiveSessionOptions {
     idleMs: number;
     /** Hard limit for the wait after the last audio. */
     timeoutMs: number;
+    /** The provider says 'connected' once its connection is up (sttTailTiming.ts). */
+    saysConnected?: boolean;
     sleep: (ms: number) => Promise<void>;
     now: () => number;
 }
@@ -43,7 +45,7 @@ export const LIVE_SESSION_DEFAULTS: LiveSessionOptions = {
  * on a custom endpoint) only after the whole upload; a local model may still
  * be running inference, or loading.
  */
-export function liveTimingFor(providerId: string, opts: { openAiCustomEndpoint?: boolean } = {}): Pick<LiveSessionOptions, 'idleMs' | 'timeoutMs'> {
+export function liveTimingFor(providerId: string, opts: { openAiCustomEndpoint?: boolean } = {}): Pick<LiveSessionOptions, 'idleMs' | 'timeoutMs' | 'saysConnected'> {
     // One table for dictation and the meeting-end drain of a stand-in (audio/sttTailTiming.ts).
     return sttTailTimingFor(providerId, opts);
 }
@@ -85,6 +87,11 @@ export class LiveDictationSession {
     private lastEventAt = 0;
     private error: Error | null = null;
     private opened = false;
+    private openedAt = 0;
+    /** The provider said so, or sent text. */
+    private connected = false;
+    /** Text that never became final. */
+    private unfinished = false;
     private closed = false;
     /** A final the provider said is still coming (a local model's finalize() returns true). */
     private finalPending = false;
@@ -102,15 +109,25 @@ export class LiveDictationSession {
         if (this.closed || this.error) return;
         if (!this.opened) {
             this.opened = true;
+            this.openedAt = this.o.now();
             try {
                 const stt = this.create();
                 if (!stt) throw new Error('provider not available');
                 stt.on('transcript', (s) => {
+                    this.connected = true;
                     this.lastEventAt = this.o.now();
                     if (s?.isFinal) this.finalPending = false;
-                    if (s?.isFinal && typeof s.text === 'string' && s.text.trim()) this.finals.push(s.text.trim());
+                    const text = typeof s?.text === 'string' ? s.text.trim() : '';
+                    if (s?.isFinal && text) this.finals.push(text);
+                    if (s?.isFinal || text) this.unfinished = !s?.isFinal;
                 });
                 stt.on('error', (e) => { this.error = e instanceof Error ? e : new Error(String(e)); });
+                (stt as { on(event: string, fn: () => void): unknown }).on('connected', () => {
+                    if (this.connected) return;
+                    this.connected = true;
+                    // The audio that waited goes up only now, and needs up to its own length.
+                    this.lastEventAt = this.o.now() + (this.o.now() - this.openedAt);
+                });
                 stt.setSampleRate(rate);
                 stt.setAudioChannelCount?.(1);
                 stt.start();
@@ -131,8 +148,8 @@ export class LiveDictationSession {
 
     /**
      * Ends the audio and waits for the last words. Resolves with the text;
-     * rejects when the provider failed and gave nothing, so the caller can
-     * replay the audio to another transcriber.
+     * rejects when the provider failed, or gave no text without having had
+     * the time to, so the caller can replay the audio to another transcriber.
      */
     async finish(): Promise<string> {
         this.closed = true;
@@ -147,10 +164,13 @@ export class LiveDictationSession {
                 const slice = Math.max(2, Math.round(this.rate / 10) * 2);
                 for (let off = 0; off < tail.length; off += slice) stt.write(tail.subarray(off, Math.min(tail.length, off + slice)));
             }
-            try { stt.notifySpeechEnded?.(); } catch { /* optional */ }
-            try { if ((stt as { finalize?: () => unknown }).finalize?.() === true) this.finalPending = true; } catch { /* optional */ }
-            // End of stream: a provider that can flush its last finals now does (NativelyProSTT.finish).
-            try { (stt as { finish?: () => unknown }).finish?.(); } catch { /* optional */ }
+            const askForTheRest = (): void => {
+                try { stt.notifySpeechEnded?.(); } catch { /* optional */ }
+                try { if ((stt as { finalize?: () => unknown }).finalize?.() === true) this.finalPending = true; } catch { /* optional */ }
+                // End of stream: a provider that can flush its last finals now does (NativelyProSTT.finish).
+                try { (stt as { finish?: () => unknown }).finish?.(); } catch { /* optional */ }
+            };
+            askForTheRest();
             const start = this.o.now();
             this.lastEventAt = Math.max(this.lastEventAt, start);
             // A provider that can say so reports work still on its way: an
@@ -159,15 +179,26 @@ export class LiveDictationSession {
             // that, a final it announced at finalize() counts.
             const canSay = typeof (stt as { hasPendingWork?: unknown }).hasPendingWork === 'function';
             const busy = (): boolean => (canSay ? providerHasPendingWork(stt) : this.finalPending);
+            // A connection slower than the dictation: the audio waits in the
+            // provider, so its idle time only starts when it is up. It used to
+            // end in "Nothing to copy" although speech was heard (2026-12-24).
+            let connecting = this.o.saysConnected === true && !this.connected;
+            const inTime = (): boolean => this.o.now() - start < this.o.timeoutMs;
             // Until the provider has nothing on its way and has gone quiet for
             // its own idle time; never past its hard limit.
             while (
                 !this.error
-                && this.o.now() - start < this.o.timeoutMs
-                && (busy() || this.o.now() - this.lastEventAt < this.o.idleMs)
+                && inTime()
+                && (connecting || busy() || this.o.now() - this.lastEventAt < this.o.idleMs)
             ) {
                 await this.o.sleep(Math.max(1, Math.min(200, this.o.idleMs)));
+                if (connecting && this.connected) { connecting = false; askForTheRest(); }
             }
+            // "No words" is only believed from a provider that was there and had the time.
+            const answered = !this.unfinished && (this.o.saysConnected
+                ? this.connected && inTime()
+                : this.connected || canSay || this.finalPending);
+            if (!this.error && !this.finals.length && !answered) this.error = new Error('no text from the provider in time');
         } finally {
             this.dispose();
         }

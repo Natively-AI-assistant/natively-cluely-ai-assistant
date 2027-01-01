@@ -37,6 +37,9 @@ function el(tag, { className = '', text = '', children = [] } = {}) {
     cloneNode() {
       return el(tag, { className, text, children: children.map((c) => c.cloneNode()) });
     },
+    removeChild(child) {
+      this.children = this.children.filter((c) => c !== child);
+    },
     get innerText() {
       return this.textContent;
     },

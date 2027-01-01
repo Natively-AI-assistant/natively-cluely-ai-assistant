@@ -1,6 +1,6 @@
+import fs from 'node:fs';
 import { app, globalShortcut, Menu, BrowserWindow, ipcMain } from 'electron';
 import path from 'path';
-import fs from 'fs';
 import {
     type KeybindRegistrationFailures,
     NO_REGISTRATION_FAILURES,
@@ -12,6 +12,7 @@ import { isRegisterableAccelerator, probeAccelerator } from './acceleratorValida
 import { buildChordTable, type Win32Chord } from './winChord';
 import { buildMacEditChordTable, type MacEditChord } from './macEditChord';
 import { SettingsManager } from './SettingsManager';
+import { readTextFileSync, writeFileAtomicSync } from './outputs/atomicFile';
 
 export interface KeybindConfig {
     id: string;
@@ -318,14 +319,67 @@ export class KeybindManager {
         this.windowHelper = windowHelper;
     }
 
+    /** The user's shortcuts are saved but could not be read (another program held the file): read again before the next change, never written over. */
+    private unread = false;
+    /**
+     * Changed, and not in the file yet, because another program held it: in the order of the changes. They were for
+     * the session only, and nothing said so (2026-12-27).
+     */
+    private readonly unwritten = new Map<string, string>();
+    private writeLaterTimer: ReturnType<typeof setTimeout> | null = null;
+    private writeLaterTries = 0;
+
+    /** The saved shortcuts, with the changes made since on top. */
+    private readAgain(wait = true): void {
+        this.load();
+        for (const [id, accelerator] of this.unwritten) this.assign(id, accelerator);
+        if (this.unwritten.size > 0 && this.save(wait)) this.unwritten.clear();
+    }
+
+    /** Asks after 5, 10, 20 seconds and then every 30, for half an hour; and once more when the app quits. */
+    private writeLater(): void {
+        if (this.writeLaterTimer || this.writeLaterTries >= 60) return;
+        this.writeLaterTimer = setTimeout(() => {
+            this.writeLaterTimer = null;
+            if (this.unwritten.size === 0) return;
+            // One look first, and one try below: waiting for a held file stops the whole app.
+            let held = false;
+            try { fs.readFileSync(this.filePath); } catch (error: any) { held = error?.code !== 'ENOENT'; }
+            if (!held) {
+                const wasUnread = this.unread;
+                if (wasUnread) this.readAgain(false);
+                else if (this.save(false)) this.unwritten.clear();
+                if (wasUnread && !this.unread) {
+                    this.registerGlobalShortcuts();
+                    this.broadcastUpdate();
+                    this.notifyChordsChanged();
+                }
+            }
+            if (this.unwritten.size > 0) this.writeLater();
+        }, Math.min(5000 * 2 ** this.writeLaterTries++, 30_000));
+        this.writeLaterTimer.unref?.();
+    }
+
+    /** The app quits: the last chance for what is not in the file yet. */
+    public writeNow(): void {
+        if (this.writeLaterTimer) clearTimeout(this.writeLaterTimer);
+        this.writeLaterTimer = null;
+        if (this.unwritten.size === 0) return;
+        if (this.unread) this.readAgain();
+        else if (this.save()) this.unwritten.clear();
+    }
+
     private load() {
         // 1. Load Defaults
         DEFAULT_KEYBINDS.forEach(kb => this.keybinds.set(kb.id, { ...kb }));
 
         // 2. Load Overrides
+        this.unread = true;
         try {
-            if (fs.existsSync(this.filePath)) {
-                const data = JSON.parse(fs.readFileSync(this.filePath, 'utf-8'));
+            const saved = readTextFileSync(this.filePath);
+            this.unread = false;
+            if (saved.state === 'read') {
+                const data = JSON.parse(saved.text);
 
                 // Migrate renamed IDs so saved user customizations survive renames
                 const ID_MIGRATIONS: Record<string, string> = {
@@ -392,17 +446,19 @@ export class KeybindManager {
         }
     }
 
-    private save() {
+    /** False when the file could not be written, or must not be: it was never read. `wait`: half a second for a held file, and the app with it. */
+    private save(wait = true): boolean {
+        if (this.unread) return false;
         try {
             const data = Array.from(this.keybinds.values()).map(kb => ({
                 id: kb.id,
                 accelerator: kb.accelerator
             }));
-            const tmpPath = this.filePath + '.tmp';
-            fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2));
-            fs.renameSync(tmpPath, this.filePath);
+            writeFileAtomicSync(this.filePath, JSON.stringify(data, null, 2), wait ? {} : { sleepSync: () => {} });
+            return true;
         } catch (error) {
             console.error('[KeybindManager] Failed to save keybinds:', error);
+            return false;
         }
     }
 
@@ -415,6 +471,7 @@ export class KeybindManager {
     }
 
     public setKeybind(id: string, accelerator: string) {
+        if (this.unread) this.readAgain();
         if (!this.keybinds.has(id)) return;
 
         // Refuse an accelerator Electron cannot convert rather than persisting it
@@ -430,6 +487,27 @@ export class KeybindManager {
             return;
         }
 
+        this.assign(id, accelerator);
+        this.unwritten.delete(id); // the newest change comes last
+        this.unwritten.set(id, accelerator);
+        this.saveOrLater();
+        this.registerGlobalShortcuts(); // Re-register if it was a global one
+        this.broadcastUpdate();
+    }
+
+    /** Saves the table with what is in `unwritten`, now or once the file is free. */
+    private saveOrLater(): void {
+        if (this.save()) {
+            this.unwritten.clear();
+            return;
+        }
+        if (this.writeLaterTimer) clearTimeout(this.writeLaterTimer);
+        this.writeLaterTimer = null;
+        this.writeLaterTries = 0;
+        this.writeLater();
+    }
+
+    private assign(id: string, accelerator: string): void {
         const currentKb = this.keybinds.get(id)!;
         const oldAccelerator = currentKb.accelerator || '';
 
@@ -453,17 +531,17 @@ export class KeybindManager {
 
         currentKb.accelerator = accelerator;
         this.keybinds.set(id, currentKb);
-
-        this.save();
-        this.registerGlobalShortcuts(); // Re-register if it was a global one
-        this.broadcastUpdate();
     }
 
     public resetKeybinds() {
         this.keybinds.clear();
         DEFAULT_KEYBINDS.forEach(kb => this.keybinds.set(kb.id, { ...kb }));
+        this.unread = false; // the saved ones are to go
+        this.unwritten.clear();
+        // A reset is a change of every shortcut: with the file held, the old ones came back at the next start.
+        for (const kb of this.keybinds.values()) this.unwritten.set(kb.id, kb.accelerator);
         SettingsManager.getInstance().set('globalShortcutsEnabled', true);
-        this.save();
+        this.saveOrLater();
         this.registerGlobalShortcuts();
         this.broadcastUpdate();
     }
@@ -923,9 +1001,9 @@ export class KeybindManager {
 
     /**
      * Tell the Windows stealth shortcut-guard that the chord table
-     * changed, so an already-running guard re-arms with the new accelerators.
+     * changed, so the guard re-arms with the new accelerators.
      * Lazy require() to avoid a StealthKeyboardManager ↔ KeybindManager import
-     * cycle; no-op when the guard isn't running or off Windows.
+     * cycle; no-op when the guard is switched off or off Windows.
      */
     private notifyChordsChanged(): void {
         if (process.platform !== 'win32') return;

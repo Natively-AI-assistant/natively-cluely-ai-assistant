@@ -137,7 +137,7 @@ const NATIVE_MODULE_MISSING = 'Native audio engine unavailable — the audio cap
 const exactly = (...texts) => new RegExp(`^(?:${texts.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`)
 
 /** What the native module and the wrappers put before an error's own sentence. */
-const LEAD = /^(?:(?:Failed|\[MicrophoneCapture\] Failed to recreate stream|\[SystemAudioCapture\] FATAL: (?:stream\(\) failed|All init attempts failed)|\[SystemAudioCapture\] Capture stream stopped by the system|\[SystemAudioCapture\] FATAL|WASAPI init failed|\[AudioFallback\] (?:Microphone|System audio) capture failed(?:: Error)?): )+/
+const LEAD = /^(?:(?:Failed|\[SystemAudioCapture\] FATAL: (?:stream\(\) failed|All init attempts failed)|\[SystemAudioCapture\] Capture stream stopped by the system|\[SystemAudioCapture\] FATAL|WASAPI init failed|\[AudioFallback\] (?:Microphone|System audio) capture failed(?:: Error)?): )+/
 
 /** Sentences that are wholly ours, matched from end to end: nothing from the system can be in them, so they are sent as they are. */
 const OURS = [
@@ -145,6 +145,13 @@ const OURS = [
   [exactly('Capture already running'), 'already_running'],
   [exactly('Input missing', 'Failed to get consumer', 'SCK callback fired with neither content nor error', 'SCK content lock poisoned', 'SCK lock poisoned', 'SCK wait poisoned'), 'native_internal'],
   [exactly('No input device found'), 'no_input_device'],
+  // MicrophoneCapture's own watch: nothing came for a few seconds, the microphone is opened again.
+  [exactly('The microphone stopped delivering audio'), 'mic_stopped_delivering'],
+  [/^The microphone did not open within \d{1,3} s$/, 'mic_open_timeout'],
+  // What cpal says when a microphone cannot be opened (native-module/vendor/cpal/src/error.rs), and what we say when it panics.
+  [exactly('The requested device is no longer available. For example, it has been unplugged.'), 'mic_device_gone'],
+  [exactly('The requested stream configuration is not supported by the device.', 'The requested stream type is not supported by the device.'), 'mic_config_unsupported'],
+  [exactly('the audio backend failed while opening the microphone (device removed?)'), 'mic_backend_failed'],
   [/^Microphone exposes no supported format \(need F32\/I16\/I32\)\. Default was [A-Z]\w{1,5}\.$|^Unsupported sample format: [A-Z]\w{1,5}$/, 'unsupported_format'],
   [exactly('default render device unavailable (no console or communications default)'), 'no_output_device'],
   [exactly('WASAPI init timed out after 5s (no default render device, or device busy in exclusive mode)'), 'wasapi_timeout'],
@@ -169,6 +176,7 @@ const THEIRS = [
   [/^WASAPI loopback read failed /, 'wasapi_read_failed', 'Windows stopped giving the sound of the output device'],
   [/^\[MicrophoneCapture\] CPAL error: /, 'mic_stream_error', 'the microphone stream broke'],
   [/^(?:Failed to get default input config|supported_input_configs failed): /, 'mic_config_failed', "the microphone's formats could not be read"],
+  [/^A backend-specific error has occurred: /, 'mic_open_failed', 'the system did not open the microphone'],
   [/^Failed to (?:start|pause) stream: /, 'mic_start_failed', 'the microphone did not start'],
   [/^ScreenCaptureKit stopped the system-audio stream /, 'sck_stopped', 'macOS stopped the system-audio stream'],
   [/^ScreenCaptureKit access denied: /, 'sck_access_denied', 'macOS refused access to the system audio'],
@@ -179,6 +187,8 @@ const THEIRS = [
 const HRESULT = /\b0x8[0-9A-Fa-f]{7}\b/
 const SCK_NUMBER = /^ScreenCaptureKit stopped the system-audio stream \([\w.]{1,80} code (-?\d{1,6})\)/
 const DOM_ERROR = /^\[AudioFallback\] (?:Microphone|System audio) capture failed: (NotAllowedError|NotFoundError|NotReadableError|OverconstrainedError|AbortError|SecurityError|InvalidStateError|NotSupportedError|TypeError): /
+/** cpal's fixed sentence at the end of one of ours: the microphone went away while it was being opened. */
+const DEVICE_GONE = /: The requested device is no longer available\. For example, it has been unplugged\.$/
 const LISTS_DEVICES = new Set(['input_device_not_found', 'output_device_failed'])
 
 function messageOf(err) {
@@ -200,7 +210,7 @@ export function captureErrorFields(err) {
       : /\bWASAPI init failed: /.test(whole) ? ['wasapi_init_failed', 'Windows could not open the output device']
       : ['capture_error', 'an error this version has no sentence for']
   }
-  const number = LISTS_DEVICES.has(code) || code === 'capture_error' ? undefined : DOM_ERROR.exec(whole)?.[1] ?? SCK_NUMBER.exec(said)?.[1] ?? HRESULT.exec(said)?.[0]
+  const number = LISTS_DEVICES.has(code) || code === 'capture_error' ? undefined : DOM_ERROR.exec(whole)?.[1] ?? SCK_NUMBER.exec(said)?.[1] ?? HRESULT.exec(said)?.[0] ?? (DEVICE_GONE.test(said) ? 'device_gone' : undefined)
   return {
     error_type: fields.error_type,
     error_code: code,
@@ -245,7 +255,7 @@ const routeOf = (provider) => (provider === UNKNOWN_AI ? 'unknown' : speechRoute
  * @param {(name: string, properties: Record<string, unknown>) => void} deps.emit sends one event
  * @param {{ mic: string | null, system: string | null }} deps.fallback why Chromium captures a channel instead of the native module (fallbackPolicy.ts), or null
  * @param {() => boolean} deps.ownSpeechServer the user typed an address for OpenAI's speech
- * @param {() => { inputs: number, outputs: number }} deps.countDevices asks the system, so only for a group of changes
+ * @param {() => Promise<{ inputs: number, outputs: number }>} deps.countDevices asks the system, which can take seconds, so only for a group of changes
  */
 export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeechServer, countDevices, now, defer, setTimer, clearTimer }) {
   let meeting = null
@@ -304,12 +314,10 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
   }
   const channelOf = (name) => (meeting && Object.hasOwn(meeting.channels, name) ? meeting.channels[name] : null)
 
-  function sendDevices(m, counted) {
+  function sendDevices(m, counts) {
     const d = m.devices
     if (!d) return
     m.devices = null
-    let counts = {}
-    if (counted) { try { counts = countDevices() ?? {} } catch { /* sent without */ } }
     emit('audio_devices_changed', { ...counts, default_input_changed: d.input, default_output_changed: d.output })
   }
 
@@ -338,7 +346,7 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
       if (!m) return
       flush()
       if (m.devices) { try { clearTimer(m.devices.timer) } catch { /* it finds no meeting */ } }
-      try { sendDevices(m, false) } catch { /* the summary matters more */ }
+      try { sendDevices(m) } catch { /* the summary matters more */ }
       meeting = null
       for (const counts of m.meter.summary()) {
         const c = m.channels[counts.channel]
@@ -424,7 +432,13 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
       if (!m.devices) {
         m.devices = { input: false, output: false, timer: null }
         m.devices[which] = true
-        m.devices.timer = setTimer(() => { if (meeting === m) { try { sendDevices(m, true) } catch { /* one event less */ } } }, DEVICE_BURST_MS)
+        m.devices.timer = setTimer(async () => {
+          if (meeting !== m) return
+          let counts
+          try { counts = await countDevices() } catch { /* sent without */ }
+          // Ended while it was counted: end() has sent it.
+          if (meeting === m) { try { sendDevices(m, counts) } catch { /* one event less */ } }
+        }, DEVICE_BURST_MS)
       }
       m.devices[which] = true
     },

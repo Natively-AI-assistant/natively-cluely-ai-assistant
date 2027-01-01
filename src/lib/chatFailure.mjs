@@ -97,7 +97,7 @@ const REASON_PHRASE_RE = /^(?:internal server error|bad gateway|service unavaila
 const INTERNAL_RE = /no handler registered|is not a function|cannot read propert|cannot access '|is not defined|is not iterable|undefined is not|maximum call stack|object could not be cloned/i;
 // The reason codes Natively's own API answers with (natively-api).
 const NATIVELY_PLAN_LIMIT_RE = /\b(?:[a-z]+_)?(?:quota_exceeded|plan_limit|limit_exceeded|lifetime_exceeded)\b/;
-const NATIVELY_PLAN_EXPIRED_RE = /\b(?:subscription_expired|license_expired)\b/;
+const NATIVELY_PLAN_EXPIRED_RE = /\b(?:subscription_expired|subscription_inactive|license_expired)\b/;
 const TRIAL_RE = /\btrial[_ ](?:has[_ ])?(?:expired|ended)\b/i;
 // Main's last line when no provider could be asked at all
 // (LLMHelper.noProviderAvailableMessage). Nothing failed, nothing is set up:

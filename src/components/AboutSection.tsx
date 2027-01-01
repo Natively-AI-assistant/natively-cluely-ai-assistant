@@ -5,7 +5,7 @@ import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
-    FolderGit2, MonitorOff, SquareTerminal, KeyRound,
+    Zap, MessageSquareQuote, Feather, Wifi,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -97,12 +97,39 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // 3.3.2 (2026-12-17), a patch row for the same heading: Auto Answer decides
 // first (062eeef3f) replaces "Better Auto Answer model", the model
 // it builds on, to keep five.
+// 3.3.3 (2026-12-24), five new rows: 3.3.2 was never published, so everyone
+// updating from 3.3.1 sees its changes here for the first time. The owner asked
+// for the new Auto Answer model first (decider student v6, f19fcb1b2, with
+// decide-first 062eeef3f in the same row). Then earlier answers that stay
+// (636bc88ee), Text size (af7d4f539, #673), own providers before Natively AI
+// (63df2dc4b) and the active window shortcut (3609e0b7f, #849). The 3.3.0 and
+// 3.3.1 rows moved out. The holiday sale is not a row: it ends on 10 January
+// and this list does not.
+// 3.3.4 (2026-12-28), patch rows for the same heading: the installed size (722 MB
+// instead of 1,949 on a Mac, 869 instead of 2,887 on Windows) and the first start
+// and popups without a standstill (measured on an M4). "Your own AI first" and
+// "Active window screenshot" moved out to keep five.
+// 3.3.5 (2026-12-29), patch rows for the same heading: memory in a meeting (1,004 to
+// 881 MB on one Mac) and, with an own key, the connection that stays open (5519f87cb)
+// and the prompt that is reused (12269c80e, 401f8a6de). "Earlier answers stay" and
+// "Text size" moved out to keep five.
+// 4.0 (2027-01-01), five new rows: 3.3.4 was public for two days, on Macs only, and
+// 3.3.5 never was, so nearly everyone comes from 3.3.3. The owner asked for names
+// that sell the feature: speed first, then the answers, then Auto Answer. Faster:
+// start 3,660 to 3,041 ms on Windows, the connection to Natively AI (0979955c9) and
+// to an own provider (2c817a948) kept between questions, files read in a thread
+// (9a52f55b7), sound devices off the main thread (51257a45e). True to you: b23a8f5ef,
+// dd27d6062, d085d560c, fae7ce796. Auto Answer: the MODEL is still 3.3.3's v6, so the
+// row does not say "new model"; what changed is what it catches (premium 838b0cf:
+// short requests 7 to 30 of 34, 15 languages 18 to 39 of 45). Featherlight: 1,949 to
+// 722 MB on a Mac, 2,973 to 839 on Windows, 737 to 428 MB of memory at rest there.
+// Live text: 1.1 s after the network on average (84b4ce8f6).
 const WHATS_NEW: AboutItem[] = [
-    { title: 'Pro on your own keys', body: 'Project Intel needs only a Pro licence, and Profile Intelligence runs on any AI provider.', Icon: KeyRound },
-    { title: 'Auto Answer decides first', body: 'It decides a question is for you before it writes, so no answer starts from half a question. In Intelligence.', Icon: AutoAnswerIcon },
-    { title: 'Your projects in interviews', body: 'Add your GitHub repos and answers draw on your real work. In Profile Intelligence › Project Intel.', Icon: FolderGit2 },
-    { title: 'Hidden on shared screens', body: 'In Undetectable mode, Natively hides while your screen is mirrored to a projector or TV, and comes back after.', Icon: MonitorOff },
-    { title: 'Run results in page capture', body: "On HackerRank and LeetCode, the capture also includes your code's run result and errors.", Icon: SquareTerminal },
+    { title: 'Natively got a lot faster', body: 'It starts and answers sooner, and long files or a slow headset no longer freeze it.', Icon: Zap },
+    { title: 'Answers that stay true to you', body: 'They follow what you said aloud, and no longer make up experience for you.', Icon: MessageSquareQuote },
+    { title: 'A sharper Auto Answer', body: 'It catches short questions it used to miss, and hears them in many more languages.', Icon: AutoAnswerIcon },
+    { title: 'Featherlight', body: 'Less than half the size on your disk, and it gives memory back when unused.', Icon: Feather },
+    { title: 'Live text that bounces back', body: 'After a lost connection it returns in about a second, with what was said meanwhile.', Icon: Wifi },
 ];
 
 // Compressed 2026-09-25 at the owner's request. Not numbered: they are not a
@@ -294,7 +321,10 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
             donationClickTimeRef.current = Date.now();
         }
 
-        if (window.electronAPI?.openExternal) {
+        // Main opens web pages only (open-external): an address goes to the mail app.
+        if (url.startsWith('mailto:')) {
+            void window.electronAPI?.openMailto?.({ to: url.slice('mailto:'.length), subject: '', body: '' });
+        } else if (window.electronAPI?.openExternal) {
             window.electronAPI.openExternal(url);
         } else {
             window.open(url, '_blank');

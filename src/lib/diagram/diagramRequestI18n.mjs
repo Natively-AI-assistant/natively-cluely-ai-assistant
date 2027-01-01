@@ -44,8 +44,23 @@ const MAX_SENTENCES = 6;
 // without the `u` flag: `\bдиаграмм` never matches.)
 const B = '(?<![\\p{L}\\p{N}])';
 const E = '(?![\\p{L}\\p{N}])';
-const word = (alternatives, flags = 'u') => new RegExp(`${B}(?:${alternatives})${E}`, flags);
-const startsWith = (alternatives) => new RegExp(`^(?:${alternatives})${E}`, 'u');
+
+/**
+ * A pattern that is made when it is first used. V8 takes 0.1 to 0.2 ms to read
+ * the \p{L} classes of one, and the Spanish and Russian tables below hold 142:
+ * 17 to 30 ms at every start of the app and of the overlay, also for people who
+ * never write either (measured 2026-12-25).
+ */
+class Pattern {
+  #made = null;
+  constructor(source, flags) { this.source = source; this.flags = flags; }
+  get #re() { return (this.#made ??= new RegExp(this.source, this.flags)); }
+  test(text) { return this.#re.test(text); }
+  exec(text) { return this.#re.exec(text); }
+  [Symbol.replace](text, by) { return this.#re[Symbol.replace](text, by); }
+}
+const word = (alternatives, flags = 'u') => new Pattern(`${B}(?:${alternatives})${E}`, flags);
+const startsWith = (alternatives) => new Pattern(`^(?:${alternatives})${E}`, 'u');
 
 /** @typedef {{ view: string, chartIntent?: string, layout?: 'lanes' | 'tree' }} Visual */
 

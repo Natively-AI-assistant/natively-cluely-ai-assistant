@@ -210,17 +210,12 @@ export async function installUploadedSkill(
   //    installer's own idempotency guards here ONLY fire when the caller
   //    forgot to pass `existingIds` (or a race created a folder between
   //    the validator call and now).
+  //
+  //    Installed means: SkillsManager finds it. Until 2026-12-24 a skill from
+  //    deeper inside a repository was written to `<id>/skills/<id>/SKILL.md`,
+  //    never listed, and then refused here for good.
   const targetDir = path.join(skillsRoot, preview.id);
-  let existsOnDisk = false;
-  try {
-    const stat = await fsp.stat(targetDir);
-    existsOnDisk = stat.isDirectory();
-  } catch (e) {
-    // ENOENT is the expected case for a fresh install. Anything else is
-    // a real I/O error — let the staging loop surface it with a
-    // consistent message rather than trying to be clever here.
-  }
-  if (existsOnDisk) {
+  if (fs.existsSync(path.join(targetDir, 'SKILL.md'))) {
     return {
       success: false,
       errors: [{
@@ -262,28 +257,16 @@ export async function installUploadedSkill(
     // ~5MB memory hit per preview).
     const base64ByPath = collectBase64ByPath(payload);
 
-    // For folder payloads where every file shares a `sourceFolderName`
-    // prefix (e.g. `my-skill/SKILL.md`, `my-skill/references/foo.md`), we
-    // strip that prefix so the staged tree matches the install root
-    // exactly: `<stagingDir>/<id>/SKILL.md`, not
-    // `<stagingDir>/<id>/my-skill/SKILL.md`. Without this, the on-disk
-    // layout would diverge from SkillsManager.loadUserSkills()'s
-    // expectations (it looks for SKILL.md directly inside the skill
-    // folder, not nested under another folder).
-    const folderPrefix = preview.sourceFolderName
-      ? preview.sourceFolderName + '/'
-      : null;
-
     for (const relPath of orderedTree) {
-      // Strip the sourceFolderName prefix if present.
-      const stripped = folderPrefix && relPath.startsWith(folderPrefix)
-        ? relPath.slice(folderPrefix.length)
-        : relPath;
+      // `my-skill/references/foo.md` goes to `<stagingDir>/<id>/references/foo.md`:
+      // SkillsManager.loadUserSkills() looks for SKILL.md directly inside the
+      // skill's folder, not nested under another one.
+      const stripped = relPath.slice(preview.skillFolder.length);
 
       // Path-traversal defense-in-depth. The validator already rejected
       // `..` and absolute paths, but re-check against the staged skill
-      // dir specifically in case the sourceFolderName logic above opened
-      // up a new escape route.
+      // dir specifically in case taking the folder off opened up a new
+      // escape route.
       if (!isInsideDir(stagedSkillDir, stripped)) {
         throw new InstallPathError(stripped);
       }
@@ -303,15 +286,21 @@ export async function installUploadedSkill(
 
     // 5. Atomic rename into place. POSIX guarantees this is atomic on the
     //    same volume; on Windows it falls back to a same-volume MoveFileEx
-    //    which is near-atomic. The staged path and target path MUST live on
-    //    the same volume — they're both rooted in `os.tmpdir()` and
-    //    `userData` respectively, which on macOS/Linux are usually the same
-    //    boot volume but could differ on some Windows installs. The
-    //    rename-then-fallback-to-copy pattern is overkill for v1; if it
-    //    becomes an issue we can detect with `fs.statSync(d1).dev` vs
-    //    `fs.statSync(d2).dev`.
+    //    which is near-atomic. Copied when it cannot be renamed: the temp
+    //    folder is on another drive than `userData` (possible on Windows), or
+    //    a folder without a SKILL.md is in the way.
     await fsp.mkdir(skillsRoot, { recursive: true });
-    await fsp.rename(stagedSkillDir, targetDir);
+    const inTheWay = fs.existsSync(targetDir);
+    try {
+      await fsp.rename(stagedSkillDir, targetDir);
+    } catch {
+      try {
+        await fsp.cp(stagedSkillDir, targetDir, { recursive: true });
+      } catch (e) {
+        if (!inTheWay) await fsp.rm(targetDir, { recursive: true, force: true });
+        throw e;
+      }
+    }
   } catch (e) {
     // Classify the failure.
     if (e instanceof InstallPathError) {

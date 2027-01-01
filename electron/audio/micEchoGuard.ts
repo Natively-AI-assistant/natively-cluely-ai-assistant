@@ -21,14 +21,12 @@
  * of the same words (both transcribers usually show the interviewer first).
  */
 
-import { isCoveredByLive } from './sttGapRecovery';
+import { repeatsTheOtherSide } from './sttGapRecovery';
+
+export { MIC_ECHO_MIN_WORDS, MIC_ECHO_PAIR_SHARE } from './sttGapRecovery';
 
 /** How far back the interviewer's words are compared. */
 export const MIC_ECHO_WINDOW_MS = 8_000;
-/** Shorter mic finals are never called echo. */
-export const MIC_ECHO_MIN_WORDS = 3;
-/** Share of the mic final's word pairs the interviewer must have said. */
-export const MIC_ECHO_PAIR_SHARE = 0.7;
 
 export class MicEchoGuard {
     private finals: Array<{ text: string; at: number }> = [];
@@ -49,13 +47,10 @@ export class MicEchoGuard {
 
     /** Whether a mic final repeats what the interviewer just said. */
     isEcho(text: string, nowMs: number): boolean {
-        const t = (text ?? '').trim();
-        if (t.split(/\s+/).filter(Boolean).length < MIC_ECHO_MIN_WORDS) return false;
         this.prune(nowMs);
         const heard = this.finals.map((f) => f.text);
         if (this.interim && nowMs - this.interim.at <= MIC_ECHO_WINDOW_MS) heard.push(this.interim.text);
-        if (heard.length === 0) return false;
-        return isCoveredByLive(t, heard, MIC_ECHO_PAIR_SHARE);
+        return repeatsTheOtherSide((text ?? '').trim(), heard);
     }
 
     reset(): void {

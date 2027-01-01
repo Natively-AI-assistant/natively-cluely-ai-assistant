@@ -22,6 +22,7 @@ process.env.NATIVELY_PARSE_TIMEOUT_MS = '5';
 
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -32,7 +33,7 @@ const moduleUrl = pathToFileURL(path.resolve(
   __dirname,
   '../../../dist-electron/electron/services/SafeDocumentTextExtractor.js',
 )).href;
-const { extractSafeDocumentText } = await import(moduleUrl);
+const { parseDocumentHere, computeParseTimeoutMs } = await import(moduleUrl);
 
 const fixturePath = path.resolve(__dirname, '../../../test-fixtures/profiles/p01/resume.pdf');
 
@@ -51,7 +52,8 @@ test('a PDF parse timeout cancels the underlying parse and never emits an unhand
 
   try {
     await assert.rejects(
-      () => extractSafeDocumentText(fixturePath),
+      // The parser itself: extractSafeDocumentText runs it in a thread, out of these mocks' reach.
+      () => parseDocumentHere({ filePath: fixturePath, extension: '.pdf', binary: fs.readFileSync(fixturePath), timeoutMs: computeParseTimeoutMs(1) }),
       /PDF parse timed out after 5ms/,
     );
 

@@ -85,7 +85,7 @@ test('wiring: main names the stream before anything else of it; the overlay floo
   // Each call has the arm within the 12 lines before it.
   const lines = overlay.split('\n');
   const armed = lines.filter((l, n) => l.includes('await window.electronAPI.streamGeminiChat(')
-    && lines.slice(Math.max(0, n - 12), n).some((x) => x.includes('awaitingChatStreamStartRef.current = true;'))).length;
+    && lines.slice(Math.max(0, n - 12), n).some((x) => /awaitingChatStreamStartRef\.current = true;|claimDesktopChat\(\);/.test(x))).length;
   assert.equal(armed, sends, 'every streamGeminiChat call is armed');
 });
 

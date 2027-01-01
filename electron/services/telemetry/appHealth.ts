@@ -2,6 +2,10 @@
 // resourceCore.mjs say what they are and what stops a flood). One call per event,
 // with its name written out, so the catalogue test can read what is sent.
 
+import os from 'os';
+import { getDiagnosticState } from '../../diagnostics/diagnosticState';
+import { memoryNow } from '../../diagnostics/computer';
+import { createCpuLoad } from '../../diagnostics/computerCore.mjs';
 import { telemetryService } from './TelemetryService';
 import { createRendererErrorReporter, windowFromUrl } from './rendererErrorsCore.mjs';
 import { createResourceMonitor, type ResourceMonitor } from './resourceCore.mjs';
@@ -34,5 +38,14 @@ export function rendererErrorFromIpc(event: unknown, payload: unknown): void {
 
 /** The run's memory and CPU monitor, fed by the stability heartbeat (main.ts). */
 export function createResourceUsage(): ResourceMonitor {
-  return createResourceMonitor({ emit: send });
+  const cpuLoad = createCpuLoad(() => os.cpus());
+  return createResourceMonitor({
+    emit: send,
+    about: () => {
+      const s = getDiagnosticState();
+      return { models: s.models, model_ids: s.modelIds };
+    },
+    onHigh: () => ({ ...memoryNow() }),
+    computer: () => ({ cpuPct: cpuLoad(), freeGb: memoryNow().ram_free_gb }),
+  });
 }

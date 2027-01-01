@@ -44,6 +44,8 @@ interface MeetingChatOverlayProps {
     onClose: () => void;
     meetingContext: MeetingContext;
     initialQuery?: string;
+    /** Rises with every question sent: the same words sent again are a new question. */
+    querySeq?: number;
     onNewQuery: (query: string) => void;
 }
 
@@ -139,6 +141,7 @@ const MeetingChatOverlay: React.FC<MeetingChatOverlayProps> = ({
     onClose,
     meetingContext,
     initialQuery = '',
+    querySeq = 0,
     // onNewQuery
 }) => {
     const [messages, setMessages] = useState<Message[]>([]);
@@ -154,15 +157,24 @@ const MeetingChatOverlay: React.FC<MeetingChatOverlayProps> = ({
     const reduceMotion = useReducedMotion() ?? false;
     const chatWindowBg = isLightTheme ? '#f9f9f9' : '#111111';
 
+    // The question being answered. Closing the chat lets go of it: the stream buffer and the
+    // state are the next question's then. A closed one that went on emptied the buffer of the
+    // answer after it, which ended blank (2026-12-24).
+    const activeRef = useRef<{ letGo: () => void } | null>(null);
+    // Questions sent while an answer is being written wait for their turn. They were dropped,
+    // and the ask bar had already been emptied (2026-12-24).
+    const waitingRef = useRef<Array<() => void>>([]);
+
     // Submit initial query when overlay opens
     useEffect(() => {
         if (isOpen && initialQuery && messages.length === 0) {
             setChatState('opening');
-            setTimeout(() => {
+            const timer = setTimeout(() => {
                 submitQuestion(initialQuery);
             }, 100);
+            return () => clearTimeout(timer);
         }
-    }, [isOpen, initialQuery]);
+    }, [isOpen, initialQuery, querySeq]);
 
     // Listen for new queries from parent
     useEffect(() => {
@@ -170,7 +182,7 @@ const MeetingChatOverlay: React.FC<MeetingChatOverlayProps> = ({
             // This is a follow-up query
             submitQuestion(initialQuery);
         }
-    }, [initialQuery]);
+    }, [initialQuery, querySeq]);
 
     // Reset state when overlay closes
     useEffect(() => {
@@ -178,7 +190,12 @@ const MeetingChatOverlay: React.FC<MeetingChatOverlayProps> = ({
             setChatState('idle');
             setMessages([]);
             setErrorMessage(null);
+            return;
         }
+        return () => {
+            waitingRef.current = [];
+            activeRef.current?.letGo();
+        };
     }, [isOpen]);
 
     // ESC key handler
@@ -238,32 +255,18 @@ const MeetingChatOverlay: React.FC<MeetingChatOverlayProps> = ({
         return parts.join('\n');
     }, [meetingContext]);
 
-    // Submit question using RAG streaming
-    const submitQuestion = useCallback(async (question: string) => {
-        if (!question.trim() || chatState === 'waiting_for_llm' || chatState === 'streaming_response') return;
-
-        const userMessage: Message = {
-            id: genMessageId(),
-            role: 'user',
-            content: question
-        };
-        setMessages(prev => [...prev, userMessage]);
+    // Answer a question that is already in the chat, using RAG streaming
+    const answerQuestion = useCallback(async (question: string, questionId: string) => {
         setChatState('waiting_for_llm');
         setErrorMessage(null);
-
-        // Scroll to bottom when user sends message
-        setTimeout(() => {
-            messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-        }, 50);
 
         const assistantMessageId = genMessageId();
 
         // Track active listener cleanups so the finally block can always
         // remove them — even if the IPC done/error events never arrive.
         // Without this, a hung stream leaves `chatState` stuck at
-        // 'waiting_for_llm' / 'streaming_response' and the guard at the
-        // top of submitQuestion silently drops every subsequent message
-        // (no user-message push, no response).
+        // 'waiting_for_llm' / 'streaming_response' and every subsequent
+        // question waits for ever (no response).
         let activeCleanups: Array<() => void> = [];
         // Resolved by the stream's own done/error event. The ipc reply to the query can
         // reach the page before the last chunks and the done event (they travel apart),
@@ -273,17 +276,30 @@ const MeetingChatOverlay: React.FC<MeetingChatOverlayProps> = ({
         const settled = new Promise<void>((resolve) => { settle = resolve; });
         const awaitSettled = () => Promise.race([settled, new Promise<void>((r) => setTimeout(r, STREAM_SETTLE_MS))]);
 
+        // Main goes on writing unless it is told to stop, and its words would land in the next answer.
+        let stopMain: () => void = () => {};
+        const request = {
+            letGo: () => {
+                activeRef.current = null;
+                activeCleanups.forEach(fn => fn());
+                activeCleanups = [];
+                streamBuffer.reset();
+                stopMain();
+            }
+        };
+        activeRef.current = request;
+        const isActive = () => activeRef.current === request;
+
         try {
             // Add typing indicator delay (200ms) - makes the AI feel "thoughtful"
             await new Promise(resolve => setTimeout(resolve, 200));
+            if (!isActive()) return;
 
-            // Create assistant message placeholder
-            setMessages(prev => [...prev, {
-                id: assistantMessageId,
-                role: 'assistant',
-                content: '',
-                isStreaming: true
-            }]);
+            // Create assistant message placeholder, right under its question: others may wait below it
+            setMessages(prev => prev.flatMap((msg): Message[] => msg.id === questionId
+                ? [msg, { id: assistantMessageId, role: 'assistant', content: '', isStreaming: true }]
+                : [msg]
+            ));
 
             // Set up RAG streaming listeners (RAF-batched to avoid per-token re-renders)
             streamBuffer.reset();
@@ -344,8 +360,12 @@ const MeetingChatOverlay: React.FC<MeetingChatOverlayProps> = ({
 
             if (meetingId) {
                 // Use RAG-powered meeting query
+                stopMain = () => {
+                    window.electronAPI?.ragCancelQuery?.({ meetingId })?.catch(() => { /* best-effort */ });
+                };
                 const result = await window.electronAPI?.ragQueryMeeting(meetingId, question);
                 if (result?.success && !result?.fallback) await awaitSettled();
+                if (!isActive()) return;
 
                 // If RAG not available (or failed), fall back to context-window chat
                 if (result?.fallback) {
@@ -397,6 +417,7 @@ ${contextString}`;
                         oldTokenCleanup?.();
                         oldDoneCleanup?.();
                         oldErrorCleanup?.();
+                        settle();
                     });
 
                     const oldErrorCleanup = window.electronAPI?.onGeminiStreamError((error: string, meta?: { streamId?: number | null; source?: string }) => {
@@ -410,18 +431,21 @@ ${contextString}`;
                         oldTokenCleanup?.();
                         oldDoneCleanup?.();
                         oldErrorCleanup?.();
+                        settle();
                     });
 
                     if (oldTokenCleanup) activeCleanups.push(oldTokenCleanup);
                     if (oldDoneCleanup) activeCleanups.push(oldDoneCleanup);
                     if (oldErrorCleanup) activeCleanups.push(oldErrorCleanup);
 
+                    stopMain = () => { window.electronAPI?.cancelChatStream?.(); };
                     await window.electronAPI?.streamGeminiChat(
                         question,
                         undefined,
                         systemPrompt,
                         { skipSystemPrompt: true }
                     );
+                    await awaitSettled();
                 }
             } else {
                 // No meeting ID, standard fallback
@@ -485,6 +509,7 @@ ${contextString}`;
                 if (oldDoneCleanup) activeCleanups.push(oldDoneCleanup);
                 if (oldErrorCleanup) activeCleanups.push(oldErrorCleanup);
 
+                stopMain = () => { window.electronAPI?.cancelChatStream?.(); };
                 await window.electronAPI?.streamGeminiChat(
                     question,
                     undefined,
@@ -495,32 +520,58 @@ ${contextString}`;
             }
 
         } catch (error) {
+            if (!isActive()) return;
             console.error('[MeetingChat] Error:', error);
             setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
             setErrorMessage("Something went wrong. Please try again.");
             setChatState('error');
         } finally {
-            // Text that streamed in but never got its done event: keep it, never drop it.
-            const pending = streamBuffer.getBufferedContent();
-            if (pending) {
-                setMessages(prev => prev.map(msg =>
-                    msg.id === assistantMessageId && msg.isStreaming
-                        ? { ...msg, content: pending, isStreaming: false }
-                        : msg
-                ));
+            if (isActive()) {
+                // Text that streamed in but never got its done event: keep it, never drop it.
+                const pending = streamBuffer.getBufferedContent();
+                if (pending) {
+                    setMessages(prev => prev.map(msg =>
+                        msg.id === assistantMessageId && msg.isStreaming
+                            ? { ...msg, content: pending, isStreaming: false }
+                            : msg
+                    ));
+                }
+                // Always remove listeners and reset chatState — even if the
+                // IPC done/error callbacks never fired. Without this, a single
+                // hung stream leaves chatState stuck and every subsequent
+                // question waits for ever (no response).
+                activeCleanups.forEach(fn => fn());
+                activeCleanups = [];
+                // Preserve an explicit 'error' state if one was set; otherwise
+                // fall back to 'idle' so the next submit can proceed.
+                setChatState(prev => (prev === 'error' ? prev : 'idle'));
+                streamBuffer.reset();
+                activeRef.current = null;
+                waitingRef.current.shift()?.();
             }
-            // Always remove listeners and reset chatState — even if the
-            // IPC done/error callbacks never fired. Without this, a single
-            // hung stream leaves chatState stuck and silently drops every
-            // subsequent submitQuestion (no user-message push, no response).
-            activeCleanups.forEach(fn => fn());
-            activeCleanups = [];
-            // Preserve an explicit 'error' state if one was set; otherwise
-            // fall back to 'idle' so the next submit can proceed.
-            setChatState(prev => (prev === 'error' ? prev : 'idle'));
-            streamBuffer.reset();
         }
-    }, [chatState, buildContextString, meetingContext]);
+    }, [buildContextString, meetingContext]);
+
+    // Show the question, and answer it now or when its turn comes
+    const submitQuestion = useCallback((question: string) => {
+        if (!question.trim()) return;
+
+        const userMessage: Message = {
+            id: genMessageId(),
+            role: 'user',
+            content: question
+        };
+        setMessages(prev => [...prev, userMessage]);
+
+        // Scroll to bottom when user sends message
+        setTimeout(() => {
+            messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }, 50);
+
+        const answer = () => { void answerQuestion(question, userMessage.id); };
+        if (activeRef.current) waitingRef.current.push(answer);
+        else answer();
+    }, [answerQuestion]);
 
     return (
         <AnimatePresence>

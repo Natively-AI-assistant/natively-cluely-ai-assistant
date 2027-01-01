@@ -1,5 +1,6 @@
 export const WINDOWS_EXCEPTIONS: Readonly<Record<number, string>>;
 export const MACH_EXCEPTIONS: Readonly<Record<number, string>>;
+export const DUMP_WITHOUT_CRASH: string;
 export const ANNOTATION_ALLOW: Readonly<Record<string, RegExp>>;
 
 export interface MinidumpSummary {

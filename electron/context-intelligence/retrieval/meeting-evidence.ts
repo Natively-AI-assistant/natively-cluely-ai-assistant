@@ -44,7 +44,7 @@
 import type { SourceType } from '../contracts/types';
 import type { RetrievalPort } from '../orchestration/orchestrator';
 import { createMeetingRetrievalPort, type MeetingRetrieverLike } from './meeting-retrieval-port';
-import { createLiveTranscriptRetrievalPort, type LiveTranscriptSegment } from './live-transcript-port';
+import { createLiveTranscriptRetrievalPort, speechWords, type LiveTranscriptSegment } from './live-transcript-port';
 
 /** The slice of RAGManager this resolver uses. Structural — no legacy import. */
 export interface MeetingRagLike {
@@ -139,9 +139,7 @@ const RRF_K = 60;
 /** A semantic chunk this share of whose words is already in a chosen keyword window adds nothing new. */
 export const MEETING_OVERLAP_CONTAINMENT = 0.7;
 
-const wordsOf = (text: string): Set<string> => new Set(
-  text.toLowerCase().replace(/^[^:\n]{1,40}:\s*/gm, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter((w) => w.length > 2),
-);
+const wordsOf = (text: string): Set<string> => new Set(speechWords(text.replace(/^[^:\n]{1,40}:\s*/gm, ' ')));
 
 /**
  * One ranked list of meeting evidence from the semantic (JIT) and keyword

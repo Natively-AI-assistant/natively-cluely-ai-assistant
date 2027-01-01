@@ -137,9 +137,10 @@ test('meeting end and dictation end ask for the last words, and the meeting-end 
   const { readFileSync } = await import('node:fs');
   const main = readFileSync(path.resolve(__dirname, '../../main.ts'), 'utf8');
   assert.match(main, /for \(const s of \[this\.googleSTT, this\.googleSTT_User\]\) if \(s instanceof NativelyProSTT\) s\.finish\(\);/);
-  assert.match(main, /filter\(\(s\): s is RestSTT \| NativelyProSTT => s instanceof RestSTT \|\| s instanceof NativelyProSTT\)/);
+  // OpenAI's uploads too since 2026-12-24 (RestSttFailedUpload2026_12_24.test.mjs).
+  assert.match(main, /filter\(\(s\): s is RestSTT \| OpenAIStreamingSTT \| NativelyProSTT => s instanceof RestSTT \|\| s instanceof OpenAIStreamingSTT \|\| s instanceof NativelyProSTT\)/);
   // the wait still runs AFTER finish was sent and BEFORE the sockets are stopped
-  const iFinish = main.indexOf('s.finish();'), iWait = main.indexOf('s instanceof RestSTT || s instanceof NativelyProSTT'), iStop = main.indexOf('// 2. Tear down STT sockets now that finals have arrived.');
+  const iFinish = main.indexOf('s.finish();'), iWait = main.indexOf('s instanceof RestSTT || s instanceof OpenAIStreamingSTT || s instanceof NativelyProSTT'), iStop = main.indexOf('// 2. Tear down STT sockets now that finals have arrived.');
   assert.ok(iFinish > 0 && iFinish < iWait && iWait < iStop);
   const dictation = readFileSync(path.resolve(__dirname, '../../services/dictation/dictationSession.ts'), 'utf8');
   assert.match(dictation, /\(stt as \{ finish\?: \(\) => unknown \}\)\.finish\?\.\(\)/);
