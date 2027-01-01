@@ -82,6 +82,7 @@ function makeFakeCropperWindow(bounds) {
     hide: () => {},
     focus: () => {},
     showInactive: () => {},
+    isFocusable: () => true,
     setFocusable: () => {},
     setVisibleOnAllWorkspaces: () => {},
     setAlwaysOnTop: () => {},

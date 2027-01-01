@@ -33,6 +33,7 @@ class FakeWindow extends EventEmitter {
     super();
     this.calls = [];
     this.visible = false;
+    this.focusable = true;
     this.bounds = { x: options.x ?? 0, y: options.y ?? 0, width: options.width ?? 100, height: options.height ?? 100 };
     this.webContents = Object.assign(new EventEmitter(), { isDestroyed: () => false, isCrashed: () => false, send() {} });
     created.push(this);
@@ -43,7 +44,8 @@ class FakeWindow extends EventEmitter {
   getBounds() { return { ...this.bounds }; }
   setBounds(b) { this.bounds = { ...b }; }
   loadURL() { return Promise.resolve(); }
-  setFocusable(v) { this.calls.push(`setFocusable(${v})`); }
+  isFocusable() { return this.focusable; }
+  setFocusable(v) { this.focusable = v; this.calls.push(`setFocusable(${v})`); }
   focus() { this.calls.push('focus'); }
   show() { this.visible = true; this.calls.push('show'); }
   showInactive() { this.visible = true; this.calls.push('showInactive'); }
@@ -95,8 +97,7 @@ function loadHelper(file, platform) {
 }
 
 /** Opens the picker on `platform` and hands over its window; always cleaned up. */
-async function withPicker(platform, run, { escapeFree = true } = {}) {
-  escapeIsFree = escapeFree;
+async function withPicker(platform, run) {
   shortcuts.clear();
   const { CropperWindowHelper } = loadHelper('CropperWindowHelper.js', platform);
   const helper = new CropperWindowHelper();
@@ -105,7 +106,7 @@ async function withPicker(platform, run, { escapeFree = true } = {}) {
     const win = created.at(-1);
     win.emit('ready-to-show');
     ipc.emit('cropper-ready', { sender: helper.getCropperWindow().webContents });
-    await run({ win, picked });
+    await run({ win, picked, helper });
   } finally {
     helper.dispose();
     escapeIsFree = true;
@@ -136,13 +137,19 @@ test('darwin: a click into the picker does not give it the focus either', async 
 });
 
 test('darwin: another app holds Escape: the picker takes the focus, so that it can be cancelled', async () => {
-  await withPicker('darwin', async ({ win, picked }) => {
-    assert.equal(shortcuts.has('Escape'), false);
-    const order = ['setFocusable(true)', 'show', 'focus'].map((c) => win.calls.indexOf(c));
-    assert.ok(order[0] !== -1 && order[0] < order[1] && order[1] < order[2], win.calls.join(','));
+  await withPicker('darwin', async ({ win, picked, helper }) => {
+    // The first one opened without the focus and left the window not focusable.
     ipc.emit('cropper-cancelled', {});
     assert.equal(await picked, null);
-  }, { escapeFree: false });
+    assert.equal(win.focusable, false);
+    win.calls.length = 0;
+    escapeIsFree = false;
+    const next = helper.showCropper(5000);
+    assert.equal(shortcuts.has('Escape'), false);
+    assert.deepEqual(win.calls.filter((c) => c !== 'hide'), ['setFocusable(true)', 'show', 'focus']);
+    ipc.emit('cropper-cancelled', {});
+    assert.equal(await next, null);
+  });
 });
 
 test('linux: the picker opens as before, with the focus and without a global Escape', async () => {
@@ -165,7 +172,7 @@ function overlayFixture({ visible = true, focused = false, focusable = true, des
       isVisible: () => visible,
       isFocused: () => focused,
       isFocusable: () => focusable,
-      setFocusable: (v) => log.push(`focusable=${v}`),
+      setFocusable: (v) => { focusable = v; log.push(`focusable=${v}`); },
     },
   };
 }
@@ -206,8 +213,9 @@ for (const platform of ['darwin', 'win32']) {
       isDestroyed: () => false,
       isVisible() { return this.visible; },
       isFocused: () => false,
-      isFocusable: () => true,
-      setFocusable: (v) => log.push(`${name} focusable=${v}`),
+      focusable: true,
+      isFocusable() { return this.focusable; },
+      setFocusable(v) { this.focusable = v; log.push(`${name} focusable=${v}`); },
       setOpacity() {},
       hide() { this.visible = false; log.push(`${name} hide`); },
     });

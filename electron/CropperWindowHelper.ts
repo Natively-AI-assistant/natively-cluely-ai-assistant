@@ -1,7 +1,7 @@
 import { BrowserWindow, screen, app, ipcMain, IpcMainEvent, globalShortcut } from "electron"
 import path from "node:path"
 import { setVisibleOnAllWorkspacesKeepingDock } from "./utils/macDockPolicy"
-import { attachNoActivate } from "./utils/windowsFocusPolicy"
+import { attachNoActivate, restoreFocusableOffTaskbar } from "./utils/windowsFocusPolicy"
 import { allowRespawn, onRendererGone } from "./utils/rendererLiveness"
 import { WindowReadiness } from "./utils/windowReadiness"
 import { DEV_SERVER_URL } from './devServerUrl';
@@ -837,7 +837,7 @@ export class CropperWindowHelper {
         } else {
             // Linux, and a Mac where another app holds Escape: the page hears it itself.
             this.cropperWindow.setContentProtection(this.isUndetectable);
-            if (process.platform === 'darwin') this.cropperWindow.setFocusable(true);
+            if (process.platform === 'darwin') restoreFocusableOffTaskbar(this.cropperWindow, process.platform);
             this.cropperWindow.show();
             this.cropperWindow.focus();
         }

@@ -1,10 +1,10 @@
+import { restoreFocusableOffTaskbar, type FocusableTaskbarWindowLike } from './windowsFocusPolicy';
+
 /** Structural subset of BrowserWindow for hideWithoutKeyHandover. */
-export interface KeyWindowLike {
+export interface KeyWindowLike extends FocusableTaskbarWindowLike {
   isDestroyed(): boolean;
   isVisible(): boolean;
   isFocused(): boolean;
-  isFocusable(): boolean;
-  setFocusable(focusable: boolean): void;
 }
 
 /**
@@ -33,6 +33,6 @@ export function hideWithoutKeyHandover(
   try {
     hide();
   } finally {
-    if (!overlay.isDestroyed()) overlay.setFocusable(true);
+    if (!overlay.isDestroyed()) restoreFocusableOffTaskbar(overlay, platform);
   }
 }
