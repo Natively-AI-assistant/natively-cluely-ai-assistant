@@ -5991,6 +5991,10 @@ export class AppState {
     // B11: timeout extended from 8000 → 12000ms to mirror the system-audio
     // watchdog. cpal cold-start on USB hot-replug or Bluetooth HFP transition
     // can take 5-9s on contended hardware.
+    //
+    // Counted from when the microphone is open: start() returns before that, and
+    // one that does not open is told by its own error. Counted from start(), a
+    // slow one got both notices, 3 s apart (issue #886).
     const STUCK_WATCHDOG_MS = 12000;
     let stuckTimer: NodeJS.Timeout | null = null;
     const armStuckWatchdog = () => {
@@ -6012,11 +6016,17 @@ export class AppState {
     };
     // Mirror wireSystemCapture: expose a synchronous disarm closure so the mic
     // stuck watchdog can be cancelled BEFORE stop()/destroy() during teardown.
+    let opening = 0;
     const disarmStuckWatchdog = () => {
+      opening++;
       if (stuckTimer) { clearTimeout(stuckTimer); stuckTimer = null; }
     };
+    const armStuckWatchdogOnceOpen = () => {
+      const mine = ++opening;
+      capture.whenOpen().then(() => { if (mine === opening) armStuckWatchdog(); }, () => { /* 'error' told it */ });
+    };
     (capture as any).__disarmStuckWatchdog = disarmStuckWatchdog;
-    capture.on('start', armStuckWatchdog);
+    capture.on('start', armStuckWatchdogOnceOpen);
     capture.on('stop', disarmStuckWatchdog);
     // Inter-chunk gap tracking — see wireSystemCapture for rationale.
     let lastChunkAt = 0;
