@@ -39,6 +39,10 @@
 //                              cohere-transcribe-2.0 and -nano), plus 'auto':
 //                              the model detects the language itself. One
 //                              language token, no regional variant.
+//   TinyASR (each pack)      — the pack's own languages (./tinyasr/packs.ts),
+//                              plus 'auto': detected among those languages by
+//                              the project's language identifier. No regional
+//                              variant.
 //
 // Consumed by:
 //   - whisperWorker.ts       — English-only guard + language-tag resolution
@@ -55,6 +59,7 @@ import { MODEL_CATALOG } from './modelManager';
 import { RECOGNITION_LANGUAGES, ENGLISH_VARIANTS, PARAKEET_ONLY_LANGUAGE_KEYS } from '../../config/languages';
 import { resolveNemotronLangId } from './nemotron/languageTable';
 import { COHERE_TRANSCRIBE_SUPPORTED_ISO639 } from './cohere/languages';
+import { tinyAsrPack } from './tinyasr/packs';
 
 export interface LocalModelLanguageSupport {
   /**
@@ -227,11 +232,13 @@ export function isCohereTranscribeModel(modelId: string): boolean {
  *    ar-SA → ar-AR alias), plus 'auto', sent as the model's own Auto prompt
  *    (NEMOTRON_AUTO_LANG_ID).
  *  - Parakeet TDT v3: the 25 European languages in its training vocabulary +
- *    auto. The only model offered PARAKEET_ONLY_LANGUAGE_KEYS. (v2 is
+ *    auto. Offered PARAKEET_ONLY_LANGUAGE_KEYS, as the TinyASR packs with
+ *    those languages are. (v2 is
  *    English-only and takes the last branch.)
  *  - Cohere Transcribe 2 and Nano: the 14 languages they were trained on +
  *    auto. Every regional variant of a language (the five English ones) maps
  *    to its one language token, so the accent select stays off.
+ *  - TinyASR: the languages of the one pack + auto.
  *  - Multilingual Whisper family: everything except PARAKEET_ONLY_LANGUAGE_KEYS,
  *    including 'auto'.
  *  - English-only models: the English variants only, language locked.
@@ -259,6 +266,13 @@ export function getLocalModelLanguageSupport(modelId: string): LocalModelLanguag
   if (isCohereTranscribeModel(modelId)) {
     const allowed = Object.entries(RECOGNITION_LANGUAGES)
       .filter(([key, lang]) => key === 'auto' || COHERE_TRANSCRIBE_SUPPORTED_ISO639.has(lang.iso639))
+      .map(([key]) => key);
+    return { languageSelectable: true, accentSelectable: false, allowedLanguageKeys: allowed };
+  }
+  const pack = tinyAsrPack(modelId);
+  if (pack) {
+    const allowed = Object.entries(RECOGNITION_LANGUAGES)
+      .filter(([key, lang]) => key === 'auto' || pack.languages.includes(lang.iso639))
       .map(([key]) => key);
     return { languageSelectable: true, accentSelectable: false, allowedLanguageKeys: allowed };
   }

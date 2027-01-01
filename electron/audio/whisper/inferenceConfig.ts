@@ -153,7 +153,7 @@ export function buildWorkerInitMessage(
     // the transformers.js pipeline() path. Best-effort like the lookups above —
     // a failure here must never prevent the worker from starting; it just
     // means the worker falls back to the default pipeline() path.
-    let sessionLayout: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe' | undefined;
+    let sessionLayout: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe' | 'tinyasr' | undefined;
     try {
         const { MODEL_CATALOG } = require('./modelManager');
         sessionLayout = MODEL_CATALOG.find((m: any) => m.id === modelId)?.sessionLayout;
@@ -196,7 +196,10 @@ export function buildWorkerInitMessage(
                 ? resolveParakeetExecutionProviders(executionProviders)
                 : sessionLayout === 'cohere-transcribe'
                     ? resolveCohereExecutionProviders(executionProviders)
-                    : executionProviders,
+                    // TinyASR has no ONNX session; it runs on the CPU in the native module.
+                    : sessionLayout === 'tinyasr'
+                        ? ['cpu']
+                        : executionProviders,
         dtype,
         expectedBytes,
         useExternalDataFormat,
@@ -211,7 +214,7 @@ export function buildWorkerInitMessage(
  */
 export function isWhisperEncoderModel(
     modelId: string,
-    sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe',
+    sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe' | 'tinyasr',
 ): boolean {
     if (sessionLayout && sessionLayout !== 'encoder-decoder') return false;
     return /(^|\/)(distil-)?whisper[-/]/i.test(modelId);

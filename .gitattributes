@@ -26,3 +26,6 @@
 *.ttf binary
 *.eot binary
 *.node binary
+
+# Third-party source kept as it is upstream
+native-module/vendor/** linguist-vendored

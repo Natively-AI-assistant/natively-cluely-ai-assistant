@@ -406,6 +406,67 @@ async function runCohereTranscribe(msg: any): Promise<void> {
   }
 }
 
+// ── TinyASR (tinyasr/tinyAsrEngine.ts) ─────────────────────────────────
+// One pack per worker, shared by its channels (tinyasr/sharedWorker.ts).
+let tinyAsrEngine: import('./tinyasr/tinyAsrEngine').TinyAsrEngine | null = null;
+let tinyAsrInitChain: Promise<void> = Promise.resolve();
+const TINYASR_DEFAULT_CHANNEL = 'default';
+
+async function initTinyAsr(msg: any): Promise<void> {
+  try {
+    const modelId = String(msg.modelId);
+    if (tinyAsrEngine && loadedModelId !== modelId) {
+      // The registry keeps one worker per model id, so this is a caller bug.
+      throw new Error(`this worker already holds ${loadedModelId} and cannot also load ${modelId}`);
+    }
+    if (!tinyAsrEngine) {
+      const { TinyAsrEngine } = require('./tinyasr/tinyAsrEngine');
+      const { tinyAsrModelDir } = require('./tinyasr/packs');
+      const { installTinyAsrFiles } = require('./tinyasr/install');
+      const modelDir = tinyAsrModelDir(String(msg.cacheDir), modelId);
+      await installTinyAsrFiles(modelDir, modelId, (pct: number) => {
+        parentPort!.postMessage({ type: 'progress', modelId, progress: pct, channelId: msg.channelId });
+      });
+      console.log(`[WhisperWorker] Loading ${modelId} | native cpu | threads=1`);
+      tinyAsrEngine = TinyAsrEngine.create(modelDir, modelId);
+      loadedModelId = modelId;
+    }
+    parentPort!.postMessage({ type: 'ready', channelId: msg.channelId });
+  } catch (e: any) {
+    parentPort!.postMessage({ type: 'error', channelId: msg.channelId, message: `Failed to load model: ${e?.message ?? String(e)}` });
+  }
+}
+
+async function runTinyAsrTranscribe(msg: any): Promise<void> {
+  try {
+    const engine = tinyAsrEngine!;
+    const { resolveTinyAsrLanguage } = require('./tinyasr/packs');
+    const channel = msg.channelId || TINYASR_DEFAULT_CHANNEL;
+    // A language outside the pack resolves to undefined. The host has already
+    // reported it and gone to auto (LocalWhisperSTT.resolveAndApplyTinyAsrLanguage).
+    const language = resolveTinyAsrLanguage(loadedModelId, msg.language) ?? null;
+    const before = engine.autoLanguage(channel);
+    const startedAt = performance.now();
+    // Evening out the volume looks at the whole segment, and would change the
+    // sound a streaming pass has already read as the speech gets louder. TinyASR
+    // does not need it: at a 30th of full volume it gets as many words right.
+    const asItIs = !!msg.streaming && engine.streams;
+    const res = engine.transcribe(asItIs ? msg.audio : normalizeGain(msg.audio), language, { partial: !!msg.streaming, channel, from: msg.from });
+    // The pass alone, without its wait in the queue: the host spaces its interim
+    // passes by it (LocalWhisperSTT.interimPauseMs).
+    const passMs = performance.now() - startedAt;
+    const after = engine.autoLanguage(channel);
+    if (after && after !== before) console.log(`[WhisperWorker] Auto Detect: ${after} (was ${before ?? 'none'}, ${loadedModelId})`);
+    parentPort!.postMessage({ type: msg.streaming ? 'partial' : 'result', taskId: msg.taskId, channelId: msg.channelId, text: res.text, passMs, heard: res.heard });
+  } catch (e: any) {
+    parentPort!.postMessage({ type: 'error', taskId: msg.taskId, channelId: msg.channelId, message: e?.message ?? String(e) });
+  }
+  // The pass held this thread, so what the host sent meanwhile is still unread.
+  // Read it before the queue picks the next task: otherwise it only ever knows
+  // of one, and runs every outdated interim pass ahead of the finals.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
 parentPort.on('message', async (msg: any) => {
   if (msg.type === 'shutdown') {
     // Cooperative stop — see electron/utils/onnxWorkerShutdown.ts. The host
@@ -467,6 +528,11 @@ parentPort.on('message', async (msg: any) => {
       cohereInitChain = cohereInitChain.then(() => initCohere(msg)).catch((chainErr) => {
         console.error('[WhisperWorker] cohere init chain error (should be unreachable):', chainErr);
       });
+      return;
+    }
+    if (msg.sessionLayout === 'tinyasr') {
+      // One at a time: a second channel joins the model the first one loads.
+      tinyAsrInitChain = tinyAsrInitChain.then(() => initTinyAsr(msg));
       return;
     }
     // Validate required fields BEFORE entering the try/catch so the error
@@ -664,6 +730,7 @@ parentPort.on('message', async (msg: any) => {
       // Cohere Transcribe sharing a worker: the same. The sessions stay for
       // the other channel; a pass of this channel already running finishes.
       cohereChannels.delete(msg.channelId);
+      tinyAsrEngine?.forgetChannel(msg.channelId);
     }
     return;
   } else if (msg.type === 'setPrompt') {
@@ -801,6 +868,10 @@ parentPort.on('message', async (msg: any) => {
       cohereQueue.push(msg);
       return;
     }
+    if (tinyAsrEngine) {
+      tinyAsrQueue.push(msg);
+      return;
+    }
     if (!pipe) {
       parentPort!.postMessage({ type: 'error', message: 'Model not loaded' });
       return;
@@ -826,6 +897,14 @@ const cohereQueue = createWhisperTaskQueue<any>({
   skip: (msg) => parentPort!.postMessage({ type: 'partial', taskId: msg.taskId, channelId: msg.channelId, text: '', skipped: true }),
   // To the channel whose sentence waited. Without the channel id both
   // channels of a shared worker would each report one late sentence.
+  behind: (waitedMs, msg) => parentPort!.postMessage({ type: 'behind', waitedMs, channelId: msg.channelId }),
+});
+
+// TinyASR: the same queue for both channels of its worker, as for Cohere above.
+const tinyAsrQueue = createWhisperTaskQueue<any>({
+  run: runTinyAsrTranscribe,
+  channelOf: (msg) => msg.channelId || TINYASR_DEFAULT_CHANNEL,
+  skip: (msg) => parentPort!.postMessage({ type: 'partial', taskId: msg.taskId, channelId: msg.channelId, text: '', skipped: true }),
   behind: (waitedMs, msg) => parentPort!.postMessage({ type: 'behind', waitedMs, channelId: msg.channelId }),
 });
 

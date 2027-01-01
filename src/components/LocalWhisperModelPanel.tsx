@@ -202,9 +202,11 @@ function formatSize(mb: number): string {
 /**
  * Ordered family rules, first match wins. Matched on the display name because
  * that is the only grouping signal ModelInfo carries — there is no `family`
- * field. The final rule is a catch-all, so an unrecognised model is grouped
- * rather than dropped: "Tiny English", "Base Multilingual" and friends are all
- * Whisper checkpoints that do not say "Whisper" in their names.
+ * field. Whisper's rule takes everything but the family after it, so an
+ * unrecognised model is grouped rather than dropped: "Tiny English", "Base
+ * Multilingual" and friends are all Whisper checkpoints that do not say
+ * "Whisper" in their names. TinyASR comes last because it has a row for every
+ * language pack, which would push the other families out of sight.
  */
 const FAMILY_RULES: Array<{ id: string; label: string; note: string; test: (name: string) => boolean }> = [
     { id: 'moonshine', label: 'Moonshine', note: 'Smallest and quickest to start', test: (n) => /^moonshine/i.test(n) },
@@ -212,11 +214,12 @@ const FAMILY_RULES: Array<{ id: string; label: string; note: string; test: (name
     { id: 'cohere', label: 'Cohere Transcribe', note: '14 languages with auto detect. Nano is the faster of the two', test: (n) => /^cohere/i.test(n) },
     { id: 'nemotron', label: 'Nemotron', note: 'NVIDIA FastConformer-RNNT, real streaming, multilingual', test: (n) => /^nemotron/i.test(n) },
     { id: 'distil', label: 'Distil-Whisper', note: 'Compressed Whisper, near-equal accuracy', test: (n) => /^distil/i.test(n) },
-    { id: 'whisper', label: 'Whisper', note: 'Original OpenAI checkpoints', test: () => true },
+    { id: 'whisper', label: 'Whisper', note: 'Original OpenAI checkpoints', test: (n) => !/^tinyasr/i.test(n) },
+    { id: 'tinyasr', label: 'TinyASR', note: "Telegram's small models, one per group of languages", test: (n) => /^tinyasr/i.test(n) },
 ];
 
 function familyOf(model: ModelInfo): string {
-    return (FAMILY_RULES.find((r) => r.test(model.name)) ?? FAMILY_RULES[FAMILY_RULES.length - 1]).id;
+    return FAMILY_RULES.find((r) => r.test(model.name))?.id ?? 'whisper';
 }
 
 interface LocalWhisperModelPanelProps {
@@ -569,7 +572,7 @@ export function LocalWhisperModelPanel({ onModelConfigChanged }: LocalWhisperMod
     /* The sharing row is for the one case it changes anything: both channels on
      * the same Cohere Transcribe model. Two different models are two loaded
      * models either way, and no other family has the choice (Whisper, Parakeet
-     * and Moonshine load one copy per channel; Nemotron always shares). */
+     * and Moonshine load one copy per channel; Nemotron and TinyASR always share). */
     const micModelInUse = config.enabled ? config.micModelId : config.globalModelId;
     const systemModelInUse = config.enabled ? config.systemModelId : config.globalModelId;
     const showCohereShared = micModelInUse !== '' && micModelInUse === systemModelInUse

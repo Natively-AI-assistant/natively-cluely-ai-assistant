@@ -59,7 +59,7 @@ describe('local models', () => {
     for (const [key, [label]] of Object.entries(NEW)) {
       assert.equal(M.resolveWhisperLanguage(key), label.toLowerCase(), key);
     }
-    const whisper = MODEL_CATALOG.find((m) => m.multilingual && !/parakeet|nemotron|cohere/i.test(m.id));
+    const whisper = MODEL_CATALOG.find((m) => m.multilingual && !/parakeet|nemotron|cohere|tinyasr/i.test(m.id));
     assert.ok(whisper, 'catalog has a multilingual Whisper model');
     const allowed = M.getLocalModelLanguageSupport(whisper.id).allowedLanguageKeys;
     for (const key of Object.keys(NEW)) assert.ok(allowed.includes(key), `${whisper.id} offers ${key}`);

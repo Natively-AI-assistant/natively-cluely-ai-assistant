@@ -66,6 +66,9 @@ pub mod screen_grab;
 // by side; read on a worker thread.
 pub mod call_tree;
 
+// TinyASR local speech recognition: the same code on macOS and Windows.
+pub mod tiny_asr;
+
 // Apple Calendar for Natively's calendar sources: EventKit's permission and the
 // events of every calendar the Calendar app shows, read on a worker thread.
 // macOS only; every other OS answers "unsupported" / null with the same exports.

@@ -1,3 +1,5 @@
+import type { TinyAsrModelId } from './tinyasr/packs';
+
 export type WhisperModelId =
   | 'Xenova/whisper-tiny'
   | 'Xenova/whisper-tiny.en'
@@ -40,7 +42,10 @@ export type WhisperModelId =
   // pinned 3.8.1 does not have: see electron/audio/whisper/cohere/ for the raw
   // onnxruntime-node engine that drives the encoder and merged decoder.
   | 'onnx-community/cohere-transcribe-2.0-nano-ONNX'
-  | 'onnx-community/cohere-transcribe-2.0-ONNX';
+  | 'onnx-community/cohere-transcribe-2.0-ONNX'
+  // TinyASR: Telegram's int4 Zipformer transducers, one ~30 MB pack per group of
+  // languages, run in the app's native module instead of ONNX Runtime. See tinyasr/packs.ts.
+  | TinyAsrModelId;
 
 export type WhisperModelStatus = 'available' | 'missing' | 'downloading' | 'error';
 
@@ -82,8 +87,10 @@ export interface WhisperModelInfo {
    * `'parakeet-tdt'` is NVIDIA FastConformer-TDT multilingual.
    * `'cohere-transcribe'` is Cohere Transcribe 2: also an encoder and a merged
    * decoder, but run by its own engine (cohere/), not transformers.js.
+   * `'tinyasr'` is a TinyASR language pack: no ONNX session, its own library
+   * in the app's native module (tinyasr/).
    */
-  sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe';
+  sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe' | 'tinyasr';
   /**
    * Set when this catalog entry is not yet functional and must not be
    * surfaced in any user-facing model picker. Everything else about the
@@ -155,9 +162,9 @@ export interface WorkerInitMessage {
   // See WhisperModelInfo.externalDataFormat for the full rationale.
   useExternalDataFormat?: boolean | Record<string, boolean>;
   // Routes the worker between the transformers.js pipeline() path (undefined /
-  // 'encoder-decoder' / 'single') and the raw-ONNX engines
-  // ('nemotron-rnnt', 'parakeet-tdt', 'cohere-transcribe'). See WhisperModelInfo.sessionLayout for the source of truth.
-  sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe';
+  // 'encoder-decoder' / 'single') and the engines of their own
+  // ('nemotron-rnnt', 'parakeet-tdt', 'cohere-transcribe', 'tinyasr'). See WhisperModelInfo.sessionLayout for the source of truth.
+  sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe' | 'tinyasr';
   // parakeet-tdt only: which engine runs it, decided on the main process by
   // parakeet/aneBackend.ts resolveParakeetBackend(). 'coreml-ane' (Apple
   // Silicon with the helper built) also carries the helper's path, which the
@@ -193,6 +200,8 @@ export interface WorkerTranscribeMessage {
   // fresh LocalWhisperSTT instance's sent-sample cursor always starts at 0,
   // so its first chunk always sets this true.
   nemotronReset?: boolean;
+  /** `audio` is the open segment from this sample on; the model answered that it has read the ones before (`heard`). */
+  from?: number;
   // Dual-channel Nemotron only — see WorkerInitMessage.channelId. Selects
   // which channel's NemotronEngine instance (and serialization chain) this
   // transcribe message belongs to. Absent/ignored for every other model.
@@ -251,7 +260,7 @@ export type WorkerInMessage =
 export interface WorkerReadyResponse { type: 'ready'; channelId?: string; }
 export interface WorkerResultResponse { type: 'result'; taskId: string; text: string; channelId?: string; }
 /** `skipped`: the worker dropped this partial for a newer one or a final (whisperTaskQueue.ts). */
-export interface WorkerPartialResponse { type: 'partial'; taskId: string; text: string; channelId?: string; skipped?: boolean; }
+export interface WorkerPartialResponse { type: 'partial'; taskId: string; text: string; channelId?: string; skipped?: boolean; /** What the pass itself took, for a model that spaces its interim passes by it. */ passMs?: number; /** How much of the open segment the model has read, in samples: the next pass may start there (TinyASR packs that stream). */ heard?: number; }
 export interface WorkerErrorResponse { type: 'error'; taskId?: string; message: string; channelId?: string; }
 export interface WorkerProgressResponse { type: 'progress'; modelId: string; progress: number; channelId?: string; }
 /** The oldest final waited `waitedMs` before it ran: the model is slower than speech here. */

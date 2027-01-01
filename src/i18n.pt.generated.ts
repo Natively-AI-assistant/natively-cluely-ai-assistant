@@ -1290,7 +1290,6 @@ export const PT_GENERATED: Record<string, string> = {
     "All language slots are in use. Remove one to download another — removing deletes the model, so it has to be downloaded again to use it.": "Todos os espaços de idioma estão em uso. Remova um para baixar outro — remover exclui o modelo, então ele precisará ser baixado de novo para ser usado.",
     "Apple allows a limited number of downloaded languages. Removing one deletes its model.": "A Apple permite um número limitado de idiomas baixados. Remover um exclui o modelo dele.",
     "isn't supported by the selected local model — pick one of the listed languages.": "não é compatível com o modelo local selecionado — escolha um dos idiomas listados.",
-    "is only available with the Parakeet TDT local model — pick one of the listed languages.": "só está disponível com o modelo local Parakeet TDT — escolha um dos idiomas listados.",
     "This model has no auto-detect mode — English is transcribed unless you pick a language.": "Este modelo não tem detecção automática — o inglês é transcrito, a menos que você escolha um idioma.",
     "This model doesn't distinguish accents or regions — only the language itself applies.": "Este modelo não distingue sotaques ou regiões — vale apenas o idioma em si.",
     "couldn't be opened — using": "não pôde ser aberto — usando",

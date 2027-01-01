@@ -271,24 +271,26 @@ const installedList = (models) => (models || []).slice().sort((a, b) => (b.sizeM
 
 /**
  * @param {{ provider: string, model?: string, language?: string, settings?: (name: string) => unknown, catalogueIds?: string[],
- *   sizes?: Record<string, number>, installed?: Array<{ id: string, sizeMb?: number }>, precision?: string, sharedByDefault?: readonly string[] }} input `sizes`: MB by catalogue id; `provider` as speechProviderToSend gives it;
- *   `sharedByDefault`: the models both channels share one copy of while nobody chose
+ *   sizes?: Record<string, number>, installed?: Array<{ id: string, sizeMb?: number }>, precision?: string, sharedByDefault?: readonly string[], sharedAlways?: readonly string[] }} input `sizes`: MB by catalogue id; `provider` as speechProviderToSend gives it;
+ *   `sharedByDefault`: the models both channels share one copy of while nobody chose; `sharedAlways`: those that share whatever was chosen
  */
-export function speechProps({ provider, model, language, settings = () => undefined, catalogueIds = [], sizes = {}, installed = [], precision, sharedByDefault = [] }) {
+export function speechProps({ provider, model, language, settings = () => undefined, catalogueIds = [], sizes = {}, installed = [], precision, sharedByDefault = [], sharedAlways = [] }) {
   const local = provider === 'local-whisper'
   const perChannel = settings('localWhisperPerChannelEnabled') === true
   const words = settings('userDictionary')
   const models = (perChannel ? ['localWhisperModelMic', 'localWhisperModelSystem'] : ['localWhisperModel']).map((s) => settings(s))
   const picked = models.map((id) => sizes[id]).filter(Number.isFinite)
   const chosen = settings('localCohereSharedWorker')
-  const oneCopy = new Set(models).size === 1 && sharedByDefault.includes(models[0])
+  const oneModel = new Set(models).size === 1
+  const oneCopy = oneModel && sharedByDefault.includes(models[0])
+  const always = oneModel && sharedAlways.includes(models[0])
   return compact({
     provider,
     model: local ? inCatalogue(settings('localWhisperModel'), catalogueIds) : modelWord(provider, model),
     model_mic: local && perChannel ? inCatalogue(settings('localWhisperModelMic'), catalogueIds) : undefined,
     model_system: local && perChannel ? inCatalogue(settings('localWhisperModelSystem'), catalogueIds) : undefined,
     per_channel: local ? perChannel : undefined,
-    shared_copy: local && typeof chosen === 'boolean' ? chosen : (local && oneCopy) || undefined,
+    shared_copy: local && always ? true : local && typeof chosen === 'boolean' ? chosen : (local && oneCopy) || undefined,
     size_mb: local && picked.length ? picked.reduce((a, b) => a + b, 0) : undefined,
     precision: local ? precision : undefined,
     language: languageWord(language),

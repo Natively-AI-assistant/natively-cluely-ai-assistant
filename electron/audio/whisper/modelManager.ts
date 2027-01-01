@@ -4,6 +4,7 @@ import fs from 'fs';
 import type { WhisperModelId, WhisperModelInfo } from './types';
 import { isCorruptModelFailure } from './loadFailure';
 import { COHERE_TRANSCRIBE_2_ID, COHERE_TRANSCRIBE_2_NANO_ID, isCohereModelCached } from './cohere/modelFiles';
+import { isTinyAsrModelCached, TINYASR_PACKS, tinyAsrSizeMb } from './tinyasr/packs';
 
 export const MODEL_CATALOG: WhisperModelInfo[] = [
   // ── Moonshine — streaming-native ASR. ~100× lower latency than Whisper Large v3.
@@ -107,6 +108,23 @@ export const MODEL_CATALOG: WhisperModelInfo[] = [
     streaming: true,
     sessionLayout: 'nemotron-rnnt',
   },
+
+  // ── TinyASR — Telegram's int4 Zipformer transducers, one ~30 MB pack per group
+  //     of languages, Apache-2.0. The smallest downloads here for anything but
+  //     English. Runs on one CPU thread in the app's native module, the same code
+  //     on every platform (tinyasr/tinyAsrEngine.ts). Nine packs stream their live
+  //     text; the others transcribe the open segment again for each interim line.
+  //     Which packs, which languages and where `accuracy` comes from: tinyasr/packs.ts.
+  ...TINYASR_PACKS.map((p): WhisperModelInfo => ({
+    id: p.id,
+    name: p.name,
+    sizeMb: tinyAsrSizeMb(p),
+    speed: 'very-fast',
+    accuracy: p.accuracy,
+    multilingual: p.languages.some((l) => l !== 'en'),
+    status: 'missing',
+    sessionLayout: 'tinyasr',
+  })),
 
   // ── Distil-Whisper — same architecture as Whisper, distilled to 1/2 layers,
   //     ~6× faster CPU/GPU at near-equivalent WER. English-only.
@@ -528,6 +546,7 @@ function isRepoCached(
   if (sessionLayout === 'nemotron-rnnt') return isNemotronModelCached(modelDir);
   if (sessionLayout === 'parakeet-tdt') return isParakeetModelCached(modelDir, modelId, repo);
   if (sessionLayout === 'cohere-transcribe') return isCohereModelCached(modelDir, modelId);
+  if (sessionLayout === 'tinyasr') return isTinyAsrModelCached(modelDir, modelId);
 
   if (!dtype) {
     try { return fs.readdirSync(modelDir).length > 0; } catch { return false; }
@@ -556,12 +575,12 @@ function isRepoCached(
  * repo, for the worker's resumable downloader: the encoder and the merged
  * decoder transformers.js loads, with their external-data companions. Empty
  * for models that download through their own engine (Nemotron, Parakeet,
- * Cohere Transcribe, which resumes its own large files: cohere/downloadFiles.ts).
+ * TinyASR, and Cohere Transcribe, which resumes its own large files: cohere/downloadFiles.ts).
  */
 export function getResumableDownloadFiles(modelId: string, dtype: string | Record<string, string>): string[] {
   const m = catalogEntry(modelId);
   const layout = m?.sessionLayout;
-  if (!m || layout === 'nemotron-rnnt' || layout === 'parakeet-tdt' || layout === 'cohere-transcribe' || layout === 'single') return [];
+  if (!m || layout === 'nemotron-rnnt' || layout === 'parakeet-tdt' || layout === 'cohere-transcribe' || layout === 'tinyasr' || layout === 'single') return [];
   return loadedOnnxFiles(dtype, m.externalDataFormat, layout).map(f => `onnx/${f}`);
 }
 

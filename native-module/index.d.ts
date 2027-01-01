@@ -126,6 +126,37 @@ export declare class SystemAudioCapture {
   stopInBackground(): Promise<void>
 }
 
+export declare class TinyAsrModel {
+  /**
+   * Loads a pack from its unpacked files. The file is read one tensor at a
+   * time, so it is never in memory as a whole beside the loaded model.
+   */
+  constructor(modelPath: string, vadPath: string)
+  /** Loads the language identifier, which only Auto Detect needs. */
+  loadLanguageId(path: string): void
+  /**
+   * The most likely of `candidates` in 16 kHz mono audio. Null when there is
+   * no speech in it, or before `loadLanguageId`.
+   */
+  detectLanguage(audio: Float32Array, candidates: Array<string>): TinyAsrLanguage | null
+  /**
+   * The words of 16 kHz mono audio, in one language of the pack. `beam` 1 is
+   * greedy, the cheapest.
+   */
+  transcribe(audio: Float32Array, language: string, beam: number): Array<TinyAsrWord>
+  /**
+   * The words so far of a channel's open segment, for live text. `audio` is
+   * the segment from sample `from` on, and no sample is read twice. From 0 it
+   * is the whole segment, and one that does not begin with what was read
+   * before is a new one. Null when there is nothing to go on from: the pass
+   * for this language has not read exactly `from` samples, or, from 0, the
+   * pack has no streaming pass worth using and `transcribe` is the way.
+   */
+  transcribeLive(channel: string, audio: Float32Array, from: number, language: string): Array<TinyAsrWord> | null
+  /** Forgets a channel's live segment: it is finished, or the channel stopped. */
+  endLive(channel: string): void
+}
+
 /**
  * napi input mirror of `AppChord`, passed from JS into `start()`. Defined here
  * (unconditionally compiled) so BOTH the macOS `keyboard_tap` and the Windows
@@ -608,4 +639,15 @@ export interface WindowInfo {
   /** Empty when unknown (macOS without Screen Recording permission). */
   title: string
   path?: string
+}
+
+export interface TinyAsrLanguage {
+  language: string
+  probability: number
+}
+
+export interface TinyAsrWord {
+  text: string
+  /** Written without a space before it (Chinese, Japanese, Thai). */
+  join: boolean
 }

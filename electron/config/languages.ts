@@ -162,9 +162,10 @@ export const RECOGNITION_LANGUAGES: Record<string, LanguageOption> = {
 };
 
 /**
- * Recognition languages offered ONLY while Parakeet TDT v3 is the active local
- * model. They exist for its 25-language set; no cloud provider, Apple Speech,
- * or other local model was verified for them, so every other picker hides them
+ * Recognition languages offered ONLY while a local model that lists them is
+ * active: Parakeet TDT v3, whose 25-language set they were added for, and the
+ * TinyASR packs trained on them (all but Maltese). No cloud provider, Apple
+ * Speech or other local model was verified for them, so every other picker hides them
  * (getLocalModelLanguageSupport, and isRecognitionLanguageOffered below).
  */
 export const PARAKEET_ONLY_LANGUAGE_KEYS: ReadonlySet<string> = new Set([

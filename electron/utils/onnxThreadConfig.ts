@@ -783,11 +783,14 @@ export function getMinFreeGBForOnnxSession(extraGB: number = 0): number {
 const MODEL_FLOOR_MARGIN_GB = 0.5;
 const MODEL_FLOOR_SIZE_FACTOR = 2;
 
-/** Available-memory floor (GB) for loading a model of `modelSizeMb`. Unknown size → the shared floor. */
-export function getMinFreeGBForModelSize(modelSizeMb: number | undefined | null): number {
+/**
+ * Available-memory floor (GB) for loading a model of `modelSizeMb`. Unknown size → the shared floor.
+ * `marginGB`: for a model whose whole process has been measured to need less than the usual margin.
+ */
+export function getMinFreeGBForModelSize(modelSizeMb: number | undefined | null, marginGB: number = MODEL_FLOOR_MARGIN_GB): number {
     const shared = readMinFreeGB();
     if (typeof modelSizeMb !== 'number' || !Number.isFinite(modelSizeMb) || modelSizeMb <= 0) return shared;
-    const needed = MODEL_FLOOR_MARGIN_GB + (modelSizeMb / 1024) * MODEL_FLOOR_SIZE_FACTOR;
+    const needed = marginGB + (modelSizeMb / 1024) * MODEL_FLOOR_SIZE_FACTOR;
     return Math.min(shared, Math.round(needed * 100) / 100);
 }
 
@@ -806,8 +809,8 @@ export interface ModelMemoryCheck {
  * report that exact figure instead of measuring again (the 1s cache can expire
  * between the check and the message). Fails OPEN on a measurement error.
  */
-export function checkMemoryForModelSize(modelSizeMb: number | undefined | null): ModelMemoryCheck {
-    return checkAvailableMemoryAgainst(getMinFreeGBForModelSize(modelSizeMb));
+export function checkMemoryForModelSize(modelSizeMb: number | undefined | null, marginGB?: number): ModelMemoryCheck {
+    return checkAvailableMemoryAgainst(getMinFreeGBForModelSize(modelSizeMb, marginGB));
 }
 
 function checkAvailableMemoryAgainst(floorGB: number): ModelMemoryCheck {

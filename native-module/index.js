@@ -580,6 +580,7 @@ module.exports.MicrophoneCapture = nativeBinding.MicrophoneCapture
 module.exports.StealthKeyboardTap = nativeBinding.StealthKeyboardTap
 module.exports.AppOutputMeter = nativeBinding.AppOutputMeter
 module.exports.SystemAudioCapture = nativeBinding.SystemAudioCapture
+module.exports.TinyAsrModel = nativeBinding.TinyAsrModel
 module.exports.applyStealthToWindow = nativeBinding.applyStealthToWindow
 module.exports.calendarAuthorizationStatus = nativeBinding.calendarAuthorizationStatus
 module.exports.deactivateDodoKey = nativeBinding.deactivateDodoKey

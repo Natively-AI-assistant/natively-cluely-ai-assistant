@@ -144,15 +144,19 @@ export class VadProcessor {
    * and OWNED by the caller — they may transfer / mutate it freely. (No
    * caching today; if a cache is reintroduced, callers must `.slice()`
    * before any postMessage transfer to avoid detaching the cached buffer.)
+   *
+   * `from`: only the samples from this one on, for a model that has read the
+   * ones before it. `durationMs` is still the whole segment's.
    */
-  peekOpenSegment(): { samples: Float32Array; durationMs: number } | null {
+  peekOpenSegment(from = 0): { samples: Float32Array; durationMs: number } | null {
     if (!this.inSpeech || this.speechBuffer.length === 0) return null;
     const totalLen = this.speechBuffer.reduce((acc, f) => acc + f.length, 0);
     if (totalLen === 0) return null;
-    const combined = new Float32Array(totalLen);
-    let pos = 0;
+    const combined = new Float32Array(Math.max(0, totalLen - from));
+    let pos = -from;
     for (const frame of this.speechBuffer) {
-      combined.set(frame, pos);
+      if (pos >= 0) combined.set(frame, pos);
+      else if (pos + frame.length > 0) combined.set(frame.subarray(-pos), 0);
       pos += frame.length;
     }
     return { samples: combined, durationMs: this.speechDurationMs };

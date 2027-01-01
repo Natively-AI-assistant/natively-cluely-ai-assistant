@@ -4566,7 +4566,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                 <div className="flex gap-2 items-center mt-2 px-1 settings-swap-in">
                                                     <AlertCircle size={14} className="text-amber-400 shrink-0" />
                                                     <p className="text-xs text-amber-200/90">
-                                                        {`"${availableLanguages[recognitionLanguage]?.label ?? recognitionLanguage}" ${t("is only available with the Parakeet TDT local model — pick one of the listed languages.")}`}
+                                                        {`"${availableLanguages[recognitionLanguage]?.label ?? recognitionLanguage}" ${t("is only available with some local models — pick one of the listed languages.")}`}
                                                     </p>
                                                 </div>
                                             )}

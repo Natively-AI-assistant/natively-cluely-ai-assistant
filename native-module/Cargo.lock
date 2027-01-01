@@ -1131,6 +1131,7 @@ dependencies = [
  "rubato",
  "serde_json",
  "sha2",
+ "tinyasr",
  "tracing",
  "wasapi",
  "webrtc-vad",
@@ -2030,6 +2031,10 @@ dependencies = [
  "quote",
  "syn 2.0.114",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

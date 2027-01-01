@@ -1,0 +1,15 @@
+# TinyASR's own manifest, without the keys only a crates.io release needs. See NATIVELY.md.
+[package]
+name = "tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = ["std"]
+std = []
+c-api = []
