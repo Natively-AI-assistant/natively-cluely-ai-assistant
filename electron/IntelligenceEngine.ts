@@ -222,9 +222,9 @@ interface PressCompletionWatch {
     generationId: number;
     snapshot: PressTranscriptSnapshot | null;
     /**
-     * The press answers the user's own words, or a question that already has its
-     * answer: a question the user has just said is then what it was made for.
-     * Over a new question of the other party, it is the user replying to them.
+     * The press is about the user's own words, or about a question that already
+     * has its answer. A question the user says just after it is then the one it
+     * was made for. Over a new question of the other party, it is a reply to them.
      */
     takesUserQuestion?: boolean;
     /** Starts the press again with the same arguments (a new generation). */
@@ -1417,11 +1417,14 @@ export class IntelligenceEngine extends EventEmitter {
      * from the finished transcript. The new run supersedes the old one the same
      * way a second press does (its open row is discarded), and the press's
      * caller awaits the new run (see runWhatShouldISay).
+     *
+     * The same for a question of the user's own: pressed on their last word, the
+     * key was 0.17 s ahead of the recognizer, and the question before it was
+     * answered again (see takesUserQuestion).
      */
     private restartPressOnCompletedQuestion(segment: TranscriptSegment, role: 'interviewer' | 'user'): void {
         const watch = this.pressAwaitingQuestionEnd;
         if (!watch?.snapshot || watch.restarted || watch.updated || watch.finishedWhileReturning) return;
-        if (role === 'user' && !(watch.takesUserQuestion && this.wouldAnswerUserLine(segment))) return;
         // Any run since the press (a second press, Auto Answer) read the
         // transcript after this press did: the watch has nothing left to do.
         if (watch.generationId !== this.currentGenerationId
@@ -1430,6 +1433,7 @@ export class IntelligenceEngine extends EventEmitter {
             return;
         }
         if (!finalCompletesPressedQuestion(watch.snapshot, { text: segment.text, timestamp: segment.timestamp })) return;
+        if (role === 'user' && !(watch.takesUserQuestion && this.pressWouldAnswer(segment))) return;
         if (watch.answerShown) {
             // The answer was already shown (a fast provider finishes before the
             // interviewer does): keep it, and answer the finished question under it.
@@ -1459,27 +1463,33 @@ export class IntelligenceEngine extends EventEmitter {
      */
     private answerQuestionFinishedAfterAnswer(watch: PressCompletionWatch, msAfterPress: number): void {
         watch.updated = true;
-        console.log('[IntelligenceEngine] the interviewer finished the question after the answer was shown — answering the finished question under it', { msAfterPress });
+        console.log('[IntelligenceEngine] the question was finished after the answer was shown — answering the finished question under it', { msAfterPress });
         watch.answerFinishedQuestion().catch((error) => {
             console.warn('[IntelligenceEngine] answer to the finished question failed:', (error as Error)?.message ?? error);
         });
     }
 
     /**
-     * Whether a press made now would take this line of the user as its question,
-     * by the same rules as runWhatShouldISayInner. Any other line ("Thanks.",
-     * "What do you mean by that?") would only answer the old question again.
+     * Would a press made now answer this line, which the user has just said? If
+     * not ("Thanks.", "Sure, so when I was at Acme…"), starting again would only
+     * answer the old question a second time.
+     *
+     * The same conditions as userAskedLast and userSpokeOverOtherParty in
+     * runWhatShouldISayInner: a rule added there belongs here too.
      */
-    private wouldAnswerUserLine(line: TranscriptSegment): boolean {
+    private pressWouldAnswer(userLine: TranscriptSegment): boolean {
         const turns = this.session.getContext(180);
-        const picked = extractLatestQuestion(turns).latestQuestion;
-        if (!picked && !this.session.getLastInterviewerTurn()) {
-            // Nobody else has spoken: the last line is answered whatever it is, so it has to look like a question.
-            return extractLatestQuestion([{ role: 'interviewer', text: line.text, timestamp: line.timestamp }]).confidence >= 0.6;
+        const otherParty = turns.filter((t) => t.role === 'interviewer').at(-1);
+        if (!otherParty) {
+            // Nobody else has spoken, so a press answers whatever was said last. Start again only for a question.
+            return extractLatestQuestion([{ ...userLine, role: 'interviewer' }]).confidence >= 0.6;
         }
-        const userIndex = turns.map((t) => t.role).lastIndexOf('user');
-        return looksLikeUserQuestion(line.text.trim())
-            && !isEchoOfOtherPartyQuestion(line.text, otherPartyLinesBefore(turns, userIndex, picked));
+        const text = userLine.text.trim();
+        const pickedQuestion = extractLatestQuestion(turns).latestQuestion;
+        return looksLikeUserQuestion(text)
+            && asksSomething(text)
+            && !isEchoOfOtherPartyQuestion(text, otherPartyLinesBefore(turns, turns.length - 1, pickedQuestion))
+            && !wasSpokenOverOtherParty(userLine, otherParty);
     }
 
     /** Discard a replaced run's open row (reason: see pressRestartReplacedGenerationId and stoppedGenerationId). */
@@ -3296,14 +3306,9 @@ export class IntelligenceEngine extends EventEmitter {
                     console.log('[IntelligenceEngine] the user asked after the other party — answering the user\'s own question', { chars: userText.length });
                 }
             }
-            // The recognizer can be later than the key: the user's question landed
-            // 0.17 s after the press, and the one before it was answered again.
-            if (pressWatch) {
-                const lastSaidAt = [...transcriptTurns].reverse().find((t) => t.role !== 'assistant')?.timestamp;
-                const lastAnsweredAt = this.session.getAssistantResponseHistory().at(-1)?.timestamp;
-                pressWatch.takesUserQuestion = questionSpokenByUser
-                    || (lastSaidAt !== undefined && lastAnsweredAt !== undefined && lastSaidAt <= lastAnsweredAt);
-            }
+            const questionHasItsAnswer = !isSpeculative && !question?.trim()
+                && spokenQuestionWasAnswered(transcriptTurns, { question: extractedQuestion.latestQuestion || lastInterviewerTurn || '', before: options?.answeredBefore ?? now });
+            if (pressWatch) pressWatch.takesUserQuestion = questionSpokenByUser || questionHasItsAnswer;
             // A SPOKEN QUESTION THAT ALREADY HAS ITS ANSWER GIVES WAY TO A NEW
             // SCREENSHOT (owner, 2026-12-02): "what is an api" was asked aloud
             // and answered, and a press on a screenshot of an email answered it
@@ -3315,8 +3320,7 @@ export class IntelligenceEngine extends EventEmitter {
             // the user attached, and only an answer from before this press: see
             // screenPressQuestion.ts.
             let questionGaveWayToScreenshot = false;
-            if ((options?.attachedByUser ?? hasImages) && !isSpeculative && !question?.trim()
-                && spokenQuestionWasAnswered(transcriptTurns, { question: extractedQuestion.latestQuestion || lastInterviewerTurn || '', before: options?.answeredBefore ?? now })) {
+            if ((options?.attachedByUser ?? hasImages) && questionHasItsAnswer) {
                 Object.assign(extractedQuestion, { latestQuestion: '', detectedSpeaker: 'unknown', questionType: 'general', isFollowUp: false, followUpTarget: '', confidence: 0 });
                 lastInterviewerTurn = null;
                 questionSpokenByUser = false;

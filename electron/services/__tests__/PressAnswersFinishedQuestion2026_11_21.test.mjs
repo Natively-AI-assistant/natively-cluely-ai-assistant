@@ -341,12 +341,12 @@ describe('a question the user says themselves', () => {
     const LATE = 'And what happens when every line is busy?';
 
     /** `asker` asked and was answered; `since` was said after that. Then the key is pressed. */
-    async function pressed(asker, since = []) {
+    async function pressed(asker, since = [], askedMsAgo = 20_000) {
         const h = await makeEngine();
         const recorded = [];
         h.engine.recordLiveTurn = (answer, _screen, heard) => recorded.push({ answer, heard });
         h.session.reset();
-        h.session.addTranscript({ speaker: asker, text: ASKED, timestamp: Date.now() - 20_000, final: true });
+        h.session.addTranscript({ speaker: asker, text: ASKED, timestamp: Date.now() - askedMsAgo, final: true });
         h.session.addAssistantMessage('It goes out with the next batch, a minute later at most.');
         await new Promise((r) => setTimeout(r, 5));
         for (const [speaker, text] of since) h.session.addTranscript({ speaker, text, timestamp: Date.now(), final: true });
@@ -362,7 +362,10 @@ describe('a question the user says themselves', () => {
 
     test('it lands just after the press: it is answered, and the question before it is not answered again', async () => {
         const goesOn = [['user', 'How often is a letter tried again?']];
-        for (const [asker, since] of [['user', []], ['interviewer', []], ['user', goesOn]]) {
+        // The user read the answer out, or the interviewer said thanks: the question still has its answer.
+        const readOut = [['user', 'It goes out with the next batch.']];
+        const thanks = [['interviewer', 'Great, thanks.']];
+        for (const [asker, since] of [['user', []], ['interviewer', []], ['user', goesOn], ['interviewer', readOut], ['interviewer', thanks]]) {
             const h = await pressed(asker, since);
             await h.userFinal(LATE, 170);
             assert.equal(h.transcripts.length, 2, `${asker} asked before, ${since.length} lines since`);
@@ -391,6 +394,22 @@ describe('a question the user says themselves', () => {
                 assert.ok(h.transcripts.length === 1 || heard === text, `${asker} asked before, then "${text}": started again and answered "${heard}"`);
             }
         }
+    });
+
+    test('an answer that has begun leaves the answer on its way alone', async () => {
+        for (const text of ['Sure, so when I was at Acme we rebuilt the whole queue.', 'It is a batch job and it is reliable, which means the client retries.']) {
+            const h = await pressed('interviewer');
+            await h.userFinal(text, 300);
+            assert.equal(h.transcripts.length, 1, text);
+            assert.match(await h.finish(), /empty list works too/);
+        }
+    });
+
+    test('a line said over the other party is not the user asking (#775)', async () => {
+        const h = await pressed('interviewer', [], 500);
+        await h.userFinal('And what happens to it when every line is busy today?', 20);
+        assert.equal(h.transcripts.length, 1);
+        assert.match(await h.finish(), /empty list works too/);
     });
 
     test('over a new question of the other party the user is replying, not asking', async () => {

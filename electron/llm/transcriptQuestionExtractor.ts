@@ -855,9 +855,9 @@ export function otherPartyLinesBefore(
 }
 
 /**
- * Whether a line of the user has the shape of a question of their own, which a
- * manual press answers instead of the other party's. A clarification thrown
- * back at the other party ("what do you mean by that?") has not.
+ * Is this line of the user worded like a question of their own? A manual press
+ * then answers it instead of the other party's. Asking the other party to say
+ * it again ("what do you mean by that?") does not count.
  */
 export function looksLikeUserQuestion(userText: string): boolean {
     return userText.length >= 12
