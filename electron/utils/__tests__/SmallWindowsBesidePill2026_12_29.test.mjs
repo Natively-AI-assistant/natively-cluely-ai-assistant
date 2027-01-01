@@ -261,7 +261,7 @@ test('macOS: the area picker waits at one pixel, is full size when it is shown a
     assert.deepEqual(await selection, { x: 100, y: 50, width: 300, height: 200 });
     assert.deepEqual(win.getBounds(), ONE_PIXEL, `after selection ${time}`);
   }
-  assert.deepEqual(seen, [['show', FULL], ['hide', FULL], ['show', FULL], ['hide', FULL]], 'never resized while it can be seen');
+  assert.deepEqual(seen, [['showInactive', FULL], ['hide', FULL], ['showInactive', FULL], ['hide', FULL]], 'never resized while it can be seen');
   helper.dispose();
 });
 
@@ -271,7 +271,7 @@ test('macOS: an area picker asked for while it still loads comes up full size', 
   const selection = helper.showCropper(5000);
   assert.deepEqual(seen, []);
   ready();
-  assert.deepEqual(seen, [['show', FULL]]);
+  assert.deepEqual(seen, [['showInactive', FULL]]);
   ipc.emit('cropper-cancelled', { sender: win.webContents });
   assert.equal(await selection, null);
   assert.deepEqual(win.getBounds(), ONE_PIXEL);

@@ -8,7 +8,7 @@
 // show was unreachable in practice.
 //
 // The compiled helpers run here against fake windows. The cropper has a Windows
-// arm (showInactive, never focus) and a macOS one: both are driven, by giving
+// arm and a macOS one, neither takes the focus: both are driven, by giving
 // the helper module its own `process`. Not executed on Windows.
 
 import { mock, test } from 'node:test';
@@ -288,11 +288,7 @@ for (const platform of ['darwin', 'win32']) {
       ipc.emit('cropper-ready', { sender: helper.getCropperWindow().webContents });
       assert.equal(shows(win), 1);
       assert.ok(win.calls.indexOf('send:reset-cropper') < win.calls.findIndex((c) => /^show/.test(c)), 'the hint is placed before the window shows');
-      if (platform === 'win32') {
-        assert.ok(win.calls.includes('showInactive') && !win.calls.includes('focus'), 'Windows: never activates (#518)');
-      } else {
-        assert.ok(win.calls.includes('show') && win.calls.includes('focus'));
-      }
+      assert.ok(win.calls.includes('showInactive') && !win.calls.includes('focus'), 'never takes the focus (#518; macOS since 2027-01-02)');
       ipc.emit('cropper-cancelled', {});
       assert.equal(await picked, null);
     } finally {

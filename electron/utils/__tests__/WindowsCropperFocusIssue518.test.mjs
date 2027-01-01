@@ -50,23 +50,28 @@ describe('Issue #518: Windows selective screenshot focus policy', () => {
   // the opacity timer (where the #518 focus() lived) outside the assertion.
   const shield = between('private applyOpacityShield(', 'private applyCombinedBounds(');
   const outerElse = shield.search(/\}\s*else\s*\{\s*this\.cropperWindow\.setContentProtection/);
-  const win32Arm = shield.slice(shield.indexOf("process.platform === 'win32'"), outerElse);
+  // The macOS arm sits between the two and is not part of the Windows one.
+  const darwinArm = shield.search(/\}\s*else if\s*\(process\.platform === 'darwin'/);
+  const win32Arm = shield.slice(shield.indexOf("process.platform === 'win32'"), darwinArm);
   const otherArm = shield.slice(outerElse);
 
   test('applyOpacityShield on Windows shows inactive, raises without activating, never focuses', () => {
     assert.ok(outerElse > 0, 'applyOpacityShield must keep its non-win32 arm');
+    assert.ok(darwinArm > 0 && darwinArm < outerElse, 'the macOS arm comes after the Windows one');
     assert.match(win32Arm, /\.showInactive\(\)/, 'BUG (#518): Windows must use showInactive(), not show().');
     assert.match(win32Arm, /\.moveTop\(\)/, 'showInactive keeps the stale z-order slot; moveTop() must raise the cropper.');
     assert.doesNotMatch(win32Arm, /\.focus\(\)/, 'BUG (#518): focus() on Windows blurs the foreground app.');
   });
 
-  test('applyOpacityShield keeps the macOS/Linux arm unchanged (show + focus)', () => {
+  // macOS opens it without the focus too, unless another app holds Escape: run for real in
+  // MacScreenshotKeepsFocus2027_01_02.test.mjs.
+  test('applyOpacityShield keeps an arm that opens it with the focus (Linux, and macOS without the global Escape)', () => {
     assert.match(otherArm, /\.show\(\)/);
     assert.match(otherArm, /\.focus\(\)/);
   });
 
-  test('the global Escape is win32-only, armed by showCropper, and released on every exit path', () => {
-    assert.match(cropperSource, /registerEscapeShortcut\(\): void \{\s*if \(process\.platform !== 'win32'\) return;/);
+  test('the global Escape is for Windows and macOS only, armed by showCropper, and released on every exit path', () => {
+    assert.match(cropperSource, /registerEscapeShortcut\(\): void \{\s*if \(!cropperOpensQuietly\(process\.platform\)\) return;/);
     assert.match(between('public async showCropper(', 'return new Promise('), /this\.registerEscapeShortcut\(\)/);
     for (const [from, to] of [
       ['private resolveCurrentSelection(', 'private rejectCurrentSelection('],

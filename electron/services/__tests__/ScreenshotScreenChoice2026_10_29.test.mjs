@@ -148,7 +148,7 @@ describe('the selector window', () => {
       setBounds(b) { this.bounds = { ...b }; },
       webContents: { send: (ch, payload) => sent.push([ch, payload]) },
       setContentProtection: () => {}, setOpacity: () => {}, showInactive: () => {}, moveTop: () => {},
-      show: () => {}, hide: () => {}, focus: () => {}, destroy: () => {},
+      show: () => {}, hide: () => {}, focus: () => {}, setFocusable: () => {}, destroy: () => {},
     };
     helper.cropperWindow = win;
     return { helper, win, sent };

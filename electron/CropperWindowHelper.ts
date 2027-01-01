@@ -276,6 +276,15 @@ export function buildCropperWindowSettings(
 }
 
 /**
+ * Where the picker opens without the keyboard, so the app in front keeps its focus:
+ * Escape is then caught by a global shortcut for as long as the picker waits.
+ * Linux has no such handling and still opens it with the focus.
+ */
+export function cropperOpensQuietly(platform: NodeJS.Platform): boolean {
+    return platform === 'win32' || platform === 'darwin';
+}
+
+/**
  * True when `actual` matches `target` on all four edges.
  */
 function boundsMatch(target: Electron.Rectangle, actual: Electron.Rectangle): boolean {
@@ -447,11 +456,12 @@ export class CropperWindowHelper {
     /**
      * On Windows, the cropper is placed under WS_EX_NOACTIVATE and never receives
      * keyboard focus so the user's foreground app (Zoom / Chrome) never loses focus.
+     * On macOS it is a panel that is shown without becoming the key window.
      * We temporarily register a global Escape hotkey while waiting for selection
      * so the user can cancel without having to click or focus the cropper (Issue #518).
      */
     private registerEscapeShortcut(): void {
-        if (process.platform !== 'win32') return;
+        if (!cropperOpensQuietly(process.platform)) return;
         if (this.isEscapeRegistered) return;
         try {
             if (typeof globalShortcut !== 'undefined' && globalShortcut && typeof globalShortcut.register === 'function') {
@@ -465,9 +475,10 @@ export class CropperWindowHelper {
                 });
                 this.isEscapeRegistered = registered;
                 if (!registered) {
-                    // Another app holds Escape. The no-activate cropper never gets
-                    // keyboard focus, so it can now only be dismissed by the timeout.
-                    console.warn('[CropperWindowHelper] Could not register global Escape (held by another app?) — cancel falls back to the selection timeout');
+                    // Another app holds Escape. On Windows the no-activate cropper never
+                    // gets keyboard focus, so it can now only be dismissed by the timeout.
+                    // On macOS applyOpacityShield then opens it with the focus instead.
+                    console.warn(`[CropperWindowHelper] Could not register global Escape (held by another app?) — cancel falls back to ${process.platform === 'darwin' ? 'the picker taking the focus' : 'the selection timeout'}`);
                 }
             }
         } catch (e) {
@@ -815,8 +826,18 @@ export class CropperWindowHelper {
                     // deactivates the user's foreground app and emits blur/focus events.
                 }
             }, CROPPER_CONFIG.OPACITY_DELAY_MS);
-        } else {
+        } else if (process.platform === 'darwin' && this.isEscapeRegistered) {
+            // The window in front kept losing the keyboard for as long as an area was
+            // being picked: show() + focus() made the panel the key window, only so that
+            // its page heard Escape. The global Escape does that now (2027-01-02). Not
+            // focusable, or the click that starts the selection makes it the key window.
             this.cropperWindow.setContentProtection(this.isUndetectable);
+            this.cropperWindow.setFocusable(false);
+            this.cropperWindow.showInactive();
+        } else {
+            // Linux, and a Mac where another app holds Escape: the page hears it itself.
+            this.cropperWindow.setContentProtection(this.isUndetectable);
+            if (process.platform === 'darwin') this.cropperWindow.setFocusable(true);
             this.cropperWindow.show();
             this.cropperWindow.focus();
         }

@@ -18,6 +18,7 @@ import {
   easeLauncherResize,
   interpolateBounds,
 } from './utils/launcherResizeAnimation';
+import { hideWithoutKeyHandover } from './utils/overlayKeyHandover';
 import { attachNoActivate, deliverClicksUnactivated, isNoActivateManaged, restoreFocusableOffTaskbar } from './utils/windowsFocusPolicy';
 import { raiseAboveOverlay } from './utils/overlayStackOrder';
 import { HOVER_PROBE_INTERVAL_MS, hoverProbePoint, shouldProbeHover } from './utils/overlayHoverProbe';
@@ -1566,8 +1567,10 @@ export class WindowHelper {
     // feeds screenshot capture, which waits a fixed 80ms after hide() for the
     // compositor to flush; an event-chained pill hide spends part of that
     // budget on an extra hop and can leak the pill into the captured frame.
-    this.applyOverlayAuxVisibility(false);
-    this.overlayWindow?.hide();
+    hideWithoutKeyHandover(this.overlayWindow, () => {
+      this.applyOverlayAuxVisibility(false);
+      this.overlayWindow?.hide();
+    }, process.platform);
     if (this.overlayWindow) windowTelemetry()?.tellOverlayHidden?.();
     this.lastLauncherShowInactive = null;
     this.setWindowVisible(false);

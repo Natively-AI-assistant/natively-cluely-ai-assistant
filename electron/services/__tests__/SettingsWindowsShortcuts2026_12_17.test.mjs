@@ -433,6 +433,7 @@ function helperRun(platform, sender, { mode = 'overlay', overlayVisible = false,
       if (name === './services/telemetry/settingsWindowsShortcuts') return sender
       if (name === 'electron') return { app: { isPackaged: false, dock: undefined }, BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] }, screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }), getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }) } }
       if (name === './services/KeybindManager') return { KeybindManager: { getInstance: () => ({ setMode() {} }) } }
+      if (name === './utils/overlayKeyHandover') return nodeRequire(path.join(ROOT, 'dist-electron/electron/utils/overlayKeyHandover.js'))
       if (name.startsWith('node:') || name === 'path' || name === 'fs' || name === 'os') return nodeRequire(name)
       return {}
     },

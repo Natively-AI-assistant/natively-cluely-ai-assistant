@@ -54,6 +54,8 @@ test('showCropper re-fits a reused window to the current display arrangement', a
     show: () => {},
     hide: () => {},
     focus: () => {},
+    showInactive: () => {},
+    setFocusable: () => {},
     destroy: () => {},
   };
   helper.cropperWindow = win;

@@ -514,6 +514,7 @@ function windowHelperFixture(platform) {
       if (name === 'electron') return { app: { isPackaged: false }, BrowserWindow: {}, screen: {} };
       if (name.startsWith('node:') || name === 'path' || name === 'fs' || name === 'os') return require(name);
       if (name.endsWith('KeybindManager')) return { KeybindManager: { getInstance: () => ({ setMode() {} }) } };
+      if (name.endsWith('overlayKeyHandover')) return require(path.join(repoRoot, 'dist-electron/electron/utils/overlayKeyHandover.js'));
       return {};
     },
   });
@@ -529,6 +530,9 @@ function windowHelperFixture(platform) {
     show: () => ops.push(`${name}.show`),
     showInactive: () => ops.push(`${name}.showInactive`),
     focus: () => {},
+    isFocused: () => false,
+    isFocusable: () => true,
+    setFocusable: () => {},
     setContentProtection: () => {},
     hide: () => ops.push(`${name}.hide`),
     setOpacity: (v) => ops.push(`${name}.opacity=${v}`),

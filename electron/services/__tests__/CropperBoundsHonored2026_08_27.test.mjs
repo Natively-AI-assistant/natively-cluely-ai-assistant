@@ -152,6 +152,7 @@ function makeWindow({ clampTo = null, initial } = {}) {
     moveTop: () => {},
     hide: () => {},
     focus: () => {},
+    setFocusable: () => {},
     destroy: () => {},
   };
 }
