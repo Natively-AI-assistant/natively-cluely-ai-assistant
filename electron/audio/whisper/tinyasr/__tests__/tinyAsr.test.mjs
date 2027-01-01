@@ -9,6 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -52,10 +53,11 @@ const { RECOGNITION_LANGUAGES } = await load('config/languages.js');
 const { LocalWhisperSTT } = await load('audio/LocalWhisperSTT.js');
 const { VadProcessor } = await load('audio/whisper/vadProcessor.js');
 const { DARWIN_TUNING } = await load('audio/whisper/localSttTuning.js');
-const { getMinFreeGBForModelSize } = await load('utils/onnxThreadConfig.js');
+const { acquireOnnxSlot, getMinFreeGBForModelSize } = await load('utils/onnxThreadConfig.js');
 
 const EN = 'TelegramMessenger/TinyASR/en-ru-uk';
 const JA = 'TelegramMessenger/TinyASR/ja';
+const NORDIC = 'TelegramMessenger/TinyASR/nl-sv-no-da-is-af';
 const binary = resolveTinyAsrBinaryPath();
 const notBuilt = fs.existsSync(binary) ? false : `${binary} is not built`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -291,6 +293,13 @@ test('Auto Detect keeps a language per channel, and asks again only while it is 
   assert.deepEqual([engine.autoLanguage('system'), engine.autoLanguage('mic')], ['ru', null]);
 });
 
+test('every file has the hash it is published with, and no two are the same', () => {
+  const files = new Map(TINYASR_PACKS.flatMap(tinyAsrFiles).map((f) => [f.path, f.sha256]));
+  assert.equal(files.size, TINYASR_PACKS.length + 2);
+  for (const [file, hash] of files) assert.match(hash, /^[0-9a-f]{64}$/, file);
+  assert.equal(new Set(files.values()).size, files.size);
+});
+
 test('the native module is found from the worker, in development and unpacked in the packaged app', () => {
   const root = path.resolve('/apps/Natively é/resources');
   const whisper = ['dist-electron', 'electron', 'audio', 'whisper'];
@@ -305,7 +314,8 @@ test('the native module is found from the worker, in development and unpacked in
 
 test('a pack is unpacked once, the gzipped files go, and a stopped or damaged install is finished later', async () => {
   const dir = tinyAsrModelDir(path.join(userData, 'install é'), JA);
-  const files = tinyAsrFiles(TINYASR_PACKS.find((p) => p.id === JA));
+  const good = (f) => zlib.gzipSync(Buffer.alloc(f.unpackedBytes), { level: 1 });
+  const files = tinyAsrFiles(TINYASR_PACKS.find((p) => p.id === JA)).map((f) => ({ ...f, sha256: createHash('sha256').update(good(f)).digest('hex') }));
   const gz = (f) => path.join(dir, ...f.path.split('/'));
   const asked = [];
   const download = (content) => async (_dir, set) => {
@@ -316,12 +326,11 @@ test('a pack is unpacked once, the gzipped files go, and a stopped or damaged in
       fs.writeFileSync(gz(f), content(f));
     }
   };
-  const good = (f) => zlib.gzipSync(Buffer.alloc(f.unpackedBytes), { level: 1 });
   const [vad, model] = files;
-  const install = (content) => installTinyAsrFiles(dir, JA, () => {}, download(content));
+  const install = (content) => installTinyAsrFiles(dir, JA, () => {}, download(content), files);
 
-  // The model arrives damaged: cut short, not gzip, or gzip around something else.
-  for (const bad of [good(vad).subarray(0, 900), Buffer.from('<html>proxy</html>'), zlib.gzipSync('x')]) {
+  // The model arrives damaged: cut short, not gzip, gzip around something else, or another file of the same size.
+  for (const bad of [good(vad).subarray(0, 900), Buffer.from('<html>proxy</html>'), zlib.gzipSync('x'), zlib.gzipSync(Buffer.alloc(model.unpackedBytes, 1), { level: 1 })]) {
     await assert.rejects(install((f) => (f === model ? bad : good(f))), (e) => {
       for (const platform of ['darwin', 'win32']) {
         assert.equal(classifyLocalModelLoadFailure(`Failed to load model: ${e.message}`, { platform }), 'corrupt-files', e.message);
@@ -331,7 +340,7 @@ test('a pack is unpacked once, the gzipped files go, and a stopped or damaged in
     assert.equal(isTinyAsrModelCached(dir, JA), false);
     assert.equal(fs.existsSync(gz(model)), false, 'so that it is fetched again');
   }
-  assert.deepEqual(asked, [files.map((f) => f.path), [model.path], [model.path]], 'only what is missing');
+  assert.deepEqual(asked, [files.map((f) => f.path), [model.path], [model.path], [model.path]], 'only what is missing');
 
   await install(good);
   assert.equal(isTinyAsrModelCached(dir, JA), true);
@@ -406,6 +415,27 @@ test('both channels share one loaded pack, and nothing is loaded before a meetin
   modelPreloader.preload(EN);
   assert.equal(modelPreloader.isWarm(EN), false);
   assert.equal(modelPreloader['loading'], false);
+});
+
+test('a pack starts while other speech models hold every ONNX slot: it opens no ONNX session', async () => {
+  const held = [await acquireOnnxSlot('high', 1), await acquireOnnxSlot('high', 1)];
+  layOut(tinyAsrModelDir(getModelsDir(), NORDIC), TINYASR_PACKS.find((p) => p.id === NORDIC));
+  process.env.NATIVELY_ONNX_AVAILABLE_MEM_GB = '4';
+  const before = workers.length;
+  const stt = new LocalWhisperSTT(NORDIC);
+  stt.on('error', () => {});
+  stt.setChannel('system');
+  try {
+    stt.start();
+    await sleep(50);
+    assert.equal(workers.length, before + 1, 'not waiting for a slot');
+  } finally {
+    stt.stop();
+    held.forEach((release) => release());
+    workers.length = before;
+    delete process.env.NATIVELY_ONNX_AVAILABLE_MEM_GB;
+    deleteModel(NORDIC);
+  }
 });
 
 // The reading is forced through the documented override, so this is the same on

@@ -97,6 +97,7 @@ const BUILDERS: Record<string, Builder> = {
     const dtype = attempt(() => resolveInferenceConfig().dtype);
     return speechProps({
       provider, language: all.sttLanguage || 'auto', settings: readSetting, precision: precisionWord(dtype), catalogueIds: [...MODEL_CATALOG_IDS], sharedByDefault: COHERE_SHARED_BY_DEFAULT,
+      sharedAlways: [...MODEL_CATALOG_IDS].filter((id) => /nemotron|tinyasr/i.test(id)),
       sizes: Object.fromEntries(MODEL_CATALOG.map((m) => [m.id, m.sizeMb])),
       model: all.sttModels?.[all.sttProvider] ? attempt(() => credentials().getSttModel(all.sttProvider)) : undefined,
       installed: MODEL_CATALOG.filter((m) => attempt(() => isModelCached(m.id, dtype))).map((m) => ({ id: m.id, sizeMb: m.sizeMb })),

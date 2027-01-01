@@ -7,6 +7,7 @@
 // hold 35 to 50 MB more in memory beside the loaded model. On disk the unpacked
 // files are 4 to 16 MB larger per pack, and the gzipped ones are removed.
 
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
@@ -16,16 +17,20 @@ import { isTinyAsrFileInstalled, tinyAsrFiles, tinyAsrInstalledPath, tinyAsrPack
 
 type Download = typeof downloadParakeetFiles;
 
-/** Fetches and unpacks only what is missing; a complete install returns at once. */
+/**
+ * Fetches and unpacks only what is missing; a complete install returns at once.
+ * `files` is the pack's own list unless a test brings another.
+ */
 export async function installTinyAsrFiles(
   modelDir: string,
   modelId: string,
   onProgress: (pct: number) => void,
   download: Download = downloadParakeetFiles,
+  files?: readonly TinyAsrFile[],
 ): Promise<void> {
   const pack = tinyAsrPack(modelId);
   if (!pack) throw new Error(`Unknown TinyASR model: ${modelId}`);
-  const missing = tinyAsrFiles(pack).filter((f) => !isTinyAsrFileInstalled(modelDir, f));
+  const missing = (files ?? tinyAsrFiles(pack)).filter((f) => !isTinyAsrFileInstalled(modelDir, f));
   if (missing.length === 0) return;
   await download(
     modelDir,
@@ -45,9 +50,17 @@ async function unpack(modelDir: string, file: TinyAsrFile): Promise<void> {
   // Renamed into place when complete: a stop halfway leaves no short model.
   const part = `${target}.part`;
   try {
-    await pipeline(fs.createReadStream(packed), zlib.createGunzip(), fs.createWriteStream(part));
+    const hash = createHash('sha256');
+    await pipeline(
+      fs.createReadStream(packed),
+      async function* (chunks: AsyncIterable<Buffer>) { for await (const c of chunks) { hash.update(c); yield c; } },
+      zlib.createGunzip(),
+      fs.createWriteStream(part),
+    );
     const size = fs.statSync(part).size;
     if (size !== file.unpackedBytes) throw new Error(`${size} bytes instead of ${file.unpackedBytes}`);
+    // The size alone also fits a file that is not the published one.
+    if (hash.digest('hex') !== file.sha256) throw new Error('not the published file');
   } catch (e: any) {
     fs.rmSync(part, { force: true });
     // A full disk or a locked file says nothing about the download.

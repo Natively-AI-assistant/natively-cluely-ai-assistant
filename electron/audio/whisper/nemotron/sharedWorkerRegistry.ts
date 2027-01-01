@@ -42,6 +42,8 @@ export interface SharedWorkerFamily {
   sessionLayout: string;
   /** Names the ONNX slot acquisition in the gate's own logs. */
   slotLabel: string;
+  /** False for a model that opens no ONNX session: its worker takes no slot and waits for none. */
+  usesOnnx?: boolean;
 }
 
 const NEMOTRON_FAMILY: SharedWorkerFamily = {
@@ -247,7 +249,7 @@ export async function acquireSharedWorker(
       state.refCount++;
       console.log(`[sharedWorkerRegistry] channel "${channelId}" JOINED existing worker (refCount=${state.refCount})`);
     } else {
-      console.log(`[sharedWorkerRegistry] channel "${channelId}" COLD START — awaiting ONNX slot (weight 1, 20s deadline)...`);
+      console.log(`[sharedWorkerRegistry] channel "${channelId}" COLD START${family.usesOnnx === false ? '' : ' — awaiting ONNX slot (weight 1, 20s deadline)'}...`);
       const slotWaitStartedAt = Date.now();
       // Cold start — this registry owns the ONE ONNX slot acquisition for
       // Nemotron; LocalWhisperSTT no longer calls acquireOnnxSlot directly
@@ -283,8 +285,8 @@ export async function acquireSharedWorker(
       // a silent dead channel with no log. The rejection propagates to
       // LocalWhisperSTT.start()'s spawnWorker catch, which tears the instance
       // down and emits 'error'.
-      const slotRelease = await acquireOnnxSlotWithin('high', 1, 20_000, family.slotLabel);
-      console.log(`[sharedWorkerRegistry] ONNX slot acquired after ${Date.now() - slotWaitStartedAt}ms — spawning worker for ${modelId}`);
+      const slotRelease = family.usesOnnx === false ? null : await acquireOnnxSlotWithin('high', 1, 20_000, family.slotLabel);
+      console.log(`[sharedWorkerRegistry] ${slotRelease ? `ONNX slot acquired after ${Date.now() - slotWaitStartedAt}ms` : 'no ONNX slot needed'} — spawning worker for ${modelId}`);
       // Own utility process where that works (utils/modelWorkerHost.ts).
       capturedWorker = trackOnnxWorker(spawnModelWorker(workerPath, SPEECH_WORKER), 'stt_nemotron');
       describeLocalModel(capturedWorker, speechModelAbout(modelId));

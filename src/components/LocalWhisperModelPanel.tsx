@@ -572,7 +572,7 @@ export function LocalWhisperModelPanel({ onModelConfigChanged }: LocalWhisperMod
     /* The sharing row is for the one case it changes anything: both channels on
      * the same Cohere Transcribe model. Two different models are two loaded
      * models either way, and no other family has the choice (Whisper, Parakeet
-     * and Moonshine load one copy per channel; Nemotron always shares). */
+     * and Moonshine load one copy per channel; Nemotron and TinyASR always share). */
     const micModelInUse = config.enabled ? config.micModelId : config.globalModelId;
     const systemModelInUse = config.enabled ? config.systemModelId : config.globalModelId;
     const showCohereShared = micModelInUse !== '' && micModelInUse === systemModelInUse

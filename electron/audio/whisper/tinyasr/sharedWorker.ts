@@ -19,6 +19,9 @@ function family(modelId: string): SharedWorkerFamily {
     label: 'TinyASR',
     sessionLayout: 'tinyasr',
     slotLabel: 'sharedWorkerRegistry/tinyasr',
+    // Its network runs in the native module, not in ONNX Runtime. With a slot, two
+    // packs beside a speech model that had not ended yet left one side without text.
+    usesOnnx: false,
   };
 }
 

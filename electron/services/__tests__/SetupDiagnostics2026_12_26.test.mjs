@@ -120,6 +120,13 @@ describe('what the setup events say', () => {
     assert.equal(say({}), undefined)
     assert.equal(say({ localWhisperModel: 'nano' }, 'deepgram'), undefined)
   })
+  test('speech: a model that always shares says so, whatever was chosen for Cohere', () => {
+    const say = (s) => core.speechProps({ provider: 'local-whisper', settings: (n) => s[n], catalogueIds: ['tiny', 'other'], sharedAlways: ['tiny', 'other'] }).shared_copy
+    assert.equal(say({ localWhisperModel: 'tiny' }), true)
+    assert.equal(say({ localWhisperModel: 'tiny', localCohereSharedWorker: false }), true)
+    assert.equal(say({ localWhisperPerChannelEnabled: true, localWhisperModelMic: 'tiny', localWhisperModelSystem: 'other' }), undefined, 'a model per channel: two copies')
+    assert.match(read('electron/services/telemetry/setupSnapshot.ts'), /sharedAlways: \[\.\.\.MODEL_CATALOG_IDS\]\.filter\(\(id\) => \/nemotron\|tinyasr\/i/)
+  })
   test('where the app runs from, on both systems', () => {
     const mac = (p) => core.installPlace(p, 'darwin'), win = (p) => core.installPlace(p, 'win32')
     assert.equal(mac('/Applications/Natively.app/Contents/MacOS/Natively'), 'applications')
