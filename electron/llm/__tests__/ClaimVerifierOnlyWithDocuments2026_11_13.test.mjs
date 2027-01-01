@@ -48,16 +48,30 @@ test('spoken General with only the live transcript as evidence: no verifier call
   assert.equal(h.calls(), 0);
 });
 
+// The pass is off since 2026-12-30 (claimVerifierEnabled, NoClaimPass2026_12_30.test.mjs); the tests below bring it back
+// with the switch, to keep the comparison path working.
+const withPass = async (body) => {
+  const before = process.env.NATIVELY_CLAIM_VERIFIER;
+  process.env.NATIVELY_CLAIM_VERIFIER = '1';
+  try { await body(); } finally { if (before === undefined) delete process.env.NATIVELY_CLAIM_VERIFIER; else process.env.NATIVELY_CLAIM_VERIFIER = before; }
+};
+
+test('by default no verifier call even with documents, the first answer stands', async () => {
+  const h = engineWithCountingProvider();
+  assert.equal(await run(h.engine, '<evidence source="notes.md">We ship on Fridays.</evidence>\n[INTERVIEWER] When do you ship?'), 'I ship on Fridays.');
+  assert.equal(h.calls(), 0);
+});
+
 test('a reference file next to the transcript still runs the verifier', async () => {
   const h = engineWithCountingProvider();
   const withFile = `${TRANSCRIPT_ONLY}\n<evidence evidence_id="e2" source_type="REFERENCE_FILE" source_id="notes.md" version_id="v1" scope_id="s1">\nWe ship on Fridays.\n</evidence>`;
-  await run(h.engine, withFile);
+  await withPass(() => run(h.engine, withFile));
   assert.ok(h.calls() >= 1);
 });
 
 test('with documents attached the verifier still runs', async () => {
   const h = engineWithCountingProvider();
-  await run(h.engine, '<evidence source="notes.md">We ship on Fridays.</evidence>\n[INTERVIEWER] When do you ship?');
+  await withPass(() => run(h.engine, '<evidence source="notes.md">We ship on Fridays.</evidence>\n[INTERVIEWER] When do you ship?'));
   assert.ok(h.calls() >= 1);
 });
 
@@ -65,7 +79,7 @@ test('NATIVELY_CLAIM_VERIFIER_NO_DOCS=1 restores the no-document pass for a comp
   process.env.NATIVELY_CLAIM_VERIFIER_NO_DOCS = '1';
   try {
     const h = engineWithCountingProvider();
-    await run(h.engine, '[INTERVIEWER] When do you ship?');
+    await withPass(() => run(h.engine, '[INTERVIEWER] When do you ship?'));
     assert.ok(h.calls() >= 1);
   } finally { delete process.env.NATIVELY_CLAIM_VERIFIER_NO_DOCS; }
 });

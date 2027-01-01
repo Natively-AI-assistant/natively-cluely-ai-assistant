@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { methodBody, readSource } from '../../utils/__tests__/_sourceSlices.mjs';
+import { resolveRequestedInputDevice } from '../audioDeviceSelection.mjs';
 
 const { transformSync } = createRequire(import.meta.url)('esbuild');
 const main = readSource('electron/main.ts');
@@ -37,6 +38,7 @@ function captures() {
       made.push(this);
     }
     start() { this.started++; if (this.failStart) throw new Error('no such device'); }
+    whenOpen() { return this.opening ?? Promise.resolve(); }
     stop() { this.stopped = true; }
     disablePreWarm() {}
     destroy() { this.destroyed = true; return (this.teardown ??= new Promise((r) => { this.release = r; })); }
@@ -48,7 +50,7 @@ function captures() {
 function resumeRig({ permission = async () => ({ effectiveDenied: false }) } = {}) {
   const c = captures();
   const failures = [];
-  const app = appState(['restartCapturesAfterResume'], {
+  const app = appState(['restartCapturesAfterResume', 'whenMicFailsToOpen'], {
     console: quiet,
     MicrophoneCapture: c.Mic,
     SystemAudioCapture: c.Sys,
@@ -139,6 +141,8 @@ function recoveryRig() {
   const app = appState(['setupMicRecoveryHandler'], {
     console: quiet,
     MicrophoneCapture: c.Mic,
+    AudioDevices: { list: async () => [{ id: 'usb-mic', name: 'usb-mic' }] },
+    resolveRequestedInputDevice,
     MIC_GAVE_UP_MESSAGE: 'gave up',
     SYSTEM_AUDIO_GAVE_UP_MESSAGE: 'gave up',
     setTimeout: (fn) => setImmediate(fn),

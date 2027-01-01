@@ -105,6 +105,8 @@ windows = { version = "0.52.0", features = [
     #                                       (front_windows.rs, the active-window screenshot).
     "Win32_Graphics",
     "Win32_Graphics_Dwm",
+    #   Win32_Graphics_Gdi                — BitBlt: one monitor's picture (screen_grab.rs).
+    "Win32_Graphics_Gdi",
     #   Debug (+ Kernel, its gate), Memory, ProcessStatus — where the main thread stands
     #                                       while it does not answer (main_stack.rs).
     "Win32_System_Diagnostics_Debug",

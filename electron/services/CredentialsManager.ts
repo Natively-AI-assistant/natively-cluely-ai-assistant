@@ -1600,6 +1600,32 @@ export class CredentialsManager {
         return persisted;
     }
 
+    /** Keep saved Antigravity selections when a routing alias leaves the picker. */
+    public migrateAntigravityPickerAliases(aliases: ReadonlyMap<string, string>): boolean {
+        const prefix = 'antigravity:';
+        const previousDefault = this.credentials.defaultModel;
+        const previousEnabled = this.credentials.cloudEnabledModels;
+        const enabled = previousEnabled?.antigravity || [];
+        const remap = (id: string): string => {
+            const replacement = aliases.get(id.startsWith(prefix) ? id.slice(prefix.length) : id);
+            return replacement ? `${prefix}${replacement}` : id;
+        };
+        const nextDefault = previousDefault?.startsWith(prefix) ? remap(previousDefault) : previousDefault;
+        const remapped = enabled.map(remap);
+        const enabledChanged = remapped.some((id, index) => id !== enabled[index]);
+        if (!enabledChanged && nextDefault === previousDefault) return true;
+        if (this.refuseWriteWhileDegraded('migrate Antigravity picker aliases')) return false;
+
+        this.credentials.defaultModel = nextDefault;
+        if (enabledChanged) {
+            this.credentials.cloudEnabledModels = { ...previousEnabled, antigravity: [...new Set(remapped)] };
+        }
+        if (this.saveCredentials()) return true;
+        this.credentials.defaultModel = previousDefault;
+        this.credentials.cloudEnabledModels = previousEnabled;
+        return false;
+    }
+
     /** Cached LiteLLM proxy model ids. Empty until a discovery has succeeded. */
     public getCloudFetchedModels(provider: string): { id: string; label: string }[] {
         return this.credentials.cloudFetchedModels?.[provider] || [];

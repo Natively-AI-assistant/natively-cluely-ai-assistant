@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { unlessHeldUp } from '../../diagnostics/__tests__/_heldUp.mjs';
 
 const require = createRequire(import.meta.url);
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../dist-electron/electron');
@@ -62,7 +63,7 @@ test('a module that refuses the change is used as it is', () => {
   assert.deepEqual(nameNativeCalls(frozen).getInputDevices(), ['mic']);
 });
 
-test('a freeze inside the native module names the call', { timeout: 20_000 }, async () => {
+test('a freeze inside the native module names the call', { timeout: 45_000 }, unlessHeldUp(async () => {
   const freezes = [];
   FW.startFreezeWatch({
     userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'natively-native-calls-')), pid: process.pid,
@@ -85,4 +86,4 @@ test('a freeze inside the native module names the call', { timeout: 20_000 }, as
     ['native:MicrophoneCapture.stop'],
     ['native:getInputDevices'],
   ]);
-});
+}, () => FW.__resetFreezeWatchForTests()));

@@ -107,7 +107,7 @@ function meeting(t, provider) {
   const events = []
   const recorder = createMeetingAudioRecorder({
     platform: 'darwin', emit: (name, properties) => events.push({ name, ...properties }), fallback: { mic: null, system: null },
-    ownSpeechServer: () => false, countDevices: () => ({ inputs: 1, outputs: 1 }), now: Date.now, defer: (fn) => fn(), setTimer: setTimeout, clearTimer: clearTimeout,
+    ownSpeechServer: () => false, countDevices: async () => ({ inputs: 1, outputs: 1 }), now: Date.now, defer: (fn) => fn(), setTimer: setTimeout, clearTimer: clearTimeout,
   })
   const { make, ready } = PROVIDERS[provider]
   const stt = make()

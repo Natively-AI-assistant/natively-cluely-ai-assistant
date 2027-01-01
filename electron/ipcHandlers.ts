@@ -6,6 +6,7 @@ import * as crypto from 'crypto';
 import { prewarmPreparedJpeg } from './services/screen/preparedJpeg';
 import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap';
 import { AntigravityService, initializeAntigravityLifecycle } from './services/AntigravityService';
+import { getVisionCapabilityStore } from './llm/visionCapabilityStore';
 import { buildEmbeddingConfig } from './rag/embeddingConfigIdentity';
 import { app, BrowserWindow, clipboard, dialog, desktopCapturer, ipcMain, nativeImage, safeStorage, screen, shell, systemPreferences } from 'electron';
 import { startChatWebSearch } from './services/webSearch/chatWebSearch';
@@ -273,6 +274,7 @@ import {
 import { nativelyApiBase } from './services/nativelyApiBase';
 import { nativelyIdentityHeaders } from './services/nativelyIdentity';
 import { startPhonePress, endStoppedPhoneAnswers, PHONE_LABELS, liveHelperLabel, formatCodeCorrection } from './services/phoneMirrorLiveAnswers';
+import { shouldSuppressOverlayShowRequest } from './services/phoneOnlyOutput';
 import { createPressStops } from './services/pressStops';
 import { proRefusal } from './services/proGate';
 import { createIpCountryLookup, fetchCheckoutGeo } from '../src/lib/ipCountry.mjs';
@@ -1012,6 +1014,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   };
 
+  let antigravityAliasesAwaitingMigration: ReadonlyMap<string, string> | undefined;
   const refreshRuntimeDefaultIfUnavailable = async (): Promise<string | null> => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
@@ -1149,7 +1152,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         if (modelId === 'natively') return has(cm.getNativelyApiKey());
         if (modelId.startsWith('codex-cli')) return codexConfig.enabled === true && codexSignedIn;
         if (modelId.startsWith('antigravity:')) return AntigravityService.getInstance().getStatus().signedIn
-          && (antigravityCatalog === null || antigravityCatalog.some(({ id }) => modelId === `antigravity:${id}`));
+          && (antigravityCatalog === null
+            || antigravityAliasesAwaitingMigration?.has(modelId.slice('antigravity:'.length))
+            || antigravityCatalog.some(({ id }) => modelId === `antigravity:${id}`));
         if (modelId.startsWith('litellm/')) return has(cm.getLitellmBaseURL());
         if (modelId.startsWith('nvidia_nim/')) return has(cm.getNvidiaNimApiKey());
         // Above the groq/openai lines for the reason providerFamily() gives.
@@ -2644,6 +2649,16 @@ export function initializeIpcHandlers(appState: AppState): void {
     // show requests (WindowHelper.isOverlayHeldHidden).
     const wh = appState.getWindowHelper();
     if (wh.isOverlayHeldHidden() && wh.getOverlayWindow()?.webContents.id === event.sender.id) return;
+    if (
+      shouldSuppressOverlayShowRequest({
+        phoneOnlyActive: appState.isPhoneOnlyOutputActive?.() === true,
+        fromOverlay: wh.getOverlayWindow()?.webContents.id === event.sender.id,
+        inactive,
+      })
+    ) {
+      wh.finishOverlayCollapse();
+      return;
+    }
     // With no meeting running it would bring up the launcher in its place.
     if (wh.getCurrentWindowMode() === 'launcher' && wh.getOverlayWindow()?.webContents.id === event.sender.id) return;
     // Default show main window (Launcher usually)
@@ -2652,6 +2667,13 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle('hide-window', async () => {
     appState.hideMainWindow();
+  });
+
+  // The launcher's question field was opened (the overlay and a meeting do this themselves).
+  safeHandle('prepare-first-answer', async () => {
+    (require('./llm/answerPathWarmup') as typeof import('./llm/answerPathWarmup')).scheduleAnswerPathWarmup();
+    // A search model that left the memory takes 0.2 to 0.4 s to come back: it is there when the question is typed.
+    (require('./utils/modelWorkerHost') as typeof import('./utils/modelWorkerHost')).wakeRestingModels();
   });
 
   safeHandle('show-overlay', async () => {
@@ -3878,17 +3900,21 @@ export function initializeIpcHandlers(appState: AppState): void {
               try {
                 const cv = require('./llm/claimVerifier') as typeof import('./llm/claimVerifier');
                 const cvMode = modeInfo?.templateType ?? null;
-                const cvKind = cv.claimVerifierKind({ modeId: cvMode, question: String(message || ''), draft: finalText, surface: 'typed' });
+                const cvKind = cv.claimVerifierEnabled() && cv.claimVerifierRunsOnTyped(composed.user)
+                  ? cv.claimVerifierKind({ modeId: cvMode, question: String(message || ''), draft: finalText, surface: 'typed' }) : null;
                 if (cvKind && cvMode) {
                   const cvSystem = cv.claimVerifierInstructionsForDraft(cv.claimVerifierSystemPrompt(cvMode, 'typed', { noDocuments: cv.materialHasNoDocuments(composed.user) }), cvMode, finalText);
                   const run = await cv.runClaimVerifier({
                     answer: finalText,
                     material: composed.user,
                     budgetMs: cv.CLAIM_VERIFIER_BUDGET_MS,
-                    startStream: (body, signal) => llmHelper.streamChat(
-                      cv.claimVerifierStandaloneMessage(composed.user, body), undefined, undefined, cvSystem,
-                      true, true, composed.packedDataScopes ?? [], signal, undefined, { v3Owned: true },
-                    ) as AsyncGenerator<string>,
+                    startStream: (body, signal) => {
+                      const call = cv.claimVerifierTypedCall({ answerSystem: v3SystemPrompt, material: composed.user, verifierSystem: cvSystem, draft: body });
+                      return llmHelper.streamChat(
+                        call.message, undefined, undefined, call.system,
+                        true, true, composed.packedDataScopes ?? [], signal, undefined, { v3Owned: true },
+                      ) as AsyncGenerator<string>;
+                    },
                     parentSignal: myController.signal,
                     isSuperseded: () => !_chatStreams.isLive(senderId, myStreamId),
                     clean: (t) => require('./llm').cleanAnswerArtifacts?.(t) ?? t,
@@ -16802,7 +16828,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     const global = sm.get('localWhisperModel') ?? 'Xenova/whisper-tiny.en';
     const perChannel = !!sm.get('localWhisperPerChannelEnabled');
     const { cohereChannelsShareWorker } = require('./audio/whisper/cohere/sharedWorker');
-    return `${(perChannel && sm.get('localWhisperModelSystem')) || global}|${(perChannel && sm.get('localWhisperModelMic')) || global}|${cohereChannelsShareWorker() ? 'shared' : 'own'}`;
+    const models = [(perChannel && sm.get('localWhisperModelSystem')) || global, (perChannel && sm.get('localWhisperModelMic')) || global];
+    return models.map((id) => `${id}:${cohereChannelsShareWorker(id) ? 'shared' : 'own'}`).join('|');
   };
   // The STT instances are built once (pre-warmed at launch) and kept across
   // meetings, so a saved model change alone never reached them: the old model
@@ -17005,15 +17032,18 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('local-whisper-get-channel-config', async () => {
     const sm = SettingsManager.getInstance();
     // Cohere Transcribe: one loaded copy for both channels. `cohereShared` is
-    // what is in effect; `cohereSharedForced` says the environment variable
-    // decided it, so the switch shows the truth and does not pretend to work.
-    const { cohereChannelsShareWorker, cohereSharedWorkerEnvOverride } = require('./audio/whisper/cohere/sharedWorker');
+    // what was decided for every Cohere model, null while nothing was: then
+    // the models in `cohereSharedByDefault` share and the others do not.
+    // `cohereSharedForced` says the environment variable decided it, so the
+    // switch shows the truth and does not pretend to work.
+    const { COHERE_SHARED_BY_DEFAULT, cohereSharedWorkerDecision, cohereSharedWorkerEnvOverride } = require('./audio/whisper/cohere/sharedWorker');
     return {
       enabled: !!sm.get('localWhisperPerChannelEnabled'),
       micModelId: sm.get('localWhisperModelMic') ?? '',
       systemModelId: sm.get('localWhisperModelSystem') ?? '',
       globalModelId: sm.get('localWhisperModel') ?? '',
-      cohereShared: cohereChannelsShareWorker(),
+      cohereShared: cohereSharedWorkerDecision(),
+      cohereSharedByDefault: [...COHERE_SHARED_BY_DEFAULT],
       cohereSharedForced: cohereSharedWorkerEnvOverride() !== null,
     };
   });
@@ -17642,7 +17672,35 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
     broadcastCredentialsChanged();
     void refreshRuntimeDefaultIfUnavailable();
-  }, broadcastCredentialsChanged);
+  }, (_models, pickerAliases) => {
+    antigravityAliasesAwaitingMigration = pickerAliases;
+    // getModels() emits this event: an error here would fail the model list itself.
+    if (pickerAliases?.size) try {
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const cm = CredentialsManager.getInstance();
+      const selectionAliases = new Map<string, string>(Array.from(pickerAliases, ([alias, model]) => [
+        `antigravity:${alias}`, `antigravity:${model}`,
+      ] as const));
+      const vision = getVisionCapabilityStore();
+      // Preserve the setting under both IDs until saved and active selections
+      // have moved. Either store can fail independently.
+      if (vision.migrateOverrides('antigravity', '', selectionAliases, false)
+        && cm.migrateAntigravityPickerAliases(pickerAliases)) {
+        const llmHelper = appState.processingHelper.getLLMHelper();
+        const nextModel = selectionAliases.get(llmHelper.getCurrentModelId());
+        if (nextModel) {
+          llmHelper.setModel(nextModel, [...(cm.getCurlProviders() || []), ...(cm.getCustomProviders() || [])]);
+          checkProNow();
+          appState.sendModelChanged(nextModel);
+        }
+        vision.migrateOverrides('antigravity', '', selectionAliases, true);
+        antigravityAliasesAwaitingMigration = undefined;
+      }
+    } catch (error: any) {
+      console.warn('[IPC] Antigravity saved model migration failed:', error?.message || error);
+    }
+    broadcastCredentialsChanged();
+  });
   safeHandle('antigravity:status', () => antigravity.getStatus());
   safeHandle('antigravity:start-login', async () => {
     try { await antigravity.startLogin(); return { success: true }; }
@@ -23013,6 +23071,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       enabled: (info as any)?.enabled,
       clients: (info as any)?.clients,
       extensionConnected: (info as any)?.extensionConnected,
+      phoneOnlyOutput: (info as any)?.phoneOnlyOutput,
       // A number, not a payload: ends Companion's pairing countdown on a Re-pair,
       // which changes none of the flags above (PhoneMirrorService /pair).
       extPairedAt: (info as any)?.extPairedAt,
@@ -23297,6 +23356,15 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  safeHandle('phone-mirror:set-phone-only', async (_, enabled: boolean) => {
+    try {
+      return await appState.setPhoneOnlyOutput(!!enabled);
+    } catch (e: any) {
+      console.error('[IPC] phone-mirror:set-phone-only error:', e);
+      return { error: e?.message || 'failed to update phone-only setting' };
+    }
+  });
+
   safeHandle('phone-mirror:rotate-token', async () => {
     try {
       return await PhoneMirrorService.getInstance().rotateToken();
@@ -23540,6 +23608,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Show / Hide (#667): main's Toggle Visibility path, not the renderer's
       // global-shortcut channel (Cmd/Ctrl+B is handled in main).
       appState.setVisibilityFromPhone(cmd.visible, cmd.id);
+    } else if (cmd.type === 'phone-only') {
+      await appState.setPhoneOnlyOutput(cmd.enabled).catch((e: any) => console.error('[IPC] phone-only from the phone:', e?.message));
     } else if (cmd.type === 'action') {
       // Re-use the same global-shortcut dispatch path the keyboard uses.
       // This keeps phone actions identical to key-triggered stealth actions.

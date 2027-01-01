@@ -22,6 +22,7 @@ const dist = path.resolve(process.cwd(), 'dist-electron/electron');
 const load = (p) => import(pathToFileURL(path.join(dist, p)).href);
 const { MODE_POLICIES } = await load('context-intelligence/policies/mode-policy-registry.js');
 const { decide } = await load('context-intelligence/orchestration/orchestrator.js');
+const { CAN_DO_NOTE } = await load('context-intelligence/generation/canDoAsked.js');
 const { composePrompt, namedAddressee, namedAddresseeNote, addresseeEvidence, writtenAsProperName, usedAsOrdinaryWord } = await load('context-intelligence/generation/prompt-composer.js');
 
 const SWITCH = 'NATIVELY_NAMED_ADDRESSEE_NOTE';
@@ -220,7 +221,9 @@ describe('in the composed request', () => {
   test('the line is the only difference the switch makes', () => {
     for (const modeId of ['general', 'team-meet', 'sales', 'looking-for-work']) {
       const on = compose(modeId, LENA, { conversationSummary: talk }); const off = withEnv('0', () => compose(modeId, LENA, { conversationSummary: talk }));
-      assert.equal(on.user.replace(namedAddresseeNote(LENA, true, talk), ''), off.user, modeId);
+      // With the line off nothing says the question is for somebody else, so "can you ..." gets its yes (canDoAsked.ts, 2026-12-30).
+      assert.ok(!on.user.includes(CAN_DO_NOTE), modeId);
+      assert.equal(on.user.replace(namedAddresseeNote(LENA, true, talk), ''), off.user.replace(CAN_DO_NOTE, ''), modeId);
       assert.equal(on.system, off.system, modeId);
     }
   });

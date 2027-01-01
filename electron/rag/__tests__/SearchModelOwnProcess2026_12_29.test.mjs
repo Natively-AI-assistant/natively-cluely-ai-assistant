@@ -316,3 +316,9 @@ describe('what stays as it was', () => {
     assert.match(src.trimEnd(), /announceToHost\(parentPort\);$/);
   });
 });
+
+test('opening the question field brings the resting models back: the question comes seconds later', () => {
+  const ipc = fs.readFileSync(path.join(ROOT, 'electron/ipcHandlers.ts'), 'utf8');
+  const at = ipc.indexOf("safeHandle('prepare-first-answer'");
+  assert.match(ipc.slice(at, ipc.indexOf('\n  });', at)), /\.wakeRestingModels\(\);/);
+});

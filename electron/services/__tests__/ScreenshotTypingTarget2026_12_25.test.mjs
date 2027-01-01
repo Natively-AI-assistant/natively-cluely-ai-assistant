@@ -101,7 +101,7 @@ function setup(t, platform, { overlayVisible = true } = {}) {
     }
   };
   const typed = () => ({ overlay: overlay.typed, notes: notes.typed, meeting: meeting.typed });
-  return { app, stealth, hook, type, typed, screenshot: (during = () => {}) => app.withScreenshotCaptureSession('full', true, async () => { during(); }) };
+  return { app, overlay, stealth, hook, type, typed, screenshot: (during = () => {}) => app.withScreenshotCaptureSession('full', true, async () => { during(); }) };
 }
 
 for (const platform of ['darwin', 'win32']) {
@@ -180,5 +180,37 @@ test('win32: a start that is refused or fails leaves the shortcut guard on', (t)
     }
   } finally {
     console.error = error;
+  }
+});
+
+// 2026-12-29: packing and saving the picture kept the windows away for 0.13 s longer than taking it.
+for (const [platform, early] of [['win32', true], ['darwin', false]]) {
+  test(`${platform}: the windows come back ${early ? 'as soon as the picture is in memory' : 'once the picture is saved'}, once`, async (t) => {
+    const { app, overlay } = setup(t, platform);
+    let shows = 0;
+    const show = app.windowHelper.switchToOverlay;
+    app.windowHelper.switchToOverlay = (...a) => { shows++; show(...a); };
+    await app.withScreenshotCaptureSession('full', true, async (session) => {
+      assert.equal(overlay.visible, false, 'hidden while the picture is taken');
+      app.screenshotPictureTaken(session, platform);
+      app.screenshotPictureTaken(session, platform);
+      assert.equal(overlay.visible, early, 'while the picture is saved');
+      assert.equal(app.areWindowsAwayForScreenshot(), !early, 'the mirror guard may look at them again');
+    });
+    assert.deepEqual([overlay.visible, shows, app.areWindowsAwayForScreenshot()], [true, 1, false]);
+  });
+}
+
+test('win32: a window hidden by the user while the picture is saved stays hidden', async (t) => {
+  const { app, overlay } = setup(t, 'win32');
+  await app.withScreenshotCaptureSession('full', true, async (session) => { app.screenshotPictureTaken(session, 'win32'); overlay.visible = false; });
+  assert.equal(overlay.visible, false);
+});
+
+test('win32: the windows come back when the picture was taken but could not be saved, and when it could not be taken', async (t) => {
+  for (const taken of [true, false]) {
+    const { app, overlay } = setup(t, 'win32');
+    await assert.rejects(app.withScreenshotCaptureSession('full', true, async (session) => { if (taken) app.screenshotPictureTaken(session, 'win32'); throw new Error('disk full'); }), /disk full/);
+    assert.equal(overlay.visible, true);
   }
 });

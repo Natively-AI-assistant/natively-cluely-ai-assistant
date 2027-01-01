@@ -4208,6 +4208,10 @@
           "type": "boolean",
           "meaning": "Phone mirror is reachable from the local network."
         },
+        "phone_mirror_phone_only": {
+          "type": "boolean",
+          "meaning": "Phone mirror keeps desktop windows hidden once a phone has connected."
+        },
         "ollama_auto_start": {
           "type": "boolean",
           "meaning": "The app starts Ollama."

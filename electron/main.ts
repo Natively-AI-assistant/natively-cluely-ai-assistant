@@ -1375,6 +1375,7 @@ import { LiveNotesSession } from "./services/meeting/liveNotesSession"
 import { CropperWindowHelper } from "./CropperWindowHelper"
 import { OverlayCompanions } from "./utils/overlayCompanions"
 import { ScreenshotHelper } from "./ScreenshotHelper"
+import { pngOf } from "./screenSources"
 import { getImageOptimizer } from "./services/screen/ImageOptimizer"
 import { removeLeftoverAttachedCopies } from "./utils/leftoverPictures"
 import { KeybindManager } from "./services/KeybindManager"
@@ -1384,9 +1385,9 @@ import { ProcessingHelper } from "./ProcessingHelper"
 import { IntelligenceManager } from "./IntelligenceManager"
 import { SystemAudioCapture } from "./audio/SystemAudioCapture"
 import { MicrophoneCapture } from "./audio/MicrophoneCapture"
-import { AudioDevices } from "./audio/AudioDevices"
+import { AudioDevices, type AudioDevice } from "./audio/AudioDevices"
 import { isBuiltInMicrophoneName } from './audio/builtInMicrophone'
-import { isInternalCaptureDevice, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
+import { isInternalCaptureDevice, isOutputDeviceGone, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
 import { loadNativeModule, nativeModuleFile } from "./audio/nativeModuleLoader"
 import { pickActiveWindow, activeWindowCaptureArea } from "./activeWindowCapture"
 import { GoogleSTT } from "./audio/GoogleSTT"
@@ -1493,6 +1494,8 @@ interface ScreenshotCaptureSession {
   overlayBounds: Electron.Rectangle | null;
   overlayDisplayId: number | null;
   restoreWithoutFocus: boolean;
+  /** The windows are back already (Windows: once the picture is in memory). */
+  restored?: boolean;
   // Stealth typing is torn down on the way into a capture: hideWindowsForScreenshot
   // -> hideMainWindow() -> WindowHelper.stopStealthTyping(). Only the WINDOW was
   // ever restored, so the overlay came back looking identical with the hook gone
@@ -1779,11 +1782,13 @@ export class AppState {
       return { mic: rendererCaptureFallbackHere(!!native?.MicrophoneCapture), system: rendererCaptureFallbackHere(!!native?.SystemAudioCapture) };
     })(),
     ownSpeechServer: () => this.usesOwnSpeechServer(),
-    countDevices: () => {
+    countDevices: async () => {
       const real = (devices: Array<{ id: string }>) => devices.filter((d) => d.id !== 'default').length;
+      const inputs = await AudioDevices.list('input');
+      const outputs = await AudioDevices.list('output');
       // The speaker may be another kind of device now; its name is read here anyway.
-      this.noteSpeakerDevice(this.systemAudioCapture);
-      return { inputs: real(AudioDevices.getInputDevices()), outputs: real(AudioDevices.getOutputDevices()) };
+      this.noteSpeakerDevice(this.systemAudioCapture, outputs);
+      return { inputs: real(inputs), outputs: real(outputs) };
     },
   });
   // The app's memory and CPU, per meeting and per run (telemetry/resourceCore.mjs):
@@ -1927,6 +1932,8 @@ export class AppState {
   private _macDockIconOverridden = false; // app.dock.setIcon() has replaced the bundle icon (see utils/disguiseIcon.ts)
   private _ollamaBootstrapPromise: Promise<void> | null = null;
   private screenshotCaptureInProgress: boolean = false;
+  /** From the hide for a picture until the windows are back: on Windows that is before it is saved. */
+  private screenshotWindowsAway: boolean = false;
   private localWhisperRecoveryNotice: LocalWhisperRecoveryNotice | null = null;
   // Family-keyed stash for the generalized ONNX load-sentinel recovery
   // notices (intent / embeddings / reranker). Whisper keeps its dedicated
@@ -2083,6 +2090,7 @@ export class AppState {
     });
     this.windowHelper.onVisibilityChange(() => this.phoneVisibility?.windowChanged());
     this.phoneVisibility.start();
+    PhoneMirrorService.getInstance().onPhoneOnlyStart(() => this.hideOverlayForPhoneOnly());
     // Closing the notepad never leaves the screen empty (utils/meetingSurface.ts):
     // after a Stop it brings up the launcher Stop held back (endMeeting); during
     // a notepad meeting it goes home, as the overlay's logo does, and the
@@ -4120,6 +4128,7 @@ export class AppState {
     saysWhenOpen: (source) => SAYS_WHEN_OPEN.has(this._sttGapProvider[source].effective),
     // Our relay (natively-api, lib/echoGate.js); with any other provider the echo comes as text.
     holdsEchoBack: () => this._sttGapProvider.mic.effective === 'natively',
+    micLineOpen: () => (this.googleSTT_User as { isLineOpen?: () => boolean } | null)?.isLineOpen?.() ?? true,
   });
 
   /**
@@ -4590,7 +4599,7 @@ export class AppState {
       const { Notification } = require('electron');
       return Notification.isSupported() ? new Notification(options) : null;
     },
-    blocked: () => nativePromptsBlocked(() => this.isUndetectable) || this.getDisguise() !== 'none',
+    blocked: () => nativePromptsBlocked(() => this.isUndetectable) || this.getDisguise() !== 'none' || this.isPhoneOnlyOutputActive(),
     onKeepListening: () => this.meetingAutoStop.keepGoing(),
   });
 
@@ -4799,7 +4808,7 @@ export class AppState {
    * The engine now only answers or stays silent — see ANSWER_FLOOR.
    */
 
-  /** before-quit: release the Smart Turn session before the process winds down. */
+  /** before-quit: end the on-device model before the process winds down. */
   public disposeAutoAnswerForShutdown(): void {
     // A quit while the on-device model loads left the crash marker of that load
     // behind, and the next launch then ran without the model.
@@ -5750,7 +5759,7 @@ export class AppState {
         this._systemAudioStartedAtMs = Date.now();
       }
       if (stuckTimer) clearTimeout(stuckTimer);
-      stuckTimer = setTimeout(() => {
+      const armed: NodeJS.Timeout = stuckTimer = setTimeout(async () => {
         if (this.systemAudioCapture !== capture) return; // capture was replaced
         if (chunkCount > 0) return;                       // already producing
         if (!this.isMeetingActive) return;                // meeting ended
@@ -5767,8 +5776,10 @@ export class AppState {
         // constraint — only relevant on macOS. detectSameInputOutputDevice
         // is itself macOS-specific; skip the check on other platforms.
         const sameDeviceName = process.platform === 'darwin'
-          ? this.detectSameInputOutputDevice()
+          ? await this.detectSameInputOutputDevice()
           : null;
+        // While the devices were listed: sound came, or the capture was stopped, started again or replaced.
+        if (stuckTimer !== armed || this.systemAudioCapture !== capture || !this.isMeetingActive) return;
         if (sameDeviceName) {
           handleSystemAudioHealthDecision(systemAudioHealth.handle({
             kind: 'same-device-route-detected',
@@ -5873,8 +5884,6 @@ export class AppState {
         }
         // A stand-in while the provider is down (sttFailover.ts); nothing otherwise.
         this._sttFailover.system?.write(chunk);
-        // Smart Turn ring buffer (256 KB, interviewer channel only). Cheap
-        // int16 copy; skipped entirely while Auto Answer is off.
         // Counted last, when this chunk is on its way (meetingAudio.ts).
         countHeard(captured, chunk === captured && !!this.googleSTT);
       }
@@ -5962,10 +5971,10 @@ export class AppState {
     this.meetingAudio.device('mic', this._lastRequestedInputDeviceId || this._lastObservedDefaultInputId);
   }
 
-  /** The speaker `capture` listens to, asked of the system. Only its kind is kept. Never throws: a meeting is saved right after it. */
-  private noteSpeakerDevice(capture: SystemAudioCapture | null): void {
+  /** The speaker `capture` listens to, by its name in `outputs`. Only its kind is kept. Never throws: a meeting is saved right after it. */
+  private noteSpeakerDevice(capture: SystemAudioCapture | null, outputs: AudioDevice[]): void {
     if (!capture) return;
-    try { this.meetingAudio.device('system', this.getEffectiveOutputDeviceName(capture.getRequestedDeviceId() ?? undefined)); } catch { /* its kind stays as it was */ }
+    try { this.meetingAudio.device('system', this.getEffectiveOutputDeviceName(capture.getRequestedDeviceId() ?? undefined, outputs)); } catch { /* its kind stays as it was */ }
   }
 
   private wireMicCapture(capture: MicrophoneCapture, label: string = ''): void {
@@ -6078,10 +6087,12 @@ export class AppState {
       // Darwin-only: Windows BT mics don't exhibit this exact rate collapse.
       if (!hfpDegradationChecked && process.platform === 'darwin' && this.microphoneCapture === capture) {
         hfpDegradationChecked = true;
-        try {
+        void (async () => { try {
           const nativeRate = capture.getNativeSampleRate?.() ?? 0;
           if (nativeRate > 0 && nativeRate <= 24000) {
-            const builtIn = this.findBuiltInInputDevice();
+            const builtIn = this.findBuiltInInputDevice(await AudioDevices.list('input'));
+            // The meeting can end in that wait, or go on with another mic.
+            if (!this.isMeetingActive || this.microphoneCapture !== capture) return;
             const alreadyBuiltIn =
               !!builtIn &&
               !!this._lastRequestedInputDeviceId &&
@@ -6092,17 +6103,10 @@ export class AppState {
               // Auto-switch to the built-in mic — the "just works" path. The BT
               // device stays the audio OUTPUT (A2DP), so the user keeps hearing
               // the meeting in their earbuds. reconfigureAudio tears down +
-              // recreates the mic capture, so defer it off the data handler to
-              // avoid re-entrancy on the live stream.
+              // recreates the mic capture; the wait above has left the data
+              // handler, so the live stream is not re-entered.
               console.warn(`${prefix}Mic native rate ${nativeRate}Hz indicates Bluetooth HFP (degraded). Auto-switching to built-in mic "${builtIn.name}".`);
-              const outputId = this._lastRequestedOutputDeviceId;
-              setImmediate(() => {
-                if (this.isMeetingActive && this.microphoneCapture === capture) {
-                  void this.reconfigureAudio(builtIn.id, outputId).catch(err =>
-                    console.warn(`${prefix}HFP auto-switch reconfigure failed:`, err),
-                  );
-                }
-              });
+              await this.reconfigureAudio(builtIn.id, this._lastRequestedOutputDeviceId, { insteadOf: capture });
             } else if (!builtIn) {
               console.warn(`${prefix}Mic in HFP (native ${nativeRate}Hz) but no built-in mic to switch to.`);
               this.sendAudioCaptureFailed({
@@ -6121,7 +6125,7 @@ export class AppState {
           }
         } catch (e) {
           console.warn(`${prefix}HFP degradation check failed (non-fatal):`, e);
-        }
+        } })();
       }
 
       if (!zerofillLatched && !zerofillTriggered) {
@@ -6168,7 +6172,7 @@ export class AppState {
         // Paused from the notepad, the same: silence (transcriptionPause.ts).
         const heard = this.transcriptionPause.gate(meetingMuteSync.gate(chunk));
         this.audioLevelMeter.note('mic', this.transcriptionPause.isPaused() ? 0 : audioLevel(heard));
-        this.googleSTT_User?.write(heard);
+        this.googleSTT_User?.write(this.sttGap.forMicConnection(heard));
         // Gap recovery's ring buffer (sttGapRecovery.ts): a copy, nothing waits.
         if (this.sttGap.isActive()) {
           if (!gapRate) gapRate = capture.getSampleRate();
@@ -6493,6 +6497,18 @@ export class AppState {
     // does not negotiate input while the aggregate device IO proc is active.
     // Mic usually survives sleep, but recreate to be safe; cpal exclusive mode
     // on Windows can silently drop the stream.
+    const micFailed = (err: unknown) => {
+      console.error('[Main] Resume: failed to restart mic capture:', err);
+      this.meetingAudio.captureFailed('mic', err);
+      this.sendAudioCaptureFailed( {
+        channel: 'mic',
+        message: 'Microphone did not restart after wake. Close other apps using the mic, then restart the meeting.',
+        attempt: 0,
+        maxAttempts: 0,
+        terminal: true,
+        stuck: false,
+      });
+    };
     const sleptMic = this.microphoneCapture;
     if (sleptMic) {
       try {
@@ -6512,18 +6528,10 @@ export class AppState {
         this._micSttRateApplied = false;
         this.wireMicCapture(this.microphoneCapture, '(Resume)');
         this.microphoneCapture.start();
+        this.whenMicFailsToOpen(this.microphoneCapture, micFailed);
       }
     } catch (err) {
-      console.error('[Main] Resume: failed to restart mic capture:', err);
-      this.meetingAudio.captureFailed('mic', err);
-      this.sendAudioCaptureFailed( {
-        channel: 'mic',
-        message: 'Microphone did not restart after wake. Close other apps using the mic, then restart the meeting.',
-        attempt: 0,
-        maxAttempts: 0,
-        terminal: true,
-        stuck: false,
-      });
+      micFailed(err);
     }
 
     // System audio (CoreAudio Tap is the most fragile across sleep cycles).
@@ -6663,13 +6671,16 @@ export class AppState {
    * physical hardware (typically AirPods on both sides). Input IDs come from
    * cpal (device name), output IDs come from CoreAudio (UID with optional
    * :input/:output suffix), so direct string comparison won't catch the
-   * conflict. We resolve the output UID to a friendly name via
-   * AudioDevices.getOutputDevices() and compare it to the input name (case-
-   * insensitive). Returns the friendly name when a same-device conflict is
-   * detected, undefined otherwise.
+   * conflict. We resolve the output UID to a friendly name via the list of
+   * outputs and compare it to the input name (case-insensitive). Returns the
+   * friendly name when a same-device conflict is detected, undefined otherwise.
    */
-  private detectSameInputOutputDevice(): string | undefined {
-    return this.checkSameInputOutputDevice(this._lastRequestedInputDeviceId, this._lastRequestedOutputDeviceId);
+  private async detectSameInputOutputDevice(): Promise<string | undefined> {
+    const inputId = this._lastRequestedInputDeviceId;
+    const outputId = this._lastRequestedOutputDeviceId;
+    if (!inputId || !outputId) return undefined;
+    // On the worker thread: a device that is slow to answer held the app here for as long as it took.
+    return this.checkSameInputOutputDevice(inputId, outputId, await AudioDevices.list('output'));
   }
 
   /**
@@ -6679,9 +6690,7 @@ export class AppState {
    * is mutated, which would otherwise interact badly with the skip-if-
    * unchanged early-exit.
    */
-  private checkSameInputOutputDevice(inputId?: string, outputId?: string): string | undefined {
-    if (!inputId || !outputId) return undefined;
-
+  private checkSameInputOutputDevice(inputId: string, outputId: string, outputs: AudioDevice[]): string | undefined {
     // Strip the macOS CoreAudio :input/:output suffix before any comparison —
     // a single Bluetooth device can appear with both suffixes.
     const stripSuffix = (s: string) => s.replace(/:(input|output)$/i, '');
@@ -6694,7 +6703,7 @@ export class AppState {
     // Resolve the output UID to its friendly name and compare to the input
     // name (input IDs from cpal ARE the device name, e.g. "Evin's AirPods Pro").
     try {
-      const outputName = this.getEffectiveOutputDeviceName(outputId);
+      const outputName = this.getEffectiveOutputDeviceName(outputId, outputs);
       if (outputName && outputName.toLowerCase() === inputId.toLowerCase()) {
         return outputName;
       }
@@ -6708,13 +6717,12 @@ export class AppState {
    * Resolve an explicit output device id — or the current default output route
    * when the user selected Default — to the friendly output name. This is only
    * for HFP/default-input decision-making; it must not pin the persisted Default
-   * output selection to a concrete device id.
+   * output selection to a concrete device id. `outputs`: from AudioDevices.list().
    */
-  private getEffectiveOutputDeviceName(outputDeviceId?: string): string {
+  private getEffectiveOutputDeviceName(outputDeviceId: string | undefined, outputs: AudioDevice[]): string {
     const stripSuffix = (s: string) => s.replace(/:(input|output)$/i, '');
 
     try {
-      const outputs = AudioDevices.getOutputDevices();
       const resolveOutputName = (id?: string): string => {
         if (!id) return '';
         const outputBase = stripSuffix(id).toLowerCase();
@@ -6745,11 +6753,8 @@ export class AppState {
    * tap. Falls back to any other input that isn't the conflicting device.
    * Returns undefined if nothing else is plugged in.
    */
-  private pickFallbackInputDevice(conflictingName: string): { id: string; name: string } | undefined {
+  private pickFallbackInputDevice(conflictingName: string, inputs: AudioDevice[]): AudioDevice | undefined {
     try {
-      const inputs = AudioDevices.getInputDevices();
-      if (!inputs?.length) return undefined;
-
       const stripSuffix = (s: string) => s.replace(/:(input|output)$/i, '');
       const conflictBase = stripSuffix(conflictingName).toLowerCase();
       const isConflicting = (d: { id: string; name: string }) =>
@@ -6804,14 +6809,9 @@ export class AppState {
     return families.some(f => n.includes(f));
   }
 
-  /** Find the built-in mic among current input devices, if present. */
-  private findBuiltInInputDevice(): { id: string; name: string } | undefined {
-    try {
-      const builtIn = AudioDevices.getInputDevices().find(d => isBuiltInMicrophoneName(d.name, process.platform));
-      return builtIn ? { id: builtIn.id, name: builtIn.name } : undefined;
-    } catch {
-      return undefined;
-    }
+  /** Find the built-in mic among these input devices, if present. */
+  private findBuiltInInputDevice(inputs: AudioDevice[]): AudioDevice | undefined {
+    return inputs.find(d => isBuiltInMicrophoneName(d.name, process.platform));
   }
 
   /**
@@ -6824,7 +6824,7 @@ export class AppState {
    * meeting start. REQUIRES physical verification: that a CoreAudio device name
    * opens as the same cpal device.
    */
-  private followedInputDeviceId(requested?: string | null): string | null | undefined {
+  private async followedInputDeviceId(requested?: string | null): Promise<string | null | undefined> {
     try {
       if (SettingsManager.getInstance().get('followMeetingAppMicDevice') !== true) return requested;
       const norm = this.normalizeDeviceId(requested);
@@ -6835,7 +6835,7 @@ export class AppState {
       const target = meetingAppInputDevice(process.platform, micUsers, { pid: process.pid, execPath: process.execPath });
       if (!target) return requested;
       // Only a device we actually enumerate as an input, matched by name.
-      const known = AudioDevices.getInputDevices().some((d) => d.id.toLowerCase() === target.toLowerCase() || d.name.toLowerCase() === target.toLowerCase());
+      const known = (await AudioDevices.list('input')).some((d) => d.id.toLowerCase() === target.toLowerCase() || d.name.toLowerCase() === target.toLowerCase());
       const follow = deviceToFollow({ enabled: true, userPinned: false, currentDeviceId: norm ?? 'default', target });
       if (follow && known) {
         console.log(`[Main] Following the meeting app's microphone: "${target}"`);
@@ -6848,12 +6848,53 @@ export class AppState {
     }
   }
 
+  /**
+   * The saved output for the captures a meeting builds, or none while it is not
+   * connected. The native side opens the default for a missing device anyway
+   * (core_audio.rs, loopback_target.rs), but with its id on record the meeting
+   * does not follow the default from there: headphones connected later take the
+   * other side with them. (macOS lets go of the id after two looks of the
+   * default-output watcher, pickedOutputIsGone, but not when they come back
+   * before that; Windows keeps it.) The choice stays saved for the next meeting.
+   * Listed on a worker thread, and only when a device is picked.
+   */
+  private async connectedOutputDeviceId(requested?: string | null): Promise<string | null | undefined> {
+    const id = this.normalizeDeviceId(requested);
+    if (!id || id === 'sck' || !isOutputDeviceGone(id, await AudioDevices.list('output'))) return requested;
+    console.warn(`[Main] Output device "${id}" is not connected. Following the system default.`);
+    return undefined;
+  }
+
+  /** The last lists asked for by listAudioDevices(). */
+  private _deviceLists: Promise<unknown> = Promise.resolve();
+
+  /**
+   * The devices connected now, from a worker thread: one that is slow to answer held the
+   * whole app as a meeting started and at each switch of the microphone (2027-01-01).
+   * One request after the other, so what was asked for last is also applied last.
+   */
+  private listAudioDevices(): Promise<[inputs: AudioDevice[], outputs: AudioDevice[]]> {
+    const lists = this._deviceLists.then(() => Promise.all([AudioDevices.list('input'), AudioDevices.list('output')]));
+    this._deviceLists = lists.catch((): void => undefined);
+    return lists;
+  }
+
+  /** `insteadOf`: nothing happens if the meeting has another microphone open by then. */
   private async reconfigureAudio(
     inputDeviceId?: string | null,
     outputDeviceId?: string | null,
-    options: { start?: boolean } = {},
+    options: { start?: boolean; insteadOf?: MicrophoneCapture } = {},
   ): Promise<void> {
     console.log(`[Main] Reconfiguring Audio: Input=${inputDeviceId}, Output=${outputDeviceId}`);
+
+    const generation = this._meetingGeneration;
+    const keepsOutput = outputDeviceId === this._lastRequestedOutputDeviceId;
+    const [inputs, outputs] = await this.listAudioDevices();
+    // The meeting can end in that wait: what is built after it would be nobody's.
+    if (!this.isMeetingActive || this._meetingGeneration !== generation) return;
+    if (options.insteadOf && this.microphoneCapture !== options.insteadOf) return;
+    // Or the output can be let go of (pickedOutputIsGone), and must not come back with this.
+    if (keepsOutput) outputDeviceId = this._lastRequestedOutputDeviceId;
 
     // PERF: skip the entire destroy+recreate cycle when neither device changed
     // since the last reconfigure AND both captures already exist. Each
@@ -6877,9 +6918,9 @@ export class AppState {
     // unplugged the built-in fallback after the first reconfigure).
     let micAutoSwitched = false;
     if (wantedInput && wantedOutput) {
-      const conflict = this.checkSameInputOutputDevice(wantedInput, wantedOutput);
+      const conflict = this.checkSameInputOutputDevice(wantedInput, wantedOutput, outputs);
       if (conflict) {
-        const fallback = this.pickFallbackInputDevice(conflict);
+        const fallback = this.pickFallbackInputDevice(conflict, inputs);
         if (fallback) {
           console.warn(`[Main] I/O conflict detected (${conflict} on both sides). Auto-switching mic to "${fallback.name}".`);
           wantedInput = this.normalizeDeviceId(fallback.id);
@@ -6910,14 +6951,12 @@ export class AppState {
     // switch above fired, or no built-in mic exists (e.g. Mac mini / desktop).
     if (!micAutoSwitched) {
       try {
-        const inputs = AudioDevices.getInputDevices();
-
         const explicitName = wantedInput
           ? inputs.find(d => d.id === wantedInput)?.name ?? ''
           : '';
         const inputIsExplicitBt = !!explicitName && this.isBluetoothInputName(explicitName);
 
-        const outputName = this.getEffectiveOutputDeviceName(wantedOutput);
+        const outputName = this.getEffectiveOutputDeviceName(wantedOutput, outputs);
         this.meetingAudio.device('system', outputName);
         const outputIsBt = !!outputName && this.isBluetoothInputName(outputName);
         const outputResolutionUnknown = !!wantedOutput && !outputName;
@@ -6926,7 +6965,7 @@ export class AppState {
 
         if (willBeHfp) {
           const fromLabel = inputIsExplicitBt ? explicitName : (outputName || 'Bluetooth mic');
-          const builtIn = this.findBuiltInInputDevice();
+          const builtIn = this.findBuiltInInputDevice(inputs);
           if (builtIn && this.normalizeDeviceName(builtIn.name) !== this.normalizeDeviceName(fromLabel)) {
             console.warn(`[Main] Bluetooth mic ("${fromLabel}") would force HFP (low quality). Auto-switching mic to "${builtIn.name}" to keep it in A2DP.`);
             wantedInput = this.normalizeDeviceId(builtIn.id);
@@ -6957,14 +6996,13 @@ export class AppState {
     // finally reaches it.
     //
     // NOT free of HAL contact: nativeModuleLoader.ts documents that on macOS
-    // getInputDevices() instantiates cpal::default_host() and registers this
+    // listing the inputs instantiates cpal::default_host() and registers this
     // process with the CoreAudio HAL, which lights the orange menu-bar mic
-    // indicator. That is why this gate lives HERE — inside reconfigureAudio, at
-    // meeting start, after three earlier getInputDevices() calls in this same
-    // function — and must not be hoisted to app launch.
+    // indicator. That is why the list is made HERE — inside reconfigureAudio, at
+    // meeting start — and must not be hoisted to app launch.
     let unavailableInput: { requested: string; reason: string } | null = null;
     if (wantedInput) {
-      const resolution = resolveRequestedInputDevice(wantedInput, AudioDevices.getInputDevices());
+      const resolution = resolveRequestedInputDevice(wantedInput, inputs);
       // Only 'missing' — a device the enumeration positively did not contain.
       // 'unverifiable' means the enumeration itself told us nothing (native
       // module absent, or Rust swallowed a host.input_devices() error and
@@ -7020,6 +7058,7 @@ export class AppState {
     }
 
     const screenCapability = await resolveMacSystemAudioCapability('audio reconfigure');
+    if (!this.isMeetingActive || this._meetingGeneration !== generation) return;
     if (screenCapability.effectiveDenied) {
       const message = screenCapability.message ?? formatPermissionMessage('screen-recording-denied');
       console.warn('[Main] Skipping SystemAudioCapture reconfigure — Screen Recording permission denied. Meeting will run mic-only.');
@@ -7076,6 +7115,9 @@ export class AppState {
       const oldMicrophoneCapture = this.microphoneCapture;
       this.microphoneCapture = null;
       await oldMicrophoneCapture.destroy();
+      // A slow one takes seconds to close. The meeting can have ended by then, or
+      // another change of device have built its own microphone.
+      if (!this.isMeetingActive || this._meetingGeneration !== generation || this.microphoneCapture) return;
     }
 
     try {
@@ -7128,7 +7170,7 @@ export class AppState {
           wantedInput ?? '',
           'default',
         ].filter(Boolean));
-        const candidates = AudioDevices.getInputDevices()
+        const candidates = inputs
           .map((d) => d.id)
           .filter((id) => id && !tried.has(id));
         let success = false;
@@ -7304,8 +7346,8 @@ export class AppState {
       const meetingAudio = this._meetingAudioRequest;
       if (meetingAudio && !this.systemAudioCapture && !this.microphoneCapture) {
         await this.reconfigureAudio(
-          this.followedInputDeviceId(meetingAudio.inputDeviceId),
-          meetingAudio.outputDeviceId,
+          await this.followedInputDeviceId(meetingAudio.inputDeviceId),
+          await this.connectedOutputDeviceId(meetingAudio.outputDeviceId),
           { start: false },
         );
       }
@@ -7626,7 +7668,7 @@ export class AppState {
     this._playsOnId = this._lastObservedDefaultOutputId ?? '';
     console.log(`[DefaultOutputWatcher] Started. Initial default output: ${this._lastObservedDefaultOutputId || '(none)'}`);
 
-    this._defaultOutputWatcherInterval = setInterval(() => {
+    this._defaultOutputWatcherInterval = setInterval(async () => {
       if (this._isQuitting) return;
       if (!this.isMeetingActive) return;
       this.noteWhereItPlays(NativeModule);
@@ -7641,8 +7683,9 @@ export class AppState {
       // Only watch when we're on the default route. If the user explicitly
       // picked an output device, respect that choice, as long as it is there.
       if (this._lastRequestedOutputDeviceId) {
-        const boundId = this.systemAudioCapture.getBoundOutputId();
-        if (!this.pickedOutputIsGone(this._lastRequestedOutputDeviceId, boundId)) return;
+        const capture = this.systemAudioCapture;
+        const boundId = capture.getBoundOutputId();
+        if (!await this.pickedOutputIsGone(this._lastRequestedOutputDeviceId, boundId) || this.systemAudioCapture !== capture) return;
         console.warn('[DefaultOutputWatcher] The picked output device is gone. Following the default output.');
         this.sttGap.outputChanged();
         this._lastRequestedOutputDeviceId = undefined;
@@ -7694,13 +7737,20 @@ export class AppState {
    * 'sck' names the way of capturing, not a device. While every display sleeps it
    * runs on a tap, and the re-probe below brings it back only while it is asked for.
    * Missing twice: a Bluetooth device can vanish for a moment when it changes mode.
+   * Listed on the worker thread: a device that is slow to answer would hold the app
+   * at every look. One look at a time, and an answer that comes after the meeting or
+   * the pick has changed, or while the app quits, counts for nothing.
    */
   private _pickedOutputMissing = 0;
-  private pickedOutputIsGone(pickedId: string, boundId: string): boolean {
-    if (process.platform !== 'darwin' || !boundId || pickedId === 'sck') return false;
-    const listed = AudioDevices.getOutputDevices();
-    const missing = listed.length > 0 && !listed.some((d) => d.id === pickedId);
-    this._pickedOutputMissing = missing ? this._pickedOutputMissing + 1 : 0;
+  private _pickedOutputLookRunning = false;
+  private async pickedOutputIsGone(pickedId: string, boundId: string): Promise<boolean> {
+    if (process.platform !== 'darwin' || !boundId || pickedId === 'sck' || this._pickedOutputLookRunning) return false;
+    const watcher = this._defaultOutputWatcherInterval;
+    this._pickedOutputLookRunning = true;
+    const outputs = await AudioDevices.list('output').finally(() => { this._pickedOutputLookRunning = false; });
+    if (this._isQuitting || !this.isMeetingActive) return false;
+    if (this._defaultOutputWatcherInterval !== watcher || this._lastRequestedOutputDeviceId !== pickedId) return false;
+    this._pickedOutputMissing = isOutputDeviceGone(pickedId, outputs) ? this._pickedOutputMissing + 1 : 0;
     return this._pickedOutputMissing > 1;
   }
 
@@ -7850,6 +7900,7 @@ export class AppState {
   // this._lastRequestedInputDeviceId (empty = the new default).
   private _defaultInputWatcherInterval: NodeJS.Timeout | null = null;
   private _lastObservedDefaultInputId = '';
+  private _micOpening: Promise<void> | null = null;
   /** The last look found no microphone at all. */
   private _defaultInputGone = false;
 
@@ -7860,31 +7911,59 @@ export class AppState {
       console.log('[DefaultInputWatcher] Native getDefaultInputDeviceId unavailable — skipping.');
       return;
     }
-    const read = (): string => {
-      try { return NativeModule.getDefaultInputDeviceId() || ''; } catch { return ''; }
+    // On a worker thread: the device is asked for its name, and one that is slow to answer
+    // held the app at every look (2027-01-01). An older native module asks here.
+    const read = async (): Promise<string> => {
+      try {
+        return (await (NativeModule.defaultInputDeviceIdInBackground ?? NativeModule.getDefaultInputDeviceId)()) || '';
+      } catch { return ''; }
     };
-    this._lastObservedDefaultInputId = read();
-    this.noteMicDevice();
-    console.log(`[DefaultInputWatcher] Started. Initial default input: ${this._lastObservedDefaultInputId || '(none)'}`);
 
-    this._defaultInputWatcherInterval = setInterval(() => {
-      if (this._isQuitting) return;
+    let listing = false;
+    let listed: { current: string; inputs: AudioDevice[] } | null = null;
+    // One question at a time; the first is what the default is now.
+    let asking = true;
+    void read().then((current) => {
+      asking = false;
+      if (this._defaultInputWatcherInterval !== watcher) return;
+      this._lastObservedDefaultInputId = current;
+      this.noteMicDevice();
+      console.log(`[DefaultInputWatcher] Started. Initial default input: ${current || '(none)'}`);
+    });
+    const look = async (): Promise<void> => {
+      if (asking || this._isQuitting) return;
+      let answered = '';
+      if (this.isMeetingActive && this.microphoneCapture) {
+        asking = true;
+        answered = await read();
+        asking = false;
+        if (this._isQuitting || this._defaultInputWatcherInterval !== watcher) return;
+      }
       const mic = this.microphoneCapture;
-      const current = this.isMeetingActive && mic ? read() : '';
+      const current = this.isMeetingActive && mic ? answered : '';
       const returned = !!current && this._defaultInputGone && mic!.isSilent();
       // Kept while a recovery has taken the mic away, or runs: those ticks decide nothing.
       if (this.isMeetingActive && mic && !current) this._defaultInputGone = true;
       else if (current && !returned) this._defaultInputGone = false;
-      // The device list is read only when the default actually moved.
       const moved = !!current && (current !== this._lastObservedDefaultInputId || returned);
-      const changedToBluetooth = moved && this.isBluetoothInputName(current);
-      let selectable = false;
-      if (moved && !isInternalCaptureDevice(current)) {
-        try {
-          const want = current.toLowerCase();
-          selectable = AudioDevices.getInputDevices().some((d) => d.id.toLowerCase() === want || d.name.toLowerCase() === want);
-        } catch { /* unreadable list: stay on the current mic */ }
+      // The devices are listed only when the default actually moved, on a worker thread.
+      // Then everything is looked at again: the mic, the pick and the default can have changed.
+      if (moved && listed?.current !== current) {
+        if (listing) return;
+        listing = true;
+        void AudioDevices.list('input').then((inputs) => {
+          listing = false;
+          if (this._defaultInputWatcherInterval !== watcher) return;
+          listed = { current, inputs };
+          void look();
+        });
+        return;
       }
+      const inputs = listed?.inputs ?? [];
+      listed = null;
+      const changedToBluetooth = moved && this.isBluetoothInputName(current);
+      const want = current.toLowerCase();
+      const selectable = !isInternalCaptureDevice(current) && inputs.some((d) => d.id.toLowerCase() === want || d.name.toLowerCase() === want);
       const decision = defaultInputDecision({
         meetingActive: this.isMeetingActive,
         pinnedInput: this._lastRequestedInputDeviceId,
@@ -7892,9 +7971,10 @@ export class AppState {
         busy: this._micRecoveryInProgress || this._defaultOutputSwitchInProgress || this._systemAudioRecoveryInProgress,
         previous: this._lastObservedDefaultInputId,
         current,
+        openOn: mic && !mic.isSilent() ? mic.getOpenDeviceName() : '',
         returned,
         currentIsBluetooth: changedToBluetooth,
-        builtInAvailable: changedToBluetooth && !!this.findBuiltInInputDevice(),
+        builtInAvailable: changedToBluetooth && !!this.findBuiltInInputDevice(inputs),
         currentSelectable: selectable,
       });
       if (decision === 'skip') return;
@@ -7910,7 +7990,9 @@ export class AppState {
       // Its own three attempts, also after the last microphone was given up on.
       this._micRecoveryAttempts = 0;
       mic!.emit('error', new Error(`Default microphone changed to "${current}"`));
-    }, 4000);
+    };
+    const watcher = setInterval(() => void look(), 4000);
+    this._defaultInputWatcherInterval = watcher;
   }
 
   private stopDefaultInputWatcher(): void {
@@ -8253,8 +8335,14 @@ export class AppState {
               return;
             }
 
-            // Tear down + recreate the mic. Because MicrophoneCapture is lazy-init,
-            // mic.start() constructs the cpal input stream. System audio is
+            // A picked mic is opened by its name. Listed on a worker thread first: the
+            // native side then asks that one device only, and none at all for a mic
+            // that is gone (2027-01-01).
+            const inputs = this._lastRequestedInputDeviceId ? await AudioDevices.list('input') : [];
+            if (!isMicRecoveryCurrentMeeting()) return;
+
+            // Tear down + recreate the mic. mic.start() opens the cpal input
+            // stream, and whenOpen() waits for it. System audio is
             // already paused (above the loop) so cpal does not negotiate the mic
             // stream while the CoreAudio aggregate device IO proc is active —
             // same HAL ordering invariant as startMeeting.
@@ -8283,7 +8371,9 @@ export class AppState {
               this.wireMicCapture(this.microphoneCapture, '(Recovery)');
 
               try {
+                if (resolveRequestedInputDevice(this._lastRequestedInputDeviceId, inputs).status === 'missing') throw new Error('the device is not connected');
                 this.microphoneCapture.start();
+                await freshMic.whenOpen();
               } catch (startErr) {
                 // FALL BACK ON THE SURFACE THAT ACTUALLY THROWS.
                 //
@@ -8292,7 +8382,7 @@ export class AppState {
                 // LAZY: its constructor never touches the HAL (doing so would
                 // light the macOS orange mic indicator outside a meeting), so a
                 // missing or unopenable device cannot be detected until start()
-                // builds the native monitor. Every recovery attempt therefore
+                // opens it (start() throws, or whenOpen() rejects). Every recovery attempt therefore
                 // retried the identical dead device id forever.
                 const failedDeviceId = this._lastRequestedInputDeviceId;
                 if (!failedDeviceId) throw startErr;
@@ -8310,6 +8400,8 @@ export class AppState {
                 if (!isMicRecoveryCurrentMeeting() || this.microphoneCapture !== freshMic) return;
                 this._lastRequestedInputDeviceId = undefined;
                 this.microphoneCapture.start();
+                await freshMic.whenOpen();
+                if (!isMicRecoveryCurrentMeeting() || this.microphoneCapture !== freshMic) return;
                 this.broadcastDeviceSelection({
                   kind: 'input',
                   requested: failedDeviceId,
@@ -8533,6 +8625,7 @@ export class AppState {
       this.audioTestCapture = new MicrophoneCapture(deviceId || undefined);
       attachAudioTestListeners(this.audioTestCapture);
       this.audioTestCapture.start();
+      await this.audioTestCapture.whenOpen();
     } catch (err) {
       console.warn('[Main] Failed to start audio test on preferred device. Falling back to default.', err);
       // RC-02 fix: explicitly stop and null the failed capture before creating
@@ -8546,6 +8639,7 @@ export class AppState {
         this.audioTestCapture = new MicrophoneCapture();
         attachAudioTestListeners(this.audioTestCapture);
         this.audioTestCapture.start();
+        await this.audioTestCapture.whenOpen();
       } catch (fallbackErr) {
         console.error('[Main] Failed to start audio test:', fallbackErr);
         throw fallbackErr;
@@ -8698,22 +8792,19 @@ export class AppState {
    * watchdog never armed and the whole meeting sat dead behind one generic
    * banner. Live-reproduced in scripts/audit/F-105-repro.mjs.
    *
-   * Mic first — the lazy mic start constructs the cpal input stream; doing it
-   * before the CoreAudio tap avoids HAL contention (same ordering invariant
-   * as every call site this replaces).
+   * Mic first — its start opens the cpal input stream; doing that before the
+   * CoreAudio tap avoids HAL contention (same ordering invariant as every call
+   * site this replaces). The mic opens on a thread of its own, and the system
+   * capture's thread waits for it (native microphone::wait_until_open).
    */
   private startCaptureChannels(context: string): CaptureChannelStartResult {
     const started = { mic: false, system: false };
     // Whether the capture itself is what failed: after it the speech provider starts.
     let captureStarted = false;
-    try {
-      this.microphoneCapture?.start();
-      captureStarted = true;
-      this.googleSTT_User?.start();
-      started.mic = true;
-    } catch (err) {
+    const mic = this.microphoneCapture;
+    const micFailed = (err: unknown, capture: boolean) => {
       console.error(`[Main] ${context}: mic channel failed to start:`, err);
-      if (!captureStarted) this.meetingAudio.captureFailed('mic', err);
+      if (capture) this.meetingAudio.captureFailed('mic', err);
       this.sendAudioCaptureFailed({
         channel: 'mic',
         // The cause is in the log line above.
@@ -8723,6 +8814,15 @@ export class AppState {
         terminal: true,
         stuck: false,
       });
+    };
+    try {
+      this.microphoneCapture?.start();
+      captureStarted = true;
+      if (mic) this.whenMicFailsToOpen(mic, (err) => micFailed(err, true));
+      this.googleSTT_User?.start();
+      started.mic = true;
+    } catch (err) {
+      micFailed(err, !captureStarted);
     }
     captureStarted = false;
     try {
@@ -8747,12 +8847,33 @@ export class AppState {
     // a meeting begun without audio (Ambient AI Chat) becomes one with it: only
     // when a capture actually started, or the overlay would say it is listening
     // to nothing.
-    const begunWithout = this._meetingWithoutAudio;
-    if (this.isMeetingActive && ((started.mic && this.microphoneCapture) || (started.system && this.systemAudioCapture))) {
+    const hears = () => {
+      const begunWithout = this._meetingWithoutAudio;
       this.setMeetingWithoutAudio(false);
       if (begunWithout) this.meetingHearsNow();
+    };
+    if (this.isMeetingActive && started.system && this.systemAudioCapture) hears();
+    else if (this.isMeetingActive && started.mic && mic) {
+      // The mic alone: not before it is really open.
+      const generation = this._meetingGeneration;
+      void mic.whenOpen().then(() => {
+        if (this.isMeetingActive && this._meetingGeneration === generation && this.microphoneCapture === mic) hears();
+      }, () => { /* reported above */ });
     }
     return started;
+  }
+
+  /**
+   * The mic opens after start() has returned. `failed`: it could not, and it is still the
+   * meeting's. Told once: a meeting's start goes through startCaptureChannels twice.
+   */
+  private whenMicFailsToOpen(mic: MicrophoneCapture, failed: (err: unknown) => void): void {
+    const opening = mic.whenOpen();
+    if (opening === this._micOpening) return;
+    this._micOpening = opening;
+    opening.catch((err) => {
+      if (this.isMeetingActive && this.microphoneCapture === mic) failed(err);
+    });
   }
 
   /**
@@ -9195,8 +9316,13 @@ export class AppState {
           // Check for audio configuration preference
           if (metadata?.audio) {
             // Follow the meeting app's microphone when the setting is on and no device is pinned (no-op otherwise).
-            const followedInput = this.followedInputDeviceId(metadata.audio.inputDeviceId);
-            await this.reconfigureAudio(followedInput, metadata.audio.outputDeviceId);
+            const followedInput = await this.followedInputDeviceId(metadata.audio.inputDeviceId);
+            const connectedOutput = await this.connectedOutputDeviceId(metadata.audio.outputDeviceId);
+            if (!isCurrentMeeting()) {
+              abortStaleAudioInit();
+              return;
+            }
+            await this.reconfigureAudio(followedInput, connectedOutput);
             if (!isCurrentMeeting()) {
               abortStaleAudioInit();
               return;
@@ -9768,7 +9894,11 @@ export class AppState {
         // 2b. What the meeting heard (audio/meetingAudio.ts): after the last
         //     lines, before stopMeeting() lets go of the meeting's id. The
         //     captures are closed, so reading the speaker's name costs no audio.
-        this.noteSpeakerDevice(dyingSystemCapture);
+        //     Two seconds at most: the meeting is saved after it.
+        if (dyingSystemCapture) {
+          const outputs = await Promise.race([AudioDevices.list('output'), new Promise<undefined>((r) => { setTimeout(r, 2000); })]);
+          if (outputs) this.noteSpeakerDevice(dyingSystemCapture, outputs);
+        }
         this.meetingAudio.end();
         this.resourceUsage.meetingEnded();
 
@@ -10511,6 +10641,33 @@ export class AppState {
     this.phoneVisibility?.request(visible, requestId);
   }
 
+  /** Whether Phone-only output (#878) is currently keeping desktop windows hidden. */
+  public isPhoneOnlyOutputActive(): boolean {
+    try {
+      return PhoneMirrorService.getInstance().isPhoneOnlyOutputActive();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Phone-only output (#878) just took effect: an overlay on screen goes away.
+   * The Launcher is left alone, so Settings stays while the user switches it on
+   * or scans the pairing code there.
+   */
+  private hideOverlayForPhoneOnly(): void {
+    if (!this.isPhoneOnlyOutputActive()) return;
+    if (this.windowHelper.getCurrentWindowMode() === 'overlay' && this.windowHelper.isVisible()) this.hideMainWindow();
+  }
+
+  /** Switch Phone-only output (#878) on or off, from Settings or from the phone. */
+  public async setPhoneOnlyOutput(enabled: boolean): Promise<import('./services/PhoneMirrorService').PhoneMirrorInfo> {
+    const svc = PhoneMirrorService.getInstance();
+    const info = await svc.setPhoneOnlyOutput(enabled);
+    this.hideOverlayForPhoneOnly();
+    return info;
+  }
+
   private revealAfterMirrorHide(show: () => void): void {
     const reveal = presentationMirrorGuard?.noteUserReveal();
     if (!(reveal?.restored && this.windowHelper.isVisible())) show();
@@ -10552,8 +10709,8 @@ export class AppState {
     if (win && !win.isDestroyed()) win.webContents.send('stealth:mirror-notice', kind);
   }
 
-  public isScreenshotCaptureInProgress(): boolean {
-    return this.screenshotCaptureInProgress;
+  public areWindowsAwayForScreenshot(): boolean {
+    return this.screenshotWindowsAway;
   }
 
   private createScreenshotCaptureSession(
@@ -10720,6 +10877,7 @@ export class AppState {
 
     const session = this.createScreenshotCaptureSession(captureKind, restoreFocus);
     this.screenshotCaptureInProgress = true;
+    this.screenshotWindowsAway = true;
     // The phone mirror's Show / Hide button ignores this hide, and a tap
     // during it waits for the restore (#667).
     this.phoneVisibility?.holdStart();
@@ -10737,18 +10895,31 @@ export class AppState {
       return await capture(session);
     } finally {
       try {
-        this.restoreWindowsAfterScreenshot(session);
+        if (!session.restored) this.restoreWindowsAfterScreenshot(session);
       } finally {
         this.screenshotCaptureInProgress = false;
+        this.screenshotWindowsAway = false;
         this.phoneVisibility?.holdEnd();
       }
     }
   }
 
+  /**
+   * Windows: the picture is in memory, so the windows come back now and not after it
+   * was packed and saved (they were gone for 0.21 s instead of 0.08 s). macOS: when it
+   * is saved, as before.
+   */
+  private screenshotPictureTaken(session: ScreenshotCaptureSession, platform: NodeJS.Platform = process.platform): void {
+    if (platform !== 'win32' || session.restored) return;
+    session.restored = true;
+    this.screenshotWindowsAway = false; // the mirror guard looks at the windows again
+    this.restoreWindowsAfterScreenshot(session);
+  }
+
   // Screenshot management methods
   public async takeScreenshot(restoreFocus: boolean = true): Promise<string> {
     return this.withScreenshotCaptureSession('full', restoreFocus, (session) =>
-      this.screenshotHelper.takeScreenshot(this.getTargetDisplayForFullScreenshot(session))
+      this.screenshotHelper.takeScreenshot(this.getTargetDisplayForFullScreenshot(session), () => this.screenshotPictureTaken(session))
     )
   }
 
@@ -10762,15 +10933,17 @@ export class AppState {
     const screenshotPath = await this.takeScreenshot(false);
     const preview = await this.getImagePreview(screenshotPath);
     guideScreenshotTaken();
-    // Ensure the window is visible so the user can see the response without stealing focus
-    this.showMainWindow(true);
-    // win.focus() can cause macOS to re-activate the app. Re-hide the dock
-    // if we are in undetectable mode.
-    if (process.platform === 'darwin' && this.isUndetectable) {
-      if (app.dock) app.dock.hide();  // app.dock is macOS-only (undefined elsewhere); darwin+isUndetectable gated at 6599
-    } else if (process.platform === 'darwin' && this.hideDockIcon) {
-      // "Hide Dock icon" (#786): the same re-activation can reveal the tile.
-      this.reassertDockPolicy();
+    if (!this.isPhoneOnlyOutputActive()) {
+      // Ensure the window is visible so the user can see the response without stealing focus
+      this.showMainWindow(true);
+      // win.focus() can cause macOS to re-activate the app. Re-hide the dock
+      // if we are in undetectable mode.
+      if (process.platform === 'darwin' && this.isUndetectable) {
+        if (app.dock) app.dock.hide();  // app.dock is macOS-only (undefined elsewhere); darwin+isUndetectable gated at 6599
+      } else if (process.platform === 'darwin' && this.hideDockIcon) {
+        // "Hide Dock icon" (#786): the same re-activation can reveal the tile.
+        this.reassertDockPolicy();
+      }
     }
     const mainWindow = this.getMainWindow();
     this.sendToWindow(mainWindow, 'capture-and-process', {
@@ -10898,8 +11071,13 @@ export class AppState {
         if (!captureArea) {
           throw new Error("Selection cancelled");
         }
+        // The selection window was hidden this moment and is on the screen until the next
+        // frame. On Windows the copy starts at once (desktopCapturer took far longer to).
+        if (process.platform === 'win32') await new Promise(resolve => setTimeout(resolve, 40));
       }
 
+      // The windows come back once it is saved: the overlay does not hold a question
+      // for this picture (NativelyInterface tracks the other two kinds only).
       return this.screenshotHelper.takeSelectiveScreenshot(captureArea)
     })
   }
@@ -10931,8 +11109,8 @@ export class AppState {
       throw new Error('No window to capture. Click the window you want, then press the shortcut again.');
     }
     console.log(`[AppState] Active window screenshot: ${target.owner || 'unknown app'} at ${JSON.stringify(area)}`);
-    return this.withScreenshotCaptureSession('selective', restoreFocus, () =>
-      this.screenshotHelper.takeSelectiveScreenshot(area)
+    return this.withScreenshotCaptureSession('selective', restoreFocus, (session) =>
+      this.screenshotHelper.takeSelectiveScreenshot(area, () => this.screenshotPictureTaken(session))
     )
   }
 
@@ -10966,7 +11144,7 @@ export class AppState {
   public async attachClipboardImage(): Promise<{ empty: true } | { success: true; path: string }> {
     const img = clipboard.readImage()
     if (!img || img.isEmpty()) return { empty: true }
-    const png = img.toPNG()
+    const png = await pngOf(img)
     if (!png || png.length === 0) return { empty: true }
     const imagePath = await this.screenshotHelper.addExternalImage(Buffer.from(png), 'png', {
       namePrefix: OVERLAY_PASTE_IMAGE_PREFIX,
@@ -11861,8 +12039,8 @@ export class AppState {
       const meetingAudio = this._meetingAudioRequest;
       if (meetingAudio && !this.systemAudioCapture && !this.microphoneCapture) {
         await this.reconfigureAudio(
-          this.followedInputDeviceId(meetingAudio.inputDeviceId),
-          meetingAudio.outputDeviceId,
+          await this.followedInputDeviceId(meetingAudio.inputDeviceId),
+          await this.connectedOutputDeviceId(meetingAudio.outputDeviceId),
           { start: false },
         );
       }
@@ -13931,7 +14109,7 @@ if (process.env.THINKING_MATRIX === '1') {
       },
       isUndetectable: () => appState.getUndetectable(),
       anyWindowVisible: () => appState.isAnyMirrorHideableWindowVisible(),
-      isBusy: () => appState.isScreenshotCaptureInProgress(),
+      isBusy: () => appState.areWindowsAwayForScreenshot(),
       hideAll: () => appState.hideWindowsForMirroring(),
       restore: (session) => appState.restoreWindowsAfterMirroring(session),
       merge: (earlier, later) => appState.mergeMirroringHides(earlier, later),

@@ -57,6 +57,10 @@ pub mod front_window_rules;
 // places. macOS and Windows implementations side by side.
 pub mod main_stack;
 
+// A screenshot's picture on Windows, without stopping the app for a second.
+// Null everywhere else, with the same export.
+pub mod screen_grab;
+
 // Who speaks in a desktop call: the meeting app's (Zoom, Teams) accessibility
 // tree, flattened for the JS solvers. macOS AX and Windows UI Automation side
 // by side; read on a worker thread.
@@ -402,6 +406,10 @@ impl SystemAudioCapture {
 
         // ALL init + DSP runs in background thread — start() returns INSTANTLY
         self.capture_thread.spawn(move |ending| {
+            microphone::wait_until_open(&stop_signal);
+            if stopped_during_setup(&stop_signal, &tag, "opening the device") {
+                return;
+            }
             let run_started = Instant::now();
             // Dev builds with the fault-injection feature only: fail this
             // run's init the way a busy or missing output does. cfg'd out of
@@ -763,26 +771,80 @@ impl SystemAudioCapture {
     /// run that is capturing gets STOP_JOIN_LIMIT to drop its stream.
     #[napi]
     pub fn stop(&mut self) {
+        self.stopping().wait();
+    }
+
+    /// stop(), with the wait on a worker thread: the promise settles when stop()
+    /// would have returned. The run is told to stop before this returns. On
+    /// Windows the stream takes 0.1-0.2 s to close, in which the main window
+    /// could not come up (2026-12-29).
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn stop_in_background(&mut self) -> napi::bindgen_prelude::AsyncTask<StoppingRun> {
+        napi::bindgen_prelude::AsyncTask::new(self.stopping())
+    }
+
+    /// Tells the current run to stop and hands out its thread; the slot is free.
+    fn stopping(&mut self) -> StoppingRun {
         self.stop_signal.store(true, Ordering::SeqCst);
         let capturing = self.capturing.load(Ordering::SeqCst);
-        let limit = if capturing { STOP_JOIN_LIMIT } else { Duration::ZERO };
+        StoppingRun {
+            limit: if capturing { STOP_JOIN_LIMIT } else { Duration::ZERO },
+            capturing,
+            thread: std::mem::replace(&mut self.capture_thread, CaptureThread::new()),
+            log_id: format!("[SystemAudioCapture] {}", self.log_id),
+            run: self.runs,
+            opening: None,
+        }
+    }
+}
+
+/// A run that was told to stop, and still has to be waited for.
+pub struct StoppingRun {
+    limit: Duration,
+    capturing: bool,
+    thread: CaptureThread,
+    log_id: String,
+    run: u32,
+    /// A microphone's: given up once the wait is over.
+    opening: Option<Arc<Mutex<Option<microphone::Opening>>>>,
+}
+
+impl StoppingRun {
+    fn wait(&mut self) {
         let started = Instant::now();
-        match self.capture_thread.join_within(limit) {
+        match self.thread.join_within(self.limit) {
             JoinOutcome::Idle => {}
             JoinOutcome::Joined => capture_log::record(format!(
-                "[SystemAudioCapture] {} stop: run {} joined in {} ms",
+                "{} stop: run {} joined in {} ms",
                 self.log_id,
-                self.runs,
+                self.run,
                 started.elapsed().as_millis()
             )),
             JoinOutcome::Detached => capture_log::record(format!(
-                "[SystemAudioCapture] {} stop: run {} was still {} after {} ms; it finishes on its own",
+                "{} stop: run {} was still {} after {} ms; it finishes on its own",
                 self.log_id,
-                self.runs,
-                if capturing { "stopping its stream" } else { "setting up" },
+                self.run,
+                if self.capturing { "stopping its stream" } else { "setting up" },
                 started.elapsed().as_millis()
             )),
         }
+        if let Some(opening) = &self.opening {
+            release(opening);
+        }
+    }
+}
+
+impl napi::Task for StoppingRun {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> napi::Result<()> {
+        self.wait();
+        Ok(())
+    }
+
+    fn resolve(&mut self, _env: napi::Env, _output: ()) -> napi::Result<()> {
+        Ok(())
     }
 }
 
@@ -825,57 +887,56 @@ impl Drop for SystemAudioCapture {
 // ============================================================================
 // MICROPHONE CAPTURE (CPAL)
 //
-// Design: The MicrophoneStream (CPAL handle) is recreated on every start()
-// call. This guarantees the ring buffer consumer is always fresh, allowing
-// seamless stop→start restart cycles (e.g. between meetings).
+// Design: every start() opens a new MicrophoneStream (CPAL handle), on the
+// thread that reads it and closes it. The ring buffer consumer is always fresh,
+// allowing seamless stop→start restart cycles (e.g. between meetings).
 // ============================================================================
 
 #[napi]
 pub struct MicrophoneCapture {
+    /// The current run's stop flag. Each start() makes a new one (see SystemAudioCapture).
     stop_signal: Arc<AtomicBool>,
-    capture_thread: Option<thread::JoinHandle<()>>,
+    /// Raised by the current run once the microphone is open.
+    capturing: Arc<AtomicBool>,
+    /// Held from start() until the microphone is open, or stop().
+    opening: Arc<Mutex<Option<microphone::Opening>>>,
+    capture_thread: CaptureThread,
     /// Shared atomic EMITTED sample rate (16000 when resampling, else native).
     /// This is what callers declare to STT providers.
     sample_rate: Arc<AtomicU32>,
     /// Shared atomic NATIVE hardware rate — diagnostics / HFP detection only.
+    /// 0 until the microphone is open.
     native_sample_rate: Arc<AtomicU32>,
     /// Channels the device delivers (one is kept) — diagnostics only.
     channel_count: Arc<AtomicU32>,
-    /// Stores the requested device ID for recreation on restart.
+    /// The device that is open; empty until the microphone is open.
+    device_name: Arc<Mutex<String>>,
     device_id: Option<String>,
-    /// Holds the live CPAL stream. Recreated on each start().
-    input: Option<microphone::MicrophoneStream>,
+    /// start() calls on this instance.
+    runs: u32,
 }
+
+/// How long stop_in_background() waits for a microphone to close, or to finish opening
+/// and then close. One that takes longer is let go and closes on its own.
+const MIC_CLOSE_LIMIT: Duration = Duration::from_secs(10);
 
 #[napi]
 impl MicrophoneCapture {
+    /// Opens nothing: the microphone is opened by start().
     #[napi(constructor)]
-    pub fn new(device_id: Option<String>) -> napi::Result<Self> {
-        // Eagerly create the stream to detect device errors early and read the
-        // native sample rate.
-        let input = match microphone::MicrophoneStream::new(device_id.clone()) {
-            Ok(i) => i,
-            Err(e) => return Err(napi::Error::from_reason(format!("Failed: {}", e))),
-        };
-
-        let native_rate = input.sample_rate();
-        println!(
-            "[MicrophoneCapture] Initialized. Device: {:?}, Rate: {}Hz",
-            device_id, native_rate
-        );
-
-        // Emitted rate is canonical 16kHz unless native is already 16kHz.
-        let emitted_rate = if native_rate == CANONICAL_STT_RATE { native_rate } else { CANONICAL_STT_RATE };
-
-        Ok(MicrophoneCapture {
+    pub fn new(device_id: Option<String>) -> Self {
+        MicrophoneCapture {
             stop_signal: Arc::new(AtomicBool::new(false)),
-            capture_thread: None,
-            sample_rate: Arc::new(AtomicU32::new(emitted_rate)),
-            native_sample_rate: Arc::new(AtomicU32::new(native_rate)),
-            channel_count: Arc::new(AtomicU32::new(input.channels() as u32)),
+            capturing: Arc::new(AtomicBool::new(false)),
+            opening: Arc::new(Mutex::new(None)),
+            capture_thread: CaptureThread::new(),
+            sample_rate: Arc::new(AtomicU32::new(CANONICAL_STT_RATE)),
+            native_sample_rate: Arc::new(AtomicU32::new(0)),
+            channel_count: Arc::new(AtomicU32::new(0)),
+            device_name: Arc::new(Mutex::new(String::new())),
             device_id,
-            input: Some(input),
-        })
+            runs: 0,
+        }
     }
 
     /// EMITTED sample rate — the rate of the PCM handed to STT (16000 when the
@@ -899,68 +960,95 @@ impl MicrophoneCapture {
         self.channel_count.load(Ordering::Acquire)
     }
 
+    /// The device that was opened, also when the default one was asked for: by the
+    /// name getDefaultInputDeviceId() gives it. Empty until the microphone is open.
     #[napi]
-    pub fn start(
+    pub fn get_device_name(&self) -> String {
+        self.device_name.lock().map(|name| name.clone()).unwrap_or_default()
+    }
+
+    /// Returns at once; the promise settles when the microphone is open, or could not be
+    /// opened. The run's own thread opens it, reads it and closes it: a device that is
+    /// slow to answer held the whole app when that was done here (2027-01-01).
+    ///
+    /// After a failure system audio stays waiting (microphone::Opening) until stop().
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn start<'env>(
         &mut self,
+        env: &'env Env,
         callback: ThreadsafeFunction<Buffer>,
         on_speech_ended: Option<ThreadsafeFunction<bool>>,
         on_speech_edge: Option<ThreadsafeFunction<SpeechEdgeEvent>>,
-    ) -> napi::Result<()> {
+    ) -> napi::Result<Object<'env>> {
+        if self.capture_thread.check() == SlotState::Running {
+            return Err(napi::Error::from_reason("Capture already running"));
+        }
+        let (opened, promise) = env.create_deferred::<(), fn(Env) -> napi::Result<()>>()?;
+        self.runs += 1;
+
         let tsfn = callback;
         let speech_ended_tsfn = on_speech_ended;
         let speech_edge_tsfn = on_speech_edge;
         report_speech_edge(channel_state::Channel::User, false, &speech_edge_tsfn);
 
-        self.stop_signal.store(false, Ordering::SeqCst);
+        // Everything this run writes is its own, as in SystemAudioCapture.
+        self.stop_signal = Arc::new(AtomicBool::new(false));
+        self.capturing = Arc::new(AtomicBool::new(false));
+        self.opening = Arc::new(Mutex::new(Some(microphone::Opening::begin())));
+        self.sample_rate = Arc::new(AtomicU32::new(CANONICAL_STT_RATE));
+        self.native_sample_rate = Arc::new(AtomicU32::new(0));
+        self.channel_count = Arc::new(AtomicU32::new(0));
+        self.device_name = Arc::new(Mutex::new(String::new()));
         let stop_signal = self.stop_signal.clone();
+        let capturing = self.capturing.clone();
+        let opening = self.opening.clone();
+        let sample_rate_shared = self.sample_rate.clone();
+        let native_rate_shared = self.native_sample_rate.clone();
+        let channel_count_shared = self.channel_count.clone();
+        let device_name_shared = self.device_name.clone();
+        let device_id = self.device_id.clone();
 
-        // If the stream was consumed by a previous start() cycle, recreate it.
-        // This is the fix for the one-shot take_consumer() bug.
-        if self.input.is_none() {
-            println!("[MicrophoneCapture] Recreating CPAL stream for restart...");
-            match microphone::MicrophoneStream::new(self.device_id.clone()) {
-                Ok(i) => {
-                    let rate = i.sample_rate();
-                    self.native_sample_rate.store(rate, Ordering::Release);
-                    self.channel_count.store(i.channels() as u32, Ordering::Release);
-                    let emitted = if rate == CANONICAL_STT_RATE { rate } else { CANONICAL_STT_RATE };
-                    self.sample_rate.store(emitted, Ordering::Release);
-                    self.input = Some(i);
+        self.capture_thread.spawn(move |ending| {
+            let started = Instant::now();
+            let ready = microphone::MicrophoneStream::new(device_id).and_then(|mut input| {
+                // Stopped meanwhile: it is closed again without having recorded.
+                if stop_signal.load(Ordering::SeqCst) {
+                    return Ok(None);
+                }
+                input.play()?;
+                let consumer = input.take_consumer().ok_or_else(|| anyhow::anyhow!("Failed to get consumer"))?;
+                Ok(Some((input, consumer)))
+            });
+            let (input, mut consumer) = match ready {
+                Ok(Some(ready)) => ready,
+                Ok(None) => {
+                    opened.resolve(|_| Ok(()));
+                    return;
                 }
                 Err(e) => {
-                    return Err(napi::Error::from_reason(format!(
-                        "[MicrophoneCapture] Failed to recreate stream: {}",
+                    capture_log::record(format!(
+                        "[MicrophoneCapture] not opened after {} ms: {}",
+                        started.elapsed().as_millis(),
                         e
-                    )));
+                    ));
+                    ending.set();
+                    opened.reject(napi::Error::from_reason(format!("Failed: {}", e)));
+                    return;
                 }
+            };
+            let native_rate = input.sample_rate();
+            native_rate_shared.store(native_rate, Ordering::Release);
+            channel_count_shared.store(input.channels() as u32, Ordering::Release);
+            if let Ok(mut name) = device_name_shared.lock() {
+                *name = input.device_name().to_string();
             }
-        }
+            // Surfaces CPAL callback-thread errors (USB unplug, device reset,
+            // exclusive-mode steal) to the JS layer.
+            let err_signal = input.err_signal();
+            capturing.store(true, Ordering::SeqCst);
+            release(&opening);
+            opened.resolve(|_| Ok(()));
 
-        let input_ref = self
-            .input
-            .as_mut()
-            .ok_or_else(|| napi::Error::from_reason("Input missing"))?;
-
-        input_ref
-            .play()
-            .map_err(|e| napi::Error::from_reason(format!("{}", e)))?;
-
-        let native_rate = input_ref.sample_rate();
-        self.native_sample_rate.store(native_rate, Ordering::Release);
-        // The DSP thread publishes the rate it really emits (see below).
-        let sample_rate_shared = self.sample_rate.clone();
-
-        let mut consumer = input_ref
-            .take_consumer()
-            .ok_or_else(|| napi::Error::from_reason("Failed to get consumer"))?;
-
-        // Hand the DSP thread a clone of the err_signal so we can surface
-        // CPAL callback-thread errors (USB unplug, device reset, exclusive-
-        // mode steal) to the JS layer instead of just logging to stderr.
-        let err_signal = input_ref.err_signal();
-
-        // DSP thread with silence suppression + WebRTC VAD
-        self.capture_thread = Some(thread::spawn(move || {
             // Anti-aliased resampler native -> 16kHz. Passthrough if native is
             // already 16kHz or construction fails (declared rate always matches
             // the bytes — a mismatch is what produced garbled STT).
@@ -1088,24 +1176,46 @@ impl MicrophoneCapture {
             }
 
             emitter.flush(&tsfn);
+            // Closes the device.
+            let _ = input.pause();
+            drop(input);
             println!("[MicrophoneCapture] DSP thread stopped.");
-        }));
+        });
 
-        Ok(())
+        Ok(promise)
     }
 
+    /// Does not hold the JS thread for long, as SystemAudioCapture::stop().
     #[napi]
     pub fn stop(&mut self) {
-        self.stop_signal.store(true, Ordering::SeqCst);
-        if let Some(handle) = self.capture_thread.take() {
-            let _ = handle.join();
-        }
-        // Pause and destroy the CPAL stream so start() recreates it fresh.
-        if let Some(ref input) = self.input {
-            let _ = input.pause();
-        }
-        self.input = None;
+        let limit = if self.capturing.load(Ordering::SeqCst) { STOP_JOIN_LIMIT } else { Duration::ZERO };
+        self.stopping(limit).wait();
     }
+
+    /// stop(), with the wait on a worker thread: the promise settles when the microphone is
+    /// closed, also when it was still being opened, or after MIC_CLOSE_LIMIT. The run is
+    /// told to stop before this returns.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn stop_in_background(&mut self) -> napi::bindgen_prelude::AsyncTask<StoppingRun> {
+        napi::bindgen_prelude::AsyncTask::new(self.stopping(MIC_CLOSE_LIMIT))
+    }
+
+    fn stopping(&mut self, limit: Duration) -> StoppingRun {
+        self.stop_signal.store(true, Ordering::SeqCst);
+        StoppingRun {
+            limit,
+            capturing: self.capturing.load(Ordering::SeqCst),
+            thread: std::mem::replace(&mut self.capture_thread, CaptureThread::new()),
+            log_id: "[MicrophoneCapture] mic".to_string(),
+            run: self.runs,
+            opening: Some(self.opening.clone()),
+        }
+    }
+}
+
+/// System audio need not wait for this microphone any longer.
+fn release(opening: &Mutex<Option<microphone::Opening>>) {
+    opening.lock().unwrap_or_else(|e| e.into_inner()).take();
 }
 
 impl Drop for MicrophoneCapture {
@@ -1173,8 +1283,8 @@ impl napi::Task for ListDevicesTask {
 }
 
 /// get_input_devices / get_output_devices on a worker thread: on macOS a device
-/// that is slow to answer held the main thread for 10 to 12 s (2026-12-29). JS
-/// asks for it on macOS only.
+/// that is slow to answer held the main thread for 10 to 12 s, and on Windows the
+/// first list after a start loads its audio system, 65-92 ms (2026-12-29).
 #[napi(ts_return_type = "Promise<Array<AudioDeviceInfo>>")]
 pub fn list_devices(outputs: bool) -> napi::bindgen_prelude::AsyncTask<ListDevicesTask> {
     napi::bindgen_prelude::AsyncTask::new(ListDevicesTask { outputs })
@@ -1234,6 +1344,28 @@ pub fn get_default_output_device_id() -> String {
 #[napi]
 pub fn get_default_input_device_id() -> String {
     microphone::default_input_device_name()
+}
+
+pub struct DefaultInputTask;
+
+impl napi::Task for DefaultInputTask {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> napi::Result<Self::Output> {
+        Ok(microphone::default_input_device_name())
+    }
+
+    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> napi::Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// get_default_input_device_id on a worker thread: the device is asked for its name, and
+/// one that is slow to answer held the main thread at every poll (2027-01-01).
+#[napi(ts_return_type = "Promise<string>")]
+pub fn default_input_device_id_in_background() -> napi::bindgen_prelude::AsyncTask<DefaultInputTask> {
+    napi::bindgen_prelude::AsyncTask::new(DefaultInputTask)
 }
 
 /// macOS: the "System Audio Recording" grant the Core Audio tap needs:

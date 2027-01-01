@@ -5,7 +5,7 @@
 
 </div>
 
-**Natively is a desktop AI interview assistant that helps job seekers answer live interview questions, and a bot-free meeting note taker, on macOS 12+ and Windows 10/11.** In a behavioral, coding or system design round it hears the question and answers in an overlay that is hidden from screen shares. After any call it writes the notes, action items and follow-up email, with no bot joining Zoom, Google Meet or Teams.
+**Natively is a desktop AI interview assistant that helps job seekers answer live interview questions, and a bot-free meeting note taker, on macOS 12+ and Windows 10/11.** In a behavioral, coding or system design round it hears the question and answers in an overlay that is hidden from screen shares. After any call it writes the notes, action items and follow-up email, with no bot joining Zoom, Google Meet or Teams. Version 4.0 is a lot faster and takes [less than half the space](#how-fast-and-how-big-is-natively) of the version before it.
 
 **Price:** $0 for personal use with your own AI keys or a local Ollama model, no card needed. Natively Pro is $30 a year (or $60 lifetime). The hosted Natively API starts at $8 a month (Standard), and a one-time $5 Light pack covers 2 hours within 2 days, with nothing to renew. Every plan: [heynatively.com/pricing](https://heynatively.com/pricing). **License:** source-available under the [Natively Personal Use Source License v1.0](LICENSE): free for personal, educational, research and non-commercial use, and commercial use needs a written license.
 
@@ -24,7 +24,7 @@
 
 **A free-for-personal-use alternative to Cluely, Final Round AI, LockedIn AI and Interview Coder, with the same overlay workflow as Cluely. $0 with your own keys, $5 for a one-time pack, or $8 a month hosted.**
 <br/>
-**The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, and, new in 3.3, answers that know your GitHub projects and a sharper Auto Answer model.**
+**The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, answers that know your GitHub projects, and, new in 4.0, a much faster app in less than half the space, with answers that stay true to what you said.**
 <br/>
 
 <img src=".github/images/natively-demo.gif" width="900" alt="Natively in a coding interview: Command H takes a screenshot of the problem, Command Enter shows the approach, Python code and complexity in the overlay">
@@ -72,7 +72,7 @@
     Codeium alternative · free Codeium ·
     agentic coding assistant · AI pair programmer · AI coding copilot ·
     real-time interview AI · live interview assistant · hidden interview tool ·
-    source-available interview copilot · free interview AI tool · best interview AI 2026"></a>
+    source-available interview copilot · free interview AI tool · best interview AI 2027 · lightweight AI interview assistant · fast interview copilot"></a>
 
 <br/>
 
@@ -130,7 +130,7 @@ Natively is for people in live conversations where a good answer matters: job se
 
 ### How does Natively compare on price?
 
-**Natively is the lowest-priced option in this comparison.** It is free for personal use with no time limit on your own API keys or a local model, a one-time pack is $5 for 2 hours, and hosted plans start at $8 a month. The other hosted interview copilots below start at about $17 to $25 a month for live help, and only when billed yearly. Prices come from each vendor's pricing page as read on 9 and 10 December 2026 for our [comparison of AI interview copilots](https://heynatively.com/blog/best-ai-interview-copilots-2027), so check the vendor's page before you buy.
+**Natively is the lowest-priced option in this comparison.** It is free for personal use with no time limit on your own API keys or a local model, a one-time pack is $5 for 2 hours, and hosted plans start at $8 a month. The other hosted interview copilots below start at about $17 to $25 a month for live help, and only when billed yearly. Prices come from each vendor's pricing page as read on 9 and 10 December 2026 for our [comparison of AI interview copilots](https://heynatively.com/blog/best-ai-interview-copilots-2027), so check the vendor's page before you buy. Cluely, Verve AI and Interview Coder still showed the same prices on 2 January 2027.
 
 | Tool | Free option | Paid price | Platforms | Source |
 | :-- | :-- | :-- | :-- | :-- |
@@ -142,6 +142,27 @@ Natively is for people in live conversations where a good answer matters: job se
 | **Interview Coder** | None: the download is free, every AI feature needs a subscription | $299 a month (1,000 credits) or $799 lifetime | macOS and Windows desktop | [interviewcoder.co](https://www.interviewcoder.co/#pricing) |
 
 Looking for something narrower? See the [free AI interview assistant](https://heynatively.com/free-ai-interview-assistant) guide, Natively as a [local interview copilot for live coding help](https://heynatively.com/interview-copilot), or [every comparison on the site](https://heynatively.com/compare).
+
+### How fast and how big is Natively?
+
+**Natively 4.0 is a lot faster than the version before it, and less than half the size.** About 720 MB on a Mac and 840 MB on Windows hold the whole app: the interview copilot, the meeting note taker, and a search model that runs on your own computer. Nothing was taken out to get there.
+
+| Measured | 3.3.3 | 4.0 |
+| :-- | :-- | :-- |
+| **Installed on a Mac** | 1.9 GB | **about 720 MB** |
+| **Installed on Windows** | 3 GB | **about 840 MB** |
+| **Mac update download** | 670 MB | **about 325 MB** |
+| **Memory at rest** (Windows) | 740 MB | **about 430 MB** |
+| **Home screen ready** (Windows) | 3.7 seconds | **3.0 seconds** |
+| **Taking a screenshot** (Windows) | 1.2 seconds | **0.16 seconds** |
+| **Live text back after a lost connection** | up to 18 seconds | **about 1 second** |
+
+<sub>Our own measurements from December 2026, on builds of the 4.0 code. Your computer, connection and AI model change the times.</sub>
+
+- **Answers start sooner.** The connection to Natively AI or to your own provider stays open between questions, and a second AI check that held finished answers back by 0.5 to 1.4 seconds is gone.
+- **Far fewer freezes.** Long PDF and Word files are read in the background, and a slow headset no longer stops the app.
+- **Memory comes back.** Search and speech models on your computer leave the memory when nobody uses them.
+- **It can run without any cloud.** Natively is the only tool in our [full comparison](#full-comparison-natively-vs-cluely-vs-final-round-ai-vs-lockedin-ai-vs-interview-coder) with local AI through Ollama and speech recognition on your own device.
 
 ### What license is Natively under?
 
@@ -194,12 +215,13 @@ Comparing note takers? See [AI note taker](https://heynatively.com/ai-note-taker
 While other tools act as simple API wrappers, Natively is a complete, native intelligence system designed specifically for high-stakes meetings and interviews.
 
 - **Ready in a Minute, No API Keys:** Install, start a meeting, and Natively answers. A 30-minute free trial starts on its own the first time, and a [Natively plan](#natively-plans-ready-to-use-no-api-keys) (from $8/month, or a one-time $5 pack) gives you AI, live transcription and web search on one key. Switch to your own keys or local models whenever you like.
+- **Fast and Featherlight:** Less than half the size of the version before (about 720 MB on a Mac, 840 MB on Windows), less memory at rest, and a quicker start. See [the numbers](#how-fast-and-how-big-is-natively).
 - **Native Audio Capture (<500ms):** Built with Rust and Zero-Copy ABI transfers, bypassing generic web-audio limitations for ultra-low latency.
 - **Local Whisper STT (On-Device):** 100% on-device speech-to-text using optimized ONNX models (Moonshine-tiny, Moonshine-base, Whisper-large-v3-turbo, distil-large-v3, Parakeet CTC 0.6B, Parakeet TDT 0.6B v3 for 25 languages, Cohere Transcribe 2 and Transcribe 2 Nano for 14 languages, and Telegram's TinyASR, about 35 MB per group of languages). Uses hardware acceleration (CoreML/Metal GPU on Apple Silicon, DirectML on Windows, quantized int8 on CPU; the Cohere and TinyASR models run on the CPU) with zero cloud fees or data exposure.
 - **Apple Speech STT (On-Device):** On macOS 26, Natively can transcribe through Apple's `SpeechAnalyzer` and `SpeechTranscriber` without an API key or sending audio to a speech provider.
 - **Dual-Channel Intelligence:** Distinct pipelines for system audio (what they say) and your microphone (what you dictate) ensuring perfect transcription without room noise.
 - **The Most Advanced Stealth We Compare:** Hidden from screen shares, the Dock and the taskbar, disguised in the process list, with tooltips, dialogs and notifications kept out of the share too. Hardened release after release, and best-effort like any stealth.
-- **Auto Answer:** Answers appear on their own the moment the other person finishes a question. An on-device model, sharper in 3.3, decides whether the question is meant for you before anything is written, and Natively stays silent when it isn't. Off by default; part of Pro, or free when you share those meetings' transcripts to improve it.
+- **Auto Answer:** Answers appear on their own the moment the other person finishes a question. An on-device model decides whether the question is meant for you before anything is written, and Natively stays silent when it isn't. New in 4.0: it catches short questions it used to miss, and hears them in many more languages. Off by default; part of Pro, or free when you share those meetings' transcripts to improve it.
 - **Answer Length:** Shorter, Smart or Longer answers, set once for every mode (Shorter and Longer are Pro).
 - **Text Size:** Answers, code and the transcript from 12 to 20 px, and an open overlay follows at once.
 - **Your Own AI First:** When your model is slow or fails, your other providers step in before Natively AI, and you can switch that last backup off.
@@ -214,7 +236,7 @@ While other tools act as simple API wrappers, Natively is a complete, native int
 - **Rolling Context:** We don't just transcribe; we maintain a "memory window" of the conversation for smarter answers.
 - **Local RAG Memory:** We embed your meetings locally using SQLite vector search so you can ask, "What did John say about the API last week?"
 - **Embeddings and Rerankers, Your Choice:** Gemini, OpenAI, Voyage AI, Jina AI or local models decide what your search finds.
-- **Reference Files:** Deeply integrate PDFs, DOCX, and TXT files as real-time context.
+- **Reference Files:** PDF, Word, text, Markdown, CSV, HTML, JSON and source code files as real-time context.
 - **Rich Dashboard:** A full UI to manage, search, and export your history—not just a floating window.
 - **Fully Offline, If You Want It:** Rather nothing left your machine? Run Natively 100% offline with local Ollama models and local Whisper STT.
 
@@ -256,9 +278,9 @@ Natively covers **a complete live meeting scenario**:
 
 ---
 
-## The Stealthiest Free Interview Copilot: Why Natively Leads in 3.3
+## The Stealthiest Free Interview Copilot: Why Natively Leads in 4.0
 
-With 2.9, Natively stopped being "the free Cluely clone" and became the tool to beat. 3.0 added a notepad and the tools that carry your notes out of the meeting. 3.2 made it ready from the first minute, with no keys to set up and faster screenshot answers. 3.3 brings answers that know your GitHub projects, a sharper Auto Answer and an overlay you can size to your eyes. Six things set it apart from Interview Coder, Cluely, Final Round AI and LockedIn AI.
+With 2.9, Natively stopped being "the free Cluely clone" and became the tool to beat. 3.0 added a notepad and the tools that carry your notes out of the meeting. 3.2 made it ready from the first minute, with no keys to set up and faster screenshot answers. 3.3 brought answers that know your GitHub projects, a sharper Auto Answer and an overlay you can size to your eyes. 4.0 makes the answers stay true to what you said, in an app less than half the size that takes less memory. Six things set it apart from Interview Coder, Cluely, Final Round AI and LockedIn AI.
 
 ### 1. The most advanced stealth of any tool we compare
 
@@ -297,7 +319,17 @@ Natively is designed to feel like it belongs on your Mac, and the same design ru
 
 In our opinion it is the best-looking and smoothest app in the category. Try it for five minutes and judge for yourself.
 
-### 4. New in 3.3: a sharper Auto Answer, and an overlay that keeps up
+### 4. New in 4.0: a lot faster, and true to you
+
+- **Natively got a lot faster.** It starts and answers sooner, and long files or a slow headset no longer freeze it.
+- **Answers that stay true to you.** When you say something other than what Natively suggested, the next answers go by your words.
+- **No made-up experience.** Without a résumé, interview answers say how you would go about it instead of claiming tools or projects for you.
+- **A sharper Auto Answer.** It catches short questions it used to miss, and hears them in many more languages.
+- **Featherlight.** About 720 MB on a Mac instead of 1.9 GB, and about 840 MB on Windows instead of 3 GB, with less memory in use.
+- **Live text that bounces back.** After a lost connection it is back about a second after the network in our tests, with what was said meanwhile.
+- **Your own key, for less.** More of each prompt is reused, so the same question costs less.
+
+And from 3.3:
 
 - **Sharper Auto Answer.** The on-device model that decides which questions are meant for you now catches 84% of the real ones in our tests, up from 75%, and it decides before Auto Answer starts writing.
 - **Answers from your own projects.** Add your public GitHub repositories in **Profile Intelligence → Project Intel**, and answers about your code name its real functions and files.
@@ -400,6 +432,8 @@ LockedIn AI costs $49.99 a month billed quarterly, or $69.99 billed monthly. It 
 
 Natively supports every major model (Gemini, GPT, Claude, Groq) via bring-your-own-key, offers 100% offline mode through Ollama, and has its own ready-to-use plans from $8/month ($80/year) for anyone who doesn't want to manage keys. Use your own keys and pay only for the tokens you use, run Llama locally for nothing, or pick a plan. No lock-in either way.
 
+It is lighter on a Mac, too: Natively 4.0 takes about 720 MB installed, and LockedIn AI about 1 GB (version 2.0.8, measured on 2 January 2027).
+
 ### vs Final Round AI — no free live help, and visible to proctors
 
 Final Round AI starts at $25 a month for Pro, and its free plan covers preparation only, with no free live sessions. It is optimized for pre-interview prep and mock interviews but with the slowest live latency in the category. Critically, its taskbar icon is visible to proctoring software, making it detectable during monitored interviews.
@@ -408,7 +442,7 @@ Natively delivers <500ms end-to-end latency using Rust-based native audio captur
 
 ### vs Pluely — lightweight but limited
 
-Pluely is a solid lightweight alternative (~10MB, Tauri-based) and it has Linux support, which Natively does not yet offer. Credit where it is due.
+Pluely is a solid lightweight alternative (a download of about 15 MB, Tauri-based) and it has Linux support, which Natively does not yet offer. Credit where it is due.
 
 But Pluely is a basic overlay. It has no local RAG, no meeting history, no dual audio channels, and no dashboard. Natively is a complete intelligence system: it remembers your past meetings via local vector search, separates system audio from your microphone, and gives you a full management dashboard with export to Markdown, JSON, and Text.
 
@@ -606,7 +640,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 | **Share Notes as a Link**                           |      ✅       |      ✅      |
 | **Follow-Up Emails in Your Style**                  |      ✅       |      ✅      |
 | **Room Speakers (People Sharing One Mic)**          |      ✅       |      ✅      |
-| **Calendar Sync (Google Calendar)**                 |      ✅       |      ✅      |
+| **Calendar Sync (Google, Outlook, Apple, links)**    |      ✅       |      ✅      |
 | **Visual Answers (Live Diagrams & Charts)**         |      ✅       |      ✅      |
 | **Eager Code UI Expansion**                         |      ✅       |      ✅      |
 | **Live Follow-Up Resolver**                         |      ✅       |      ✅      |
@@ -624,7 +658,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 | **Live Salary & Offer Negotiation Copilot**         |      ❌       |      ✅      |
 | **Custom Persona Modes (Sales, Tech, etc.)**        |      ❌       |      ✅      |
 | **Custom Context & Notes**                          |      ❌       |      ✅      |
-| **Reference Files (PDF/DOCX/TXT upload)**           |      ❌       |      ✅      |
+| **Reference Files (PDF, Word, text, CSV, code)**     |      ❌       |      ✅      |
 | **Speaker Labels**                                  |      ✅       |      ✅      |
 | **Priority Feature Access & Support**               |      ❌       |      ✅      |
 
@@ -637,19 +671,29 @@ While Natively is **free for personal, educational, research, and non-commercial
   </a>
 </p>
 
-### What's New in v3.3.5 (Latest Release)
+### What's New in v4.0.0 (Latest Release)
 
-**Lighter and quicker.** Natively takes less memory in a meeting, and with your own AI key answers start sooner and cost less. Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen.
+**Natively got a lot faster.** It starts and answers sooner, answers go by what you really said, Auto Answer catches more of the questions meant for you, and the app takes less than half the space. Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen.
 
 #### New
 
 | Feature | What it does |
 | :------ | :----------- |
-| **Less memory in meetings** | On-device search and speech models leave the memory when nobody uses them, and windows you cannot see give theirs back. About 880 MB in a meeting instead of 1,000 on our test Mac. New in v3.3.5. |
-| **Quicker, cheaper answers with your own key** | The connection to your AI provider stays open between questions, and more of each prompt is reused, so the same question costs less. New in v3.3.5. |
-| **Less than half the size** | About 720 MB installed instead of 1.9 GB on a Mac, and about 870 MB instead of 2.9 GB on Windows. New in v3.3.4. |
-| **Smooth from the first start** | The home screen and the popups come in without standing still, also the first time they open on a new computer. New in v3.3.4. |
-| **"I have a key"** | The card at the end of the free trial has a place for a key you already have. New in v3.3.4. |
+| **Natively got a lot faster** | Ready in 3.0 seconds instead of 3.7 on a Windows test computer, connections to the AI stay open between questions, and long files or a slow headset no longer freeze it. New in v4.0.0. |
+| **Answers that stay true to you** | When you say something other than what Natively suggested, the next answers go by your words. New in v4.0.0. |
+| **No made-up experience** | Without a résumé, **Looking for work** and **Technical Interview** say how you would go about it instead of claiming tools or projects for you. New in v4.0.0. |
+| **A clear yes** | "Can you start on Monday?" gets one plain yes. If you can't, say so, and the next answers follow. New in v4.0.0. |
+| **A sharper Auto Answer** | It catches short questions it used to miss, and hears them in many more languages: 39 of 45 first questions in our test of 15 languages, up from 18. New in v4.0.0. |
+| **Featherlight** | About 720 MB installed instead of 1.9 GB on a Mac, and about 840 MB instead of 3 GB on Windows. Mac updates are about 325 MB to download instead of 670. New in v4.0.0. |
+| **Less memory** | About 430 MB at rest instead of 740 on a Windows test computer. Search and speech models leave the memory when nobody uses them, and windows you cannot see give theirs back. New in v4.0.0. |
+| **Live text that bounces back** | About a second after a lost connection returns in our tests, instead of up to 18, and what was said meanwhile is kept. New in v4.0.0. |
+| **Your own key, for less** | More of each prompt is reused from one question to the next, so the same question costs less. New in v4.0.0. |
+| **Screenshots on Windows without a pause** | A screenshot takes 0.16 seconds instead of 1.2 on our Windows laptop, and Natively keeps running meanwhile. New in v4.0.0. |
+| **Smooth from the first start** | The home screen and the popups come in without standing still, also the first time they open on a new computer. New in v4.0.0. |
+| **Meetings without a window** | If all of Natively's windows are closed from the Task Manager or Activity Monitor during a meeting, it ends after 30 seconds and your notes are written. Open Natively in that time and it goes on. New in v4.0.0. |
+| **Default Speakers** | The first row under Output Device in **Settings → Audio**, to follow your system's output again after you picked a device. New in v4.0.0. |
+| **Antigravity models** | The model picker shows Google's own names, one row per effort level, and uses the effort you pick. New in v4.0.0. |
+| **"I have a key"** | The card at the end of the free trial has a place for a key you already have. New in v4.0.0. |
 | **Sharper Auto Answer model** | The on-device model that decides which questions are meant for you was retrained on about 2,400 more shared meetings, and catches 84% of the real questions in our tests, up from 75%. It decides before Auto Answer starts writing, so an answer never starts from half a question. In **Settings → Intelligence**. New in v3.3.3. |
 | **Earlier answers stay** | Ask a new question in the overlay, typed or spoken, while one is still being answered, and both answers keep going. New in v3.3.3. |
 | **Text size** | Make answers, code and the transcript larger or smaller, from 12 to 20 px, in **Settings → Overlay**. An open overlay follows at once. New in v3.3.3. |
@@ -669,6 +713,8 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 #### Improved
 
+- **Finished sooner.** A second AI check that read finished answers is gone: 0.5 to 1.4 seconds less before an answer is final. New in v4.0.0.
+- **Documents** are read in the background, so adding a long PDF or Word file no longer freezes Natively. New in v4.0.0.
 - **Auto Answer's model updates itself.** After an app update the new model downloads in the background, and the old one keeps deciding until it is ready.
 - **Technical Interview** asks first: a problem that is missing a detail, or an open design question, gets the clarifying questions to ask, then the full answer once the interviewer replies.
 - **Your own buttons** read everything you wrote under Describe it.
@@ -681,11 +727,15 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 #### Fixed
 
-- **Crash on macOS 13.** Natively no longer closes in a meeting when macOS stops the system audio without giving a reason. New in v3.3.5.
-- **Overlay crash.** The window no longer crashes when an answer appears while text is selected or the cursor is in the question box. New in v3.3.4.
-- **Starting on Windows** when other software had changed the permissions of the install folder: Natively repairs them and starts. New in v3.3.4.
-- **Live text** is back about a second after a lost connection returns, and what was said meanwhile is kept. New in v3.3.4.
-- **Meetings** no longer end early when the browser tab that opened Zoom or Teams is closed. New in v3.3.4.
+- **Slow headsets and microphones** no longer stop the whole app when Settings opens, a meeting starts or the microphone changes. New in v4.0.0.
+- **Crash on macOS 13.** Natively no longer closes in a meeting when macOS stops the system audio without giving a reason. New in v4.0.0.
+- **Overlay crash.** The window no longer crashes when an answer appears while text is selected or the cursor is in the question box. New in v4.0.0.
+- **Starting on Windows** when other software had changed the permissions of the install folder: Natively repairs them and starts. New in v4.0.0.
+- **Long résumés**, from about four pages on, are read in full again. If yours looks wrong in Profile Intelligence, upload it again. New in v4.0.0.
+- **Capture Screen & Ask AI** always sends its screenshot, also when you press it during an answer. New in v4.0.0.
+- **Who said it.** With speakers, the other side's words no longer appear as yours after you have been silent for a while. New in v4.0.0.
+- **Usage statistics.** Turning it off now stops Google Analytics as well. New in v4.0.0.
+- **Meetings** no longer end early when the browser tab that opened Zoom or Teams is closed. New in v4.0.0.
 - **macOS 14.4.1.** Natively no longer closes every time a meeting starts.
 - **Starting on Windows.** Opening Natively again while it was still starting could end it with no window. It now starts normally.
 - **Undetectable on Windows.** Switching back to Detectable no longer leaves a blank white window (#847).
@@ -697,7 +747,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 #### Platform
 
-- 3.3.2 was never published, so 3.3.3 brings its changes too.
+- 3.3.4 was public for two days, for Macs only, and 3.3.5 was never released, so 4.0.0 brings their changes too.
 - Electron 43.7.7 and Node 22.13 or later, unchanged.
 
 <details>
@@ -747,23 +797,24 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 </details>
 
-> 📄 [v3.3.5 release notes](docs/releases/v3.3.5.md) · [v3.3.4 release notes](docs/releases/v3.3.4.md) · [v3.3.3 release notes](docs/releases/v3.3.3.md) · [v3.3.1 release notes](docs/releases/v3.3.1.md) · [v3.3.0 release notes](docs/releases/v3.3.0.md) · [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
+> 📄 [v4.0.0 release notes](docs/releases/v4.0.0.md) · [v3.3.3 release notes](docs/releases/v3.3.3.md) · [v3.3.1 release notes](docs/releases/v3.3.1.md) · [v3.3.0 release notes](docs/releases/v3.3.0.md) · [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
 
 ## Table of Contents
 
 - [Natively at a glance](#natively-at-a-glance)
+- [How fast and how big is Natively?](#how-fast-and-how-big-is-natively)
 - [The free personal-use Cluely clone](#the-free-for-personal-use-source-available-cluely-clone)
 - [What Users Are Saying](#what-users-are-saying)
 - [Why Natively?](#why-natively)
 - [4 things to know](#4-things-you-should-know-before-choosing-an-interview-ai)
-- [Why Natively leads in 3.3](#the-stealthiest-free-interview-copilot-why-natively-leads-in-33)
+- [Why Natively leads in 4.0](#the-stealthiest-free-interview-copilot-why-natively-leads-in-40)
 - [Demo](#demo)
 - [Full comparison](#full-comparison-natively-vs-cluely-vs-final-round-ai-vs-lockedin-ai-vs-interview-coder)
 - [Why Natively wins](#why-natively-wins)
 - [AI Coding Assistant](#free-ai-coding-interview-assistant--undetectable-on-leetcode-hackerrank--coderpad)
 - [Natively Plans (no API keys)](#natively-plans-ready-to-use-no-api-keys)
 - [Natively Pro](#natively-pro)
-- [What's New in v3.3.5](#whats-new-in-v335-latest-release)
+- [What's New in v4.0.0](#whats-new-in-v400-latest-release)
 - [Privacy & Security](#privacy--security-core-design-principle)
 - [Get started in a minute](#get-started-in-a-minute)
 - [Installation](#installation-developers--contributors)
@@ -838,24 +889,13 @@ The steps below are only for building Natively from source.
 ## Installation (Developers & Contributors)
 
 > [!NOTE]
-> **macOS Users (Both Apple Silicon & Intel Macs supported):**
+> **macOS (Apple Silicon and Intel):** the [official downloads](https://github.com/Natively-AI-assistant/natively-cluely-ai-assistant/releases/latest) are signed and notarized by Apple, so they open like any other app.
 >
-> 1.  **"Unidentified Developer"**: If you see this, Right-click the app > Select **Open** > Click **Open**.
-> 2.  **"App is Damaged"**: If you see this, run the command in Terminal based on your download:
+> An app you built yourself is not notarized. If macOS calls it damaged or from an unidentified developer, run this once in Terminal:
 >
->     **For .zip downloads:**
->
->     ```bash
->     xattr -cr /Applications/Natively.app
->     ```
->
->     **For .dmg downloads:**
->     1. Open Terminal and run:
->        ```bash
->        xattr -cr ~/Downloads/Natively-2.0.2-arm64.dmg # Or your specific filename
->        ```
->     2. Install the natively.dmg
->     3. Open Terminal and run: `xattr -cr /Applications/Natively.app`
+> ```bash
+> xattr -cr /Applications/Natively.app
+> ```
 
 ### Prerequisites
 
@@ -896,14 +936,15 @@ Use Natively's own AI with no setup, or connect **any** leading model or local i
 | :--------------------------- | :---------------------------------------------------------- |
 | **Natively AI**              | No key to set up: included with the free trial and plans.   |
 | **Gemini 3.1 / 3.8 Series**  | Recommended (and the default): 2M-token context & low cost. |
-| **OpenAI (GPT-5.4 & o3)**    | High reasoning capabilities.                                |
-| **Anthropic (Claude 4.6)**   | Coding & complex nuanced tasks.                             |
-| **Groq (Qwen 3.8/Scout 4)**  | Insane speed (near-instant answers) & screenshot analysis.  |
+| **OpenAI (GPT-5.4 and newer)** | High reasoning capabilities; the model list comes live from your account. |
+| **Anthropic (Claude 4.6 and newer)** | Coding & complex nuanced tasks; the model list comes live from your account. |
+| **DeepSeek (V4.1 Flash, V4 Pro)** | Low cost, with your own DeepSeek key.                  |
+| **Groq (Qwen 3.8, GPT-OSS)** | Insane speed (near-instant answers) & screenshot analysis.  |
 | **NVIDIA NIM**               | NVIDIA-hosted open models, plus Riva streaming speech.      |
 | **LiteLLM Gateway**          | Route through your own proxy with a built-in model picker.  |
 | **Google Antigravity**       | Sign in with your Google account instead of pasting a key.  |
 | **OpenRouter / Sidrune**     | Hosted gateways to many models.                             |
-| **9Router / AgentRouter**    | More gateways, alongside LiteLLM.                           |
+| **OpenCode / 9Router / AgentRouter** | More gateways, alongside LiteLLM.                   |
 | **Ollama / LocalAI**         | 100% Offline & Private (No API keys needed).                |
 | **OpenAI-Compatible**        | Connect to _any_ custom endpoint (vLLM, LM Studio, etc.)    |
 
@@ -992,9 +1033,6 @@ IBM_WATSON_REGION=us-south
 USE_OLLAMA=true
 OLLAMA_MODEL=llama3.2
 OLLAMA_URL=http://localhost:11434
-
-# Default Model Configuration
-DEFAULT_MODEL=gemini-3.1-flash-lite-preview
 ```
 
 ### Run (Development)
@@ -1021,11 +1059,12 @@ This runs: Vite build → TypeScript compile → native module build → electro
 - **NVIDIA NIM:** NVIDIA-hosted models for both text and streaming speech-to-text.
 - **LiteLLM:** Point Natively at your own gateway, with a model picker and configurable default.
 - **Google Gemini:** First-class support for the Gemini 3.1 and 3.8 series, the default models.
-- **OpenAI:** GPT-5.4 and o3 series support with optimized system prompts.
-- **Anthropic:** Claude 4.6 series support with corrected max_tokens.
-- **Groq:** Ultra-fast text inference with Qwen 3.8, and screenshot analysis using Llama 4 Scout.
+- **OpenAI:** GPT-5.4 by default, and every newer model your account offers.
+- **Anthropic:** Claude Sonnet 4.6 by default, and every newer Claude model your account offers.
+- **DeepSeek:** V4.1 Flash and V4 Pro with your own key.
+- **Groq:** Ultra-fast text and screenshot analysis with Qwen 3.8, plus GPT-OSS.
 - **Google Antigravity:** Sign in with your Google account to use Gemini models, Gemini 4 included, without an API key.
-- **Gateways:** OpenRouter, Sidrune (formerly Fluxion), 9Router and AgentRouter are supported as providers.
+- **Gateways:** OpenRouter, Sidrune (formerly Fluxion), OpenCode, 9Router and AgentRouter are supported as providers.
 - **Codex:** Uses your `codex login` session, with GPT-6 Astra and GPT-5.6 Sol as built-in models and a live model list from ChatGPT when you are signed in.
 - **Background Model:** A second, faster model for Auto Answer, quick decisions and Fast Response Mode.
 - **Provider fallback, your own AI first:** When your model fails or stalls, Natively retries it, moves to your next provider, and tells you which one answered. Natively AI comes last, and **Natively AI as backup** in **Settings → AI Providers** turns it off entirely.
@@ -1067,7 +1106,8 @@ This runs: Vite build → TypeScript compile → native module build → electro
 Natively can answer without being asked. When the other person finishes a question, an on-device model and an AI judge decide whether it is genuinely a question aimed at you, and Natively either answers it or stays silent.
 
 - **No prompt, no button.** Nothing to dismiss and nothing to click; the answer is simply there.
-- **Sharper in 3.3.** The on-device model was retrained on about 2,400 more shared meetings and catches 84% of the real questions in our tests, up from 75%.
+- **Sharper in 4.0.** It catches short requests such as "Please introduce yourself.", and hears questions in many more languages: 39 of 45 first questions in our test of 15 languages, up from 18. It also waits while the other person speaks on.
+- **Trained on real meetings.** The on-device model was retrained in 3.3 on about 2,400 more shared meetings and catches 84% of the real questions in our tests, up from 75%.
 - **Decides first.** It settles whether a question is for you before it starts writing, so an answer never starts from half a question.
 - **Installs and updates itself.** The model downloads in the background with Pro, a Natively API key, or free Auto Answer with transcript sharing.
 - **Knows when to stay quiet.** Rhetorical asides, questions aimed at someone else, and restatements of something already answered are ignored.
@@ -1117,7 +1157,7 @@ A Chrome extension that hands the page you're on to Natively.
 - **Role Insight**: Paste a job description and see every requirement extracted, assessed against your profile, and scored for coverage before the interview starts.
 - **Answer-Type Constraints & Follow-Up Resolver**: Contextually tracks conversations to answer subsequent queries, and enforces precise layout constraints (such as short, conversational, bulleted, or code-only responses).
 - **Custom Persona Modes**: Seamlessly switch between built-in personas (Technical Interview, Sales, Recruiting) or create your own custom modes tailored to any conversation.
-- **Reference Files & Custom Context**: Upload PDFs, DOCX files, or type custom instructions to give the AI real-time context on your specific situation.
+- **Reference Files & Custom Context**: Upload PDF, Word, text, CSV or code files, or type custom instructions to give the AI real-time context on your specific situation.
 - **Job Description & Resume Context**: Natively understands your background and the role you're applying for to provide highly tailored, context-aware answers.
 - **Company Research**: Get instant intelligence and dossiers on the company you are interviewing with.
 - **Negotiation Assistance**: Real-time guidance and strategy during offer and salary negotiations.
@@ -1148,7 +1188,7 @@ Create local `SKILL.md` files to give the AI specialized instructions for any ta
 ### Seamless Integrations & Sync
 
 - **Phone Mirror 2.0:** Follow the meeting from your phone, with the live transcript, every overlay answer (Auto Answer, Direct Assist and your buttons included) streaming in word by word, and photos sent back to the desktop. Set it up in **Settings → Companion**.
-- **Calendar Sync:** Connect Google Calendar and each meeting is linked to its event, notes name the people who spoke, and a follow-up email is drafted when you ask.
+- **Calendar Sync:** Connect Google Calendar, Outlook, Apple Calendar on Mac or any calendar link, and each meeting is linked to its event, notes name the people who spoke, and a follow-up email is drafted when you ask.
 - **Connectors (Pro):** Send notes to Gmail, Slack, Notion, Zapier, webhooks, HubSpot, Salesforce, Attio, Affinity and Pipedrive, with browser sign-in and auto-send rules. A local MCP server and API let your own tools read your meetings. Notes go from your computer to the service, never through our servers. In **Settings → Connectors**. Connectors are part of Natively Pro (the free trial includes them). Their code lives in this repo, not the premium module, so you can read it, report issues and send pull requests for any connector.
 - **Share Notes as a Link:** Send anyone a link to a meeting's notes and transcript, from the meeting's Share menu.
 - **Knows Your Meeting App:** Reads Zoom and Teams for the meeting ID, the people on the call and whether you are muted, and follows the microphone the meeting app uses.
@@ -1244,6 +1284,8 @@ timeline
         Projects : ✅ GitHub Projects in Answers
         Local Speech : ✅ Cohere Transcribe 2
         Overlay : ✅ Text Size
+        Languages : ✅ Six Interface Languages
+        Speed : ✅ Faster, Less Than Half the Size
     section Short-term (1-3 mos)
         Tokens : Integration POC
     section Medium-term (3-6 mos)
@@ -1254,7 +1296,6 @@ timeline
     section Long-term (6+ mos)
         Collaboration : Collaborative features
         Ecosystem : Plugin ecosystem
-        Platform : Multi-language support
 ```
 
 <div align="center">
@@ -1306,14 +1347,15 @@ No raw audio, screenshots, or transcripts are stored or transmitted unless expli
 ### Supported Models
 
 - **Gemini 3.1 / 3.8 Series** (default: Gemini 3.1 Flash Lite and Gemini 3.8 Flash)
-- **OpenAI** (GPT-5.4, o3 series)
-- **Claude** (4.6 series — full catalogue)
+- **OpenAI** (GPT-5.4 and newer)
+- **Claude** (4.6 and newer, full catalogue)
+- **DeepSeek** (V4.1 Flash, V4 Pro)
 - **NVIDIA NIM** (text and streaming speech)
 - **Ollama** (Llama, Mistral, CodeLlama)
-- **Groq** (Qwen 3.8 for text, Llama 4 Scout for OCR)
+- **Groq** (Qwen 3.8 for text and screenshots, GPT-OSS)
 - **LiteLLM** (any model behind your own gateway)
 - **Google Antigravity** (sign in with Google)
-- **OpenRouter, Sidrune, 9Router, AgentRouter** (gateways)
+- **OpenRouter, Sidrune, OpenCode, 9Router, AgentRouter** (gateways)
 - **Codex** (GPT-5.6 Luna by default, GPT-6 Astra, GPT-5.6 Sol)
 - **Live catalogue:** each provider's newest models appear in the picker without an app update
 
@@ -1322,6 +1364,7 @@ No raw audio, screenshots, or transcripts are stored or transmitted unless expli
 - **Minimum:** 4GB RAM
 - **Recommended:** 8GB+ RAM
 - **Optimal:** 16GB+ RAM for local AI
+- **Disk:** about 720 MB on a Mac and 840 MB on Windows, plus any local speech or AI models you choose to download
 - **Apple Speech:** A Mac that supports and runs macOS 26 or later; available recognition languages depend on Apple's downloadable speech assets
 
 ---
@@ -1406,6 +1449,10 @@ Yes for personal, educational, research, and non-commercial use. Natively is sou
 #### Do I need API keys?
 
 No. Install Natively and start a meeting: with no AI set up, a 30-minute free trial starts on its own, using Natively's own AI and transcription. After that, a Natively plan or pack gives you AI, live transcription and web search on one key that you paste once. Bringing your own keys or running local models is optional, for anyone who prefers it.
+
+#### Is Natively fast, and does it slow my computer down?
+
+Natively 4.0 is made to stay light during a live call. On our Windows test computer the home screen is ready in 3.0 seconds and the app takes about 430 MB of memory at rest, down from 740 MB. It is less than half the size of the version before: about 720 MB on a Mac and 840 MB on Windows. Long files are read in the background, so adding one does not freeze the app. [All the numbers](#how-fast-and-how-big-is-natively).
 
 #### Does Natively work with Zoom, Teams, and Google Meet?
 
@@ -1514,7 +1561,7 @@ Natively is a free-for-personal-use, source-available alternative to:
  </picture>
 </a>
 
-<!-- SEO: free ai interview copilot · cluely clone · cluely alternative · source-available cluely · cluely free version · cluely github · interview coder alternative · interview coder free · interview coder source-available · free interview coder · leetcode ai assistant · hackerrank ai helper · coding interview ai · undetectable coding interview ai · ai for leetcode · ai coding interview assistant · final round ai alternative · lockedin ai alternative · parakeet ai alternative · free interview cheating tool · ai interview assistant · real-time interview ai · undetectable interview ai · best ai interview tool 2025 2026 · source-available interview ai · stealth interview ai · interview cheating software · ai copilot interview · free interview ai · source-available cluely clone · leetcode cheating tool · hackerrank cheat · coding interview cheat sheet ai -->
+<!-- SEO: free ai interview copilot · cluely clone · cluely alternative · source-available cluely · cluely free version · cluely github · interview coder alternative · interview coder free · interview coder source-available · free interview coder · leetcode ai assistant · hackerrank ai helper · coding interview ai · undetectable coding interview ai · ai for leetcode · ai coding interview assistant · final round ai alternative · lockedin ai alternative · parakeet ai alternative · free interview cheating tool · ai interview assistant · real-time interview ai · undetectable interview ai · best ai interview tool 2026 2027 · lightweight ai interview assistant · fast ai interview copilot · low memory meeting assistant · source-available interview ai · stealth interview ai · interview cheating software · ai copilot interview · free interview ai · source-available cluely clone · leetcode cheating tool · hackerrank cheat · coding interview cheat sheet ai -->
 
 <sub>
 free-ai-interview-copilot · source-available-cluely · cluely-alternative · cluely-clone · interview-coder-alternative · final-round-ai-alternative · lockedin-ai-alternative · ai-interview-assistant · real-time-interview-ai · undetectable-interview-ai · stealth-mode · local-ai · ollama · byok · rag · electron · rust · privacy-first · meeting-assistant · interview-helper · source-available-interview-ai

@@ -87,7 +87,8 @@ describe('the Seminar mode text', () => {
   const block = built.slice(built.indexOf('<active_mode name="seminar">'), built.indexOf('</active_mode>', built.indexOf('<active_mode name="seminar">')));
   test('it words an absent fact as the presenter would, and does not ask for the file to be cited', () => {
     assert.ok(block.length > 100, 'the seminar block is in the built prompt file');
-    assert.ok(block.includes('say so as the presenter: it was not measured, not part of the work, or not something you have.'), block);
+    // 2026-12-30: "it was not measured, not part of the work" is a claim nobody can know from a silent paper (workAsked.ts).
+    assert.ok(block.includes('it is unknown, not a no: say as the presenter, in your own words, that you would have to check.'), block);
     assert.ok(block.includes('Speak about the work itself, never about notes or a file.'), block);
     assert.ok(!block.includes('cite the file'), block);
     assert.ok(!block.includes('the material does not specify it'), block);

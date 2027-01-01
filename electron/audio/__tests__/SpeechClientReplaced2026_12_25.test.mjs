@@ -114,13 +114,14 @@ function rig({ provider = 'deepgram', recovering = true, withoutAudio = false } 
   const Capture = class extends EventEmitter {
     constructor(kind) { super(); this.kind = kind; made.push(this); }
     start() { this.started = true; }
+    async whenOpen() {}
     stop() {}
     disablePreWarm() {}
     destroy() { this.destroyed = true; }
   };
   const settings = { provider };
   const client = () => (settings.provider === 'none' ? null : Object.assign(new EventEmitter(), { start() { told.push('client starts'); }, stop() {} }));
-  const methods = ['reconfigureSttProvider', '_doReconfigureSttProvider', 'startCaptureChannels', 'sttClientsReplaced', 'restartCapturesAfterResume'];
+  const methods = ['reconfigureSttProvider', '_doReconfigureSttProvider', 'startCaptureChannels', 'whenMicFailsToOpen', 'sttClientsReplaced', 'restartCapturesAfterResume'];
   const scope = {
     console: quiet, LOCAL_STT_PROVIDERS,
     MicrophoneCapture: class extends Capture { constructor() { super('mic'); } },
@@ -140,7 +141,7 @@ function rig({ provider = 'deepgram', recovering = true, withoutAudio = false } 
     googleSTT: client(), googleSTT_User: client(),
     meetingAudio: { captureFailed() {} },
     sendAudioCaptureFailed: (p) => told.push(p), sendSystemAudioPermissionDenied() {}, broadcastDeviceSelection() {}, broadcast() {},
-    wireMicCapture() {}, wireSystemCapture() {}, followedInputDeviceId: (id) => id, releaseOrphanedRebuild() {},
+    wireMicCapture() {}, wireSystemCapture() {}, followedInputDeviceId: (id) => id, connectedOutputDeviceId: async (id) => id, releaseOrphanedRebuild() {},
     setMeetingWithoutAudio(v) { this._meetingWithoutAudio = v; }, meetingHearsNow() {},
     createSTTProvider: client,
     async reconfigureAudio() { this.microphoneCapture = new Capture('mic'); this.systemAudioCapture = new Capture('system'); },

@@ -58,6 +58,7 @@ export const SETTINGS_SENT = Object.freeze({
   knowledgeMode: ['knowledge_mode', 'flag'],
   phoneMirrorEnabled: ['phone_mirror', 'flag'],
   phoneMirrorExposeOnLan: ['phone_mirror_lan', 'flag'],
+  phoneMirrorPhoneOnly: ['phone_mirror_phone_only', 'flag'],
   autoStartOllama: ['ollama_auto_start', 'flag'],
   browserAutoDetectCoding: ['browser_find_coding', 'flag'],
   browserAutoAttachCoding: ['browser_attach_coding', 'flag'],
@@ -270,20 +271,24 @@ const installedList = (models) => (models || []).slice().sort((a, b) => (b.sizeM
 
 /**
  * @param {{ provider: string, model?: string, language?: string, settings?: (name: string) => unknown, catalogueIds?: string[],
- *   sizes?: Record<string, number>, installed?: Array<{ id: string, sizeMb?: number }>, precision?: string }} input `sizes`: MB by catalogue id; `provider` as speechProviderToSend gives it
+ *   sizes?: Record<string, number>, installed?: Array<{ id: string, sizeMb?: number }>, precision?: string, sharedByDefault?: readonly string[] }} input `sizes`: MB by catalogue id; `provider` as speechProviderToSend gives it;
+ *   `sharedByDefault`: the models both channels share one copy of while nobody chose
  */
-export function speechProps({ provider, model, language, settings = () => undefined, catalogueIds = [], sizes = {}, installed = [], precision }) {
+export function speechProps({ provider, model, language, settings = () => undefined, catalogueIds = [], sizes = {}, installed = [], precision, sharedByDefault = [] }) {
   const local = provider === 'local-whisper'
   const perChannel = settings('localWhisperPerChannelEnabled') === true
   const words = settings('userDictionary')
-  const picked = (perChannel ? ['localWhisperModelMic', 'localWhisperModelSystem'] : ['localWhisperModel']).map((s) => sizes[settings(s)]).filter(Number.isFinite)
+  const models = (perChannel ? ['localWhisperModelMic', 'localWhisperModelSystem'] : ['localWhisperModel']).map((s) => settings(s))
+  const picked = models.map((id) => sizes[id]).filter(Number.isFinite)
+  const chosen = settings('localCohereSharedWorker')
+  const oneCopy = new Set(models).size === 1 && sharedByDefault.includes(models[0])
   return compact({
     provider,
     model: local ? inCatalogue(settings('localWhisperModel'), catalogueIds) : modelWord(provider, model),
     model_mic: local && perChannel ? inCatalogue(settings('localWhisperModelMic'), catalogueIds) : undefined,
     model_system: local && perChannel ? inCatalogue(settings('localWhisperModelSystem'), catalogueIds) : undefined,
     per_channel: local ? perChannel : undefined,
-    shared_copy: local && typeof settings('localCohereSharedWorker') === 'boolean' ? settings('localCohereSharedWorker') : undefined,
+    shared_copy: local && typeof chosen === 'boolean' ? chosen : (local && oneCopy) || undefined,
     size_mb: local && picked.length ? picked.reduce((a, b) => a + b, 0) : undefined,
     precision: local ? precision : undefined,
     language: languageWord(language),

@@ -35,6 +35,8 @@
  * no platform branches, the same on macOS and Windows. Off: NATIVELY_OWN_ANSWER_SHAPE=0.
  */
 
+import { asksCanDo } from './canDoAsked';
+import { spokenAnswers } from './unsaidCommitments';
 import { supposedNotice } from './supposedNotice';
 import { AnswerPartReader, OWN_NOTES_SOURCE_TYPES } from './privateFacts';
 
@@ -98,6 +100,8 @@ export const OWN_ANSWER_TOPICS: readonly OwnAnswerTopic[] = [
 export const OWN_ANSWER_SHAPE_HEADING = '# Only if this question asks for something only the user knows';
 /** How the line under a "who is on the call?" question opens (prompt-composer.ts): its answer is two options too. */
 export const PRESENCE_ASK_NOTE_OPENING = '(It asks who is on the call or in the room.';
+/** In the line under a yes-or-no about the user's own life in General (ownLifeAsked.ts), and in no other: its answer is two options too. */
+export const OWN_LIFE_TWO_OPTIONS_MARK = 'only they know it: do not pick one.';
 
 // The condition is a test the model can apply to ANY wording ("would you have to guess their answer?"), not a list of
 // topics to recognise. With the topic list alone, a fresh set of oddly worded questions in the real app was split 8 of
@@ -293,6 +297,11 @@ function isJobPosting(attrs: string, text: string): boolean {
     || (NOTES_SOURCE_RE.test(attrs) && (POSTING_NAME_RE.test(attrs) || POSTING_TEXT_RE.test(text)) && !FIRST_PERSON_RE.test(text));
 }
 
+/** The same for an evidence item before it is written into the prompt. */
+export function isJobPostingItem(item: { sourceType?: string; documentTitle?: string; content?: string }): boolean {
+  return isJobPosting(`source_type="${item.sourceType ?? ''}" source_name="${item.documentTitle ?? ''}"`, String(item.content ?? ''));
+}
+
 /** The files the user wrote, without a posting that was loaded as one of them. */
 function ownNotesWithoutPostings(evidenceBlock: string): string {
   let notes = '';
@@ -403,6 +412,17 @@ export function saidOwnLines(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 
     out.push(line.length > SAID_LINE_MAX_CHARS ? `${line.slice(0, SAID_LINE_MAX_CHARS).trimEnd()}…` : line);
   }
   return out.slice(-SAID_LINES_MAX);
+}
+
+/**
+ * Those lines, and what the user answered in place of a suggested line: "Once a month is fine, but not in August" names
+ * no topic and has no "I", and "on the twelfth of August, are you in?" got two options, 2 of 2 (2026-12-30).
+ */
+const ANSWERED_MAX = 3;
+function saidAndAnswered(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'conversation'>): string[] {
+  const said = saidOwnLines(input);
+  const known = new Set(said.map((l) => l.toLowerCase()));
+  return [...said, ...spokenAnswers(input.conversation).slice(-ANSWERED_MAX).filter((l) => !known.has(l.toLowerCase()))];
 }
 
 /**
@@ -539,6 +559,8 @@ export function wantsOwnAnswerPrecheck(input: Pick<OwnAnswerShapeInput, 'questio
   // Known before the evidence is: with anything of the user's own on the turn the label would not be used, so do not ask.
   if (hasOwnMaterial({ evidenceBlock: '', ownWords: input.ownWords })) return false;
   const q = String(input.question ?? '');
+  // "Can you start on Monday?" is a yes (canDoAsked.ts): there is nothing to classify.
+  if (asksCanDo(q, input.modeId)) return false;
   return ADDRESSED_TO_CANDIDATE_RE.test(q) && decidedOwnTopics(q).length === 0;
 }
 
@@ -555,7 +577,7 @@ export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   const body = ownAnswerShapeInSystem(input.env ?? process.env) ? OWN_ANSWER_SHAPE_POINTER : OWN_ANSWER_SHAPE;
   const decided = decidedTopics(input, settled);
   const posted = decided.includes(PAY_LABEL) && jobPostingReadOn(input.env ?? process.env) ? postedPay(input.evidenceBlock).range : null;
-  return body + ownAnswerDecidedLine(decided) + (posted ? ownAnswerPostedPayLine(posted) : '') + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
+  return body + ownAnswerDecidedLine(decided) + (posted ? ownAnswerPostedPayLine(posted) : '') + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidAndAnswered(input));
 }
 
 /**
@@ -620,7 +642,7 @@ export function keepsTwoOptionShape(composedUserPrompt: string | undefined, answ
   // The line for "who is on the call?" (prompt-composer.ts presenceAskNote) asks for the same two options in every
   // mode, after a greeting on a line of its own. Recorded 2026-12-20 before this: "Good morning, Marek. Yes, Piotr's
   // here with me, so we can go through the quote together. No, it's just me today." (2 of 2, the labels deleted).
-  if (!prompt.includes(OWN_ANSWER_SHAPE_HEADING) && !prompt.includes(PRESENCE_ASK_NOTE_OPENING)) return false;
+  if (!prompt.includes(OWN_ANSWER_SHAPE_HEADING) && !prompt.includes(PRESENCE_ASK_NOTE_OPENING) && !prompt.includes(OWN_LIFE_TWO_OPTIONS_MARK)) return false;
   // What the stream gate showed on such a turn stays as shown: one labelled option on its own was painted with its
   // label and then repainted without it (1 of 100 answers in the app on release 3.3.0, 2 of 3 on a small set here).
   if (alreadyPassed(String(composedUserPrompt ?? ''), answer)) return true;

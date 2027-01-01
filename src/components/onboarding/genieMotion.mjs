@@ -271,7 +271,13 @@ export function genieBands(p, geom, rows) {
  * Returns keyframe offsets and, per offset, every band's transform, the band
  * layer's opacity and the shadow stand-in's transform and opacity.
  */
-export function genieTrack(from, to, ease, durationMs, geom, rows, hz = 120) {
+export function genieTrack(...run) {
+  const steps = genieTrackSteps(...run);
+  for (;;) { const step = steps.next(); if (step.done) return step.value; }
+}
+
+/** genieTrack one sample at a time, for whoever has only a few ms at once: the track is the generator's return value. */
+export function* genieTrackSteps(from, to, ease, durationMs, geom, rows, hz = 120) {
   const n = Math.max(2, Math.ceil((durationMs / 1000) * hz) + 1);
   const offsets = [];
   const bands = rows.map(() => []);
@@ -289,6 +295,7 @@ export function genieTrack(from, to, ease, durationMs, geom, rows, hz = 120) {
     const sy = Math.max(bottom - top, 0.5) / height;
     shadowTransform.push(`translateY(${(top - geom.top).toFixed(2)}px) scaleY(${sy.toFixed(4)})`);
     shadowOpacity.push(genieShadowOpacity(p, geom));
+    yield;
   }
   return { offsets, bands, layerOpacity, shadowTransform, shadowOpacity };
 }

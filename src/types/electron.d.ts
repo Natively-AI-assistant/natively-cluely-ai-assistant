@@ -239,8 +239,10 @@ export interface ElectronAPI {
     micModelId: string
     systemModelId: string
     globalModelId: string
-    /** Cohere Transcribe: one loaded copy of the model for both channels. */
-    cohereShared?: boolean
+    /** Cohere Transcribe: one loaded copy of the model for both channels; null while nobody chose. */
+    cohereShared?: boolean | null
+    /** The models that share one copy while `cohereShared` is null. */
+    cohereSharedByDefault?: string[]
     /** The environment variable decides `cohereShared`; the switch cannot change it. */
     cohereSharedForced?: boolean
   }>
@@ -297,6 +299,8 @@ export interface ElectronAPI {
   showWindow: (inactive?: boolean) => Promise<void>
   hideWindow: () => Promise<void>
   showOverlay: () => Promise<void>
+  /** The user is about to ask: compile the answer path now, once per process. */
+  prepareFirstAnswer: () => Promise<void>
   hideOverlay: () => Promise<void>
   getMeetingActive: () => Promise<boolean>
   onMeetingStateChanged: (callback: (data: { isActive: boolean }) => void) => () => void
@@ -1533,6 +1537,7 @@ export interface ElectronAPI {
   phoneMirrorEnable: (exposeOnLan: boolean) => Promise<PhoneMirrorInfo | { error: string }>;
   phoneMirrorDisable: () => Promise<{ success: true }>;
   phoneMirrorSetLan: (exposeOnLan: boolean) => Promise<PhoneMirrorInfo | { error: string }>;
+  phoneMirrorSetPhoneOnly: (enabled: boolean) => Promise<PhoneMirrorInfo | { error: string }>;
   phoneMirrorRotateToken: () => Promise<PhoneMirrorInfo | { error: string }>;
   // Arm the 60s one-click pairing window for the companion browser extension.
   phoneMirrorArmExtension: () => Promise<{ armedMs: number } | { error: string }>;
@@ -1791,6 +1796,8 @@ export interface PhoneMirrorInfo {
   running: boolean;
   enabled: boolean;
   exposeOnLan: boolean;
+  /** Phone-only output (#878): desktop windows stay hidden once a phone has connected. */
+  phoneOnlyOutput?: boolean;
   port: number;
   loopbackUrl: string | null;
   primaryUrl: string | null;

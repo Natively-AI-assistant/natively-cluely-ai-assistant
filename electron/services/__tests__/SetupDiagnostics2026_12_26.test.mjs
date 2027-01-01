@@ -110,6 +110,16 @@ describe('what the setup events say', () => {
     assert.equal(say({}), undefined)
     assert.equal(core.speechProps({ provider: 'deepgram', settings: (n) => ({ localWhisperModel: 'a' })[n], catalogueIds: ['a'], sizes }).size_mb, undefined)
   })
+  test('speech: one copy for both channels is what applies, also when nobody chose', () => {
+    const say = (s, provider = 'local-whisper') => core.speechProps({ provider, settings: (n) => s[n], catalogueIds: ['nano', 'big'], sharedByDefault: ['nano'] }).shared_copy
+    assert.equal(say({ localWhisperModel: 'nano' }), true, 'Nano shares by default since 2026-12-29')
+    assert.equal(say({ localWhisperModel: 'nano', localCohereSharedWorker: false }), false, 'switched off by the user')
+    assert.equal(say({ localWhisperModel: 'big' }), undefined)
+    assert.equal(say({ localWhisperModel: 'big', localCohereSharedWorker: true }), true)
+    assert.equal(say({ localWhisperPerChannelEnabled: true, localWhisperModel: 'nano', localWhisperModelMic: 'nano', localWhisperModelSystem: 'big' }), undefined, 'two models: nothing to share')
+    assert.equal(say({}), undefined)
+    assert.equal(say({ localWhisperModel: 'nano' }, 'deepgram'), undefined)
+  })
   test('where the app runs from, on both systems', () => {
     const mac = (p) => core.installPlace(p, 'darwin'), win = (p) => core.installPlace(p, 'win32')
     assert.equal(mac('/Applications/Natively.app/Contents/MacOS/Natively'), 'applications')

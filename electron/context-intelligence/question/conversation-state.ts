@@ -22,6 +22,7 @@ import { isRetrievalFixEnabled } from '../contracts/retrieval-flags';
 import { isBareFollowUp, isResponseRequest, isContinuationFragment, responseRequestNamesItsSubject } from './turn-classifier';
 import { isRefinementFollowUp, requestNamesItsObject, comparativeNamesAThing } from '../../llm/FollowUpResolver';
 import { mentionsToolWord } from '../../llm/experienceQuestion';
+import { answeredAloud } from '../generation/unsaidCommitments';
 import { capScreenText, SCREEN_TRUNCATION_MARKER } from '../../services/screen/screenDescription';
 
 export interface ConversationTurn {
@@ -997,7 +998,9 @@ export interface ResolvedReference {
     | 'VALUE_RECALL_FROM_HISTORY'
     // F-CTX-05 (2026-11-13): the previous question named nothing ("the second
     // one on your resume", "a project you're proud of"); its ANSWER did.
-    | 'RESOLVED_FROM_PREVIOUS_ANSWER';
+    | 'RESOLVED_FROM_PREVIOUS_ANSWER'
+    // 2026-12-31: the same, but the user had answered aloud in other words than the app suggested.
+    | 'RESOLVED_FROM_SPOKEN_ANSWER';
 }
 
 /** Words an answer commonly opens with that are capitalised only because they start it. */
@@ -1142,8 +1145,9 @@ export function resolveReference(
   state: ConversationState | null,
   scope?: EvidenceScope,
   /** `heard`: the question was spoken by the other side (not typed, not the user's own words). Optional so every
-   *  existing caller is unchanged; only a reading that is safe for heard questions alone looks at it. */
-  opts?: { heard?: boolean; modeId?: string },
+   *  existing caller is unchanged; only a reading that is safe for heard questions alone looks at it. `speech`: the
+   *  meeting's recent speech ("[ME]: ...", "[INTERVIEWER]: ..."). */
+  opts?: { heard?: boolean; modeId?: string; speech?: string },
 ): ResolvedReference {
   const q = question.trim();
   if (!state) return { resolved: q, usedState: false, reason: 'NO_CONVERSATION_STATE' };
@@ -1294,6 +1298,14 @@ export function resolveReference(
   if (!personal && !rephrase && (pronoun || bare || fragment)) {
     // TYPED again, "Why?" asks about the answer it just got. HEARD again, it is one spoken question answered twice.
     const fromAnswer = (opts?.heard === true ? undefined : previousAnswerReferent(latest)) ?? previousAnswerReferent(state);
+    // The user said something else than the app had suggested: then "it" is in their words (2026-12-31). Suggested "the
+    // Kafka setup", said "a billing service", and "How did you test it?" was answered about Kafka, 4 of 4. Not when
+    // they named the same thing in other words, and never the referent of later turns: it is a sentence, not a name.
+    const suggestion = state.turns?.[state.turns.length - 1]?.a ?? '';
+    const aloud = fromAnswer && opts?.heard === true ? answeredAloud(opts.speech, state.previousQuestion, suggestion, 160) : '';
+    if (fromAnswer && aloud && !aloud.toLowerCase().includes(fromAnswer.toLowerCase())) {
+      return { resolved: `${q} (referring to: what the user answered aloud, "${aloud}")`, usedState: true, reason: 'RESOLVED_FROM_SPOKEN_ANSWER' };
+    }
     if (fromAnswer) {
       return {
         resolved: `${q} (referring to: ${fromAnswer}, named in the previous answer)`,

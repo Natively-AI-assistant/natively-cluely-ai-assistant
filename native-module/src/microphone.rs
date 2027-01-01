@@ -15,6 +15,7 @@ use ringbuf::{
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use crate::audio_config::RING_BUFFER_SAMPLES;
 
@@ -25,7 +26,7 @@ use crate::audio_config::RING_BUFFER_SAMPLES;
 /// device iterator does `collection.Item(i).unwrap()`, and endpoint data-flow
 /// reads `.expect(..)`. An endpoint that goes away between the enumeration and
 /// the read (a Bluetooth headset unpaired, a driver removed) can set one off.
-/// These calls run on the Electron main thread inside napi calls, where a
+/// Some of these calls run on the Electron main thread inside napi calls, where a
 /// panic aborts the whole app, and `getDefaultInputDeviceId` is polled every
 /// 4 s during a meeting. The guard is on every platform: it costs nothing
 /// when nothing panics.
@@ -54,6 +55,40 @@ pub fn default_input_device_name() -> String {
     .unwrap_or_default()
 }
 
+/// The devices that can be recorded from.
+///
+/// cpal asks every device about some 65 formats to find out: 0.2-0.3 s on the JS
+/// thread with one microphone on a Windows laptop, at every opening of Settings
+/// (2026-12-29). There the device's own format answers it: cpal's list starts from
+/// that one and is empty without it.
+#[cfg(target_os = "windows")]
+fn input_devices(host: &cpal::Host) -> Result<impl Iterator<Item = cpal::Device>, cpal::DevicesError> {
+    Ok(host.devices()?.filter(|device| device.default_input_config().is_ok()))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn input_devices(host: &cpal::Host) -> Result<impl Iterator<Item = cpal::Device>, cpal::DevicesError> {
+    host.input_devices()
+}
+
+/// macOS: the microphones of the last list, to open one by its name.
+///
+/// To find that one in cpal's list, every device before it is asked whether it can
+/// record. That was on the JS thread, and a device that is slow to answer held the
+/// whole app as the microphone opened (2027-01-01). The app makes its lists on a
+/// worker thread (list_devices), just before it opens a microphone.
+#[cfg(target_os = "macos")]
+static LISTED: Mutex<Vec<(String, cpal::Device)>> = Mutex::new(Vec::new());
+
+/// The device of that exact name in the last list, if it still answers to it as a
+/// microphone. It is the only one asked. None: look for it in a new list.
+#[cfg(target_os = "macos")]
+fn listed_input_device(name: &str) -> Option<cpal::Device> {
+    let device = LISTED.lock().ok()?.iter().find(|(listed, _)| listed == name)?.1.clone();
+    let unchanged = device.name().is_ok_and(|now| now == name) && device.default_input_config().is_ok();
+    unchanged.then_some(device)
+}
+
 /// List available input devices
 pub fn list_input_devices() -> Result<Vec<(String, String)>> {
     let mut list = Vec::new();
@@ -61,19 +96,23 @@ pub fn list_input_devices() -> Result<Vec<(String, String)>> {
 
     // A panic part-way through keeps "Default Microphone" and drops the rest
     // of this listing; the next poll lists again.
-    let names = without_cpal_panic("input device list", || {
-        let mut names = Vec::new();
-        if let Ok(devices) = cpal::default_host().input_devices() {
+    let found = without_cpal_panic("input device list", || {
+        let mut found = Vec::new();
+        if let Ok(devices) = input_devices(&cpal::default_host()) {
             for device in devices {
                 if let Ok(name) = device.name() {
-                    names.push(name);
+                    found.push((name, device));
                 }
             }
         }
-        names
+        found
     })
     .unwrap_or_default();
-    list.extend(names.into_iter().map(|name| (name.clone(), name)));
+    list.extend(found.iter().map(|(name, _)| (name.clone(), name.clone())));
+    #[cfg(target_os = "macos")]
+    if let Ok(mut listed) = LISTED.lock() {
+        *listed = found;
+    }
     Ok(list)
 }
 
@@ -108,13 +147,17 @@ fn resolve_input_device(host: &cpal::Host, device_id: Option<&str>) -> Result<cp
         .filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case("default"));
 
     if let Some(requested_id) = requested_id {
+        #[cfg(target_os = "macos")]
+        if let Some(device) = listed_input_device(requested_id) {
+            return Ok(device);
+        }
         let normalized_request = normalize_device_name(requested_id);
         // Tier each candidate so we pick the best match without borrow-juggling
         // the cpal::Device handles. 0 = exact, 1 = case-insensitive, 2 = fuzzy.
         let mut best: Option<(u8, cpal::Device, String)> = None;
         let mut available_devices = Vec::new();
 
-        for device in host.input_devices()? {
+        for device in input_devices(host)? {
             let name = device
                 .name()
                 .unwrap_or_else(|_| "<unknown input>".to_string());
@@ -166,6 +209,41 @@ fn resolve_input_device(host: &cpal::Host, device_id: Option<&str>) -> Result<cp
         .ok_or_else(|| anyhow::anyhow!("No input device found"))
 }
 
+/// How many microphones are being opened now.
+static OPENING: Mutex<u32> = Mutex::new(0);
+static OPENED: Condvar = Condvar::new();
+
+/// A microphone is being opened, until this is dropped. System audio opens after it: on
+/// macOS a tap that starts while a microphone's stream is set up can deadlock the audio
+/// system (2026-06-27). The app starts the microphone first, but it opens on a thread of
+/// its own, so the order is kept here.
+pub(crate) struct Opening(());
+
+impl Opening {
+    pub(crate) fn begin() -> Self {
+        *OPENING.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        Opening(())
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        *OPENING.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        OPENED.notify_all();
+    }
+}
+
+/// Waits until no microphone is being opened, or `stop` is set.
+pub(crate) fn wait_until_open(stop: &AtomicBool) {
+    let mut opening = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    while *opening > 0 && !stop.load(Ordering::SeqCst) {
+        opening = OPENED
+            .wait_timeout(opening, Duration::from_millis(50))
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+}
+
 /// Lock-free microphone stream
 ///
 /// Callback pushes raw f32 samples to ring buffer.
@@ -176,6 +254,7 @@ pub struct MicrophoneStream {
     sample_rate: u32,
     /// Channels the device delivers (one is kept; see ChannelChooser).
     channels: u16,
+    device_name: String,
     is_running: Arc<AtomicBool>,
     /// Condvar for DSP thread to wait on audio data
     data_ready: Arc<(Mutex<bool>, Condvar)>,
@@ -275,10 +354,11 @@ impl MicrophoneStream {
 
         let sample_rate = config.sample_rate().0;
         let channels = config.channels() as usize;
+        let device_name = device.name().unwrap_or_default();
 
         crate::capture_log::record(format!(
             "[Microphone] Device: {}, Rate: {}Hz, Channels: {}, Format: {:?}",
-            device.name().unwrap_or_default(),
+            device_name,
             sample_rate,
             channels,
             config.sample_format()
@@ -315,6 +395,7 @@ impl MicrophoneStream {
             consumer: Some(consumer),
             sample_rate,
             channels: channels.min(u16::MAX as usize) as u16,
+            device_name,
             is_running,
             data_ready,
             err_signal,
@@ -353,6 +434,11 @@ impl MicrophoneStream {
     /// Channels the device delivers before one is kept (diagnostics).
     pub fn channels(&self) -> u16 {
         self.channels
+    }
+
+    /// The device that was opened, by the name default_input_device_name() gives it.
+    pub fn device_name(&self) -> &str {
+        &self.device_name
     }
 
     /// Take ownership of the consumer for the DSP thread
@@ -586,7 +672,43 @@ impl Drop for MicrophoneStream {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_device_name, ChannelChooser, DEAD_CHANNEL_SWITCH_SECS};
+    use super::{normalize_device_name, wait_until_open, ChannelChooser, Opening, DEAD_CHANNEL_SWITCH_SECS};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    // One test: the count is process-wide, so parallel tests would race.
+    #[test]
+    fn system_audio_waits_until_every_microphone_is_open_or_it_is_stopped() {
+        let waiting = |stop: &Arc<AtomicBool>| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let began = Instant::now();
+                wait_until_open(&stop);
+                began.elapsed()
+            })
+        };
+        let go = Arc::new(AtomicBool::new(false));
+        assert!(waiting(&go).join().unwrap() < Duration::from_millis(40), "nothing is being opened");
+
+        let (first, second) = (Opening::begin(), Opening::begin());
+        let system = waiting(&go);
+        std::thread::sleep(Duration::from_millis(80));
+        drop(first);
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!system.is_finished(), "one is still being opened");
+        drop(second);
+        assert!(system.join().unwrap() >= Duration::from_millis(150));
+
+        // One that never opens: the system audio that is stopped does not wait on.
+        let _hangs = Opening::begin();
+        let stop = Arc::new(AtomicBool::new(false));
+        let system = waiting(&stop);
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(!system.is_finished());
+        stop.store(true, Ordering::SeqCst);
+        assert!(system.join().unwrap() < Duration::from_secs(1));
+    }
 
     // 100 Hz keeps "seconds" cheap: one 100-frame buffer = 1 s.
     const RATE: u32 = 100;
@@ -709,5 +831,50 @@ mod cpal_panic_guard_tests {
             assert!(body.contains("AudioObjectGetPropertyData("), "{name} asks the device");
             assert!(!body.contains("audio_unit_from_device("), "{name} opens an input unit");
         }
+    }
+
+    /// A microphone opened by its name is the one cpal's own list has under it, and
+    /// one that is not in the last list, or no longer what it was, is not made up.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_microphone_is_found_in_the_last_list() {
+        use cpal::platform::DeviceInner::CoreAudio;
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let names: Vec<_> = super::list_input_devices().unwrap().into_iter().skip(1).map(|(name, _)| name).collect();
+        let mut found = 0;
+        for name in &names {
+            // The microphone of an iPhone nearby comes and goes by itself.
+            let Some(short) = super::listed_input_device(name) else { continue };
+            let long = cpal::default_host().input_devices().unwrap().find(|d| d.name().is_ok_and(|n| n == *name));
+            let Some(long) = long else { continue };
+            let (CoreAudio(short), CoreAudio(long)) = (short.as_inner(), long.as_inner());
+            assert!(short == long, "{name}: the same device, also when two have one name");
+            found += 1;
+        }
+        assert!(found > 0 || names.is_empty(), "none of {names:?} was found again");
+        assert!(super::listed_input_device("No Such Microphone").is_none());
+
+        // Another device answers under that number now.
+        let Some((_, device)) = super::LISTED.lock().unwrap().last().cloned() else { return };
+        super::LISTED.lock().unwrap().push(("Unplugged".into(), device));
+        assert!(super::listed_input_device("Unplugged").is_none());
+    }
+
+    /// The short way and cpal's own name the same devices in the same order.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_short_list_is_cpals_list() {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let host = cpal::default_host();
+        let names = |devices: Vec<cpal::Device>| devices.iter().filter_map(|d| d.name().ok()).collect::<Vec<_>>();
+        // A build machine without an audio service has no list at all.
+        let (Ok(short), Ok(long)) = (super::input_devices(&host), host.input_devices()) else { return };
+        let started = std::time::Instant::now();
+        let short = names(short.collect());
+        let short_ms = started.elapsed().as_millis();
+        let started = std::time::Instant::now();
+        let long = names(long.collect());
+        println!("{} devices, {} ms instead of {} ms", short.len(), short_ms, started.elapsed().as_millis());
+        assert_eq!(short, long);
     }
 }

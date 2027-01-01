@@ -259,6 +259,7 @@ const EMPTY_INFO: PhoneMirrorInfo = {
   running: false,
   enabled: false,
   exposeOnLan: false,
+  phoneOnlyOutput: false,
   port: 0,
   loopbackUrl: null,
   primaryUrl: null,
@@ -597,7 +598,7 @@ export const PhoneMirrorSettings: React.FC = () => {
   const t = useT();
   const isLight = useResolvedTheme() === 'light';
   const [info, setInfo] = useState<PhoneMirrorInfo>(EMPTY_INFO);
-  const [busy, setBusy] = useState<null | 'enable' | 'disable' | 'lan' | 'rotate'>(null);
+  const [busy, setBusy] = useState<null | 'enable' | 'disable' | 'lan' | 'phoneOnly' | 'rotate'>(null);
   // Phone Mirror server errors (status load, enable/disable, LAN, reset).
   const [error, setError] = useState<string | null>(null);
   // Smart Browser Context save errors — shown under their own section.
@@ -633,6 +634,7 @@ export const PhoneMirrorSettings: React.FC = () => {
   // declined LAN dialog or an error animates the switch back once.
   const [pendingRunning, setPendingRunning] = useState<boolean | null>(null);
   const [pendingLan, setPendingLan] = useState<boolean | null>(null);
+  const [pendingPhoneOnly, setPendingPhoneOnly] = useState<boolean | null>(null);
   // A LAN flip tears the server down and starts it again, and every broadcast
   // from inside that restart is a half-state: running:false, no QR, no link,
   // every phone and the extension dropped. Rendering them blinked the Enable
@@ -730,7 +732,7 @@ export const PhoneMirrorSettings: React.FC = () => {
   );
 
   const apply = useCallback(
-    async (key: 'enable' | 'disable' | 'lan' | 'rotate', fn: () => Promise<any>): Promise<PhoneMirrorInfo | null> => {
+    async (key: 'enable' | 'disable' | 'lan' | 'phoneOnly' | 'rotate', fn: () => Promise<any>): Promise<PhoneMirrorInfo | null> => {
       setBusy(key);
       setError(null);
       try {
@@ -788,6 +790,19 @@ export const PhoneMirrorSettings: React.FC = () => {
       }
     }
   }, [apply, info]);
+
+  const onTogglePhoneOnly = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    const next = !info.phoneOnlyOutput;
+    setPendingPhoneOnly(next);
+    try {
+      await apply('phoneOnly', () => window.electronAPI.phoneMirrorSetPhoneOnly(next));
+    } finally {
+      inFlightRef.current = false;
+      setPendingPhoneOnly(null);
+    }
+  }, [apply, info.phoneOnlyOutput]);
 
   // Rotates BOTH the phone token and the extension token and disconnects every
   // client (PhoneMirrorService.rotateToken), hence the confirm and its copy.
@@ -881,6 +896,7 @@ export const PhoneMirrorSettings: React.FC = () => {
   const pairString = view.port && view.extToken ? `${view.port}:${view.extToken}` : null;
 
   const lanChecked = pendingLan ?? info.exposeOnLan;
+  const phoneOnlyChecked = pendingPhoneOnly ?? !!info.phoneOnlyOutput;
   const runningChecked = pendingRunning ?? view.running;
   const onLan = view.bindAddress === '0.0.0.0';
   const arming = armDeadline !== null;
@@ -1066,6 +1082,26 @@ export const PhoneMirrorSettings: React.FC = () => {
                   void onToggleLan();
                 }}
                 label={t('Allow LAN access')}
+              />
+            }
+          />
+
+          <CompanionRow
+            icon={<EyeOff size={20} />}
+            title={t('Phone-only output')}
+            descriptionKey={phoneOnlyChecked ? 'phone-only-on' : 'phone-only-off'}
+            description={
+              phoneOnlyChecked
+                ? t('Desktop windows stay hidden once your phone has connected. Toggle Visibility, or Show on your phone, brings them back.')
+                : t('Show answers only on your phone and keep desktop windows hidden once it has connected.')
+            }
+            control={
+              <Switch
+                checked={phoneOnlyChecked}
+                onChange={() => {
+                  void onTogglePhoneOnly();
+                }}
+                label={t('Phone-only output')}
               />
             }
           />

@@ -596,11 +596,16 @@ export class NativelyProSTT extends EventEmitter {
 
     private _chunksSent = 0;
 
+    /** False: what is written now waits for the next connection (sttGapRecovery.ts, forMicConnection). */
+    public isLineOpen(): boolean {
+        return this.isConnected && this.ws?.readyState === WebSocket.OPEN;
+    }
+
     public write(chunk: Buffer): void {
         if (!this.isActive) return;
         this.silenceTail.observe(chunk);
 
-        if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        if (!this.ws || !this.isLineOpen()) {
             this.buffer.push(chunk);
             this.bufferedBytes += chunk.length;
             this.bytesSincePauses += chunk.length;

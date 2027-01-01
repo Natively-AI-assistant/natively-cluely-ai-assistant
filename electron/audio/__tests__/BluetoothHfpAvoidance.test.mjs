@@ -151,7 +151,7 @@ test('HFP avoidance resolves the effective output name for default output', () =
 test('HFP avoidance selects built-in mic before opening MicrophoneCapture', () => {
   assert.match(
     reconfigureBody,
-    /const\s+outputName\s*=\s*this\.getEffectiveOutputDeviceName\(wantedOutput\)/,
+    /const\s+outputName\s*=\s*this\.getEffectiveOutputDeviceName\(wantedOutput, outputs\)/,
     'BUG: reconfigureAudio() must resolve outputName from the effective output device, including current Default output.',
   );
   assert.match(

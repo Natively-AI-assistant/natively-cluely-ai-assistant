@@ -54,6 +54,8 @@ export interface OnnxThreadBounds {
     executionMode: 'sequential' | 'parallel';
     enableCpuMemArena?: boolean;
     enableMemPattern?: boolean;
+    /** onnxruntime's own settings, by their names (onnxruntime-node hands them on). */
+    extra?: { session: { intra_op: { allow_spinning: '0' } } };
 }
 
 function readIntEnv(name: string, fallback: number): number {
@@ -126,16 +128,22 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *   asks for 2 GB free before each worker loads, which covers either. Not
  *   measured on a Windows PC, or on any machine with fewer than 4 fast cores.
  *
- *   Tried on the same machine and left alone, because none moved a 10 s Nano
- *   clip by more than run-to-run noise (about 30% on a Mac doing other work):
- *   fewer threads for the decoder only (5.9 / 5.3 / 5.3 ms a token on
- *   1 / 2 / 4), the memory arena, and threads that sleep instead of spinning
- *   when idle (`allow_spinning` 0; five interleaved rounds, two workers).
+ *   Tried on the same machine: the memory arena moved a 10 s Nano clip by no
+ *   more than run-to-run noise, and is left alone. Neither did fewer threads
+ *   for the decoder only (5.9 / 5.3 / 5.3 ms a token on 1 / 2 / 4) or threads
+ *   that sleep instead of spinning, but that looked at the wait alone. In
+ *   processor time (2026-12-29, 13 s clip, two rounds, the same words):
+ *
+ *     as before                          933-1028 ms wait   3.6-3.9 s
+ *     sleeping threads                    846-872 ms        2.8-2.9 s
+ *     ... and the decoder on one thread   947-952 ms        2.3-2.4 s
+ *
+ *   So both are on: 'cohere-nano-decode' is that one thread.
  *
  *   One loaded model for both channels (as Nemotron has, sharedWorkerRegistry
- *   .ts) is built as an option, off by default: cohere/sharedWorker.ts,
- *   turned on in Settings > Audio > Local Models ("One copy for both
- *   channels") or forced either way with NATIVELY_COHERE_SHARED_WORKER. The
+ *   .ts) is an option, on by default for Nano and off for 2B: cohere/
+ *   sharedWorker.ts, set in Settings > Audio > Local Models ("One copy for
+ *   both channels") or forced either way with NATIVELY_COHERE_SHARED_WORKER. The
  *   two arrangements were compared on
  *   one build through the compiled worker's own messages, each run in a
  *   fresh process, alternating, on the same M4 with no other heavy work
@@ -192,7 +200,7 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *   machine it is run on, with clips from the repository. It is Node only
  *   and written to run on Windows; it has not been run there.
  */
-export type OnnxWorkload = 'default' | 'rnnt-decode' | 'whisper-encode' | 'cohere-transcribe';
+export type OnnxWorkload = 'default' | 'rnnt-decode' | 'whisper-encode' | 'cohere-transcribe' | 'cohere-nano-decode';
 
 /**
  * Intra-op default for the transducer decode loop and the Whisper encoder.
@@ -231,7 +239,10 @@ function defaultPerfCoreIntraOpThreads(): number {
  * measurements above stay reproducible without a new build.
  */
 export function getBoundedOnnxSessionOptions(workload: OnnxWorkload = 'default'): OnnxThreadBounds {
-    const intraDefault = workload === 'default' ? 1 : defaultPerfCoreIntraOpThreads();
+    const intraDefault = workload === 'default' || workload === 'cohere-nano-decode' ? 1 : defaultPerfCoreIntraOpThreads();
+    // A waiting thread spins on a core of its own unless told to sleep. Not told so in the
+    // transducer loop: it wakes its threads thousands of times a second, and was not measured.
+    const sleeps = workload !== 'rnnt-decode' && !readBoolEnv('NATIVELY_ONNX_ALLOW_SPINNING', false);
     return {
         intraOpNumThreads: readIntEnv('NATIVELY_ONNX_INTRA_OP_THREADS', intraDefault),
         interOpNumThreads: readIntEnv('NATIVELY_ONNX_INTER_OP_THREADS', 1),
@@ -242,6 +253,7 @@ export function getBoundedOnnxSessionOptions(workload: OnnxWorkload = 'default')
         // for perf experiments without shipping a new build.
         enableCpuMemArena: readBoolEnv('NATIVELY_ONNX_ENABLE_CPU_MEM_ARENA', false),
         enableMemPattern: readBoolEnv('NATIVELY_ONNX_ENABLE_MEM_PATTERN', false),
+        ...(sleeps ? { extra: { session: { intra_op: { allow_spinning: '0' as const } } } } : {}),
     };
 }
 

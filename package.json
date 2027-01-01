@@ -1,6 +1,6 @@
 {
   "name": "natively",
-  "version": "3.3.5",
+  "version": "4.0.0",
   "main": "dist-electron/electron/launch.js",
   "engines": {
     "node": ">=22.13.0"
@@ -348,7 +348,6 @@
         "filter": [
           "Xenova/ms-marco-MiniLM-L-6-v2/**",
           "Xenova/multilingual-e5-small/**",
-          "pipecat-ai/**",
           "auto-answer-decider/manifest.json",
           "auto-answer-decider/tokenizer/**"
         ]

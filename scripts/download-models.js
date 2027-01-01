@@ -27,13 +27,6 @@ const REQUIRED_MODEL_FILES = [
     'Xenova/ms-marco-MiniLM-L-6-v2/onnx/model_quantized.onnx',
 ];
 
-// OPTIONAL assets (review#9): verified with a WARNING, never a failure — the
-// runtime degrades without them. The packaged-release gate
-// (verify-packaged-local-assets.mjs) is the one place they stay REQUIRED.
-const OPTIONAL_MODEL_FILES = [
-    'pipecat-ai/smart-turn-v3/smart-turn-v3.1-cpu.onnx',
-];
-
 const IDLE_MS = Number(process.env.NATIVELY_DOWNLOAD_IDLE_MS) || 60000;
 
 /** Plain HTTPS download with redirects, to a temp path, then sha256-verified rename. */
@@ -70,24 +63,6 @@ function downloadVerified(url, dest, expectedSha256, expectedBytes) {
     });
 }
 
-function sha256File(file) {
-    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-}
-
-/** Smart Turn v3.1: manifest-driven, idempotent (skips when the on-disk hash already matches). */
-async function downloadSmartTurn(modelsDir) {
-    const dir = path.join(modelsDir, 'pipecat-ai', 'smart-turn-v3');
-    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-    const dest = path.join(dir, manifest.file);
-    if (fs.existsSync(dest) && sha256File(dest) === manifest.sha256) {
-        console.log('[download-models] smart-turn-v3.1 already present (sha256 OK).');
-        return;
-    }
-    console.log(`[download-models] Downloading ${manifest.model}/${manifest.file} (${(manifest.bytes / 1e6).toFixed(1)} MB, ${manifest.license})...`);
-    await downloadVerified(manifest.url, dest, manifest.sha256, manifest.bytes);
-    console.log('[download-models] smart-turn-v3.1 downloaded and sha256-verified.');
-}
-
 /** Streaming sha256, so re-verifying a 279 MB model does not load it into memory. */
 function sha256FileStream(file) {
     return new Promise((resolve, reject) => {
@@ -102,8 +77,7 @@ function sha256FileStream(file) {
 /**
  * Multi-file, manifest-driven model download (idempotent).
  *
- * Generalises downloadSmartTurn to a model made of several files: every file is
- * fetched from the PINNED revision in `<modelDir>/manifest.json` — never a
+ * Every file is fetched from the PINNED revision in `<modelDir>/manifest.json` — never a
  * moving `main` — and sha256 + byte-count verified before it is renamed into
  * place. A file already present with the right size AND hash is skipped, so a
  * repeat `npm install` re-downloads nothing.
@@ -140,12 +114,6 @@ function verifyModels() {
         console.error('[download-models] VERIFY FAILED — required model files missing or empty:');
         for (const m of missing) console.error('  ✗', m);
         process.exit(1);
-    }
-    for (const rel of OPTIONAL_MODEL_FILES) {
-        const full = path.join(modelsDir, rel);
-        let ok = false;
-        try { ok = fs.existsSync(full) && fs.statSync(full).size > 0; } catch { ok = false; }
-        if (!ok) console.warn(`[download-models] optional asset missing (feature degrades gracefully): ${rel}`);
     }
     console.log('[download-models] VERIFY OK — all required core-fallback model files present.');
 }
@@ -208,18 +176,9 @@ async function downloadModels() {
         await pipeline('text-classification', 'Xenova/ms-marco-MiniLM-L-6-v2', QUANTIZED);
         console.log('[download-models] ms-marco-MiniLM-L-6-v2 downloaded.');
 
-        // 4. Smart Turn v3.1 (Auto Answer V3 TurnPredictor). Raw ONNX, not a
-        //    transformers.js pipeline: fetched by URL and sha256-verified against
-        //    resources/models/pipecat-ai/smart-turn-v3/manifest.json.
-        //    OPTIONAL (review#9): the runtime degrades to the deterministic
-        //    endpoint path without it, so a blocked download must not fail the
-        //    install. Release builds are still gated by
-        //    verify-packaged-local-assets.mjs, which requires the file.
-        try {
-            await downloadSmartTurn(modelsDir);
-        } catch (e) {
-            console.warn('[download-models] smart-turn-v3.1 download failed (optional; Auto Answer runs deterministic-only):', e?.message ?? e);
-        }
+        // 4. (removed 2026-12-29) Smart Turn v3.1, the end-of-turn model of the
+        //    old Auto Answer engine. The engine went with 5fc608e68; nothing
+        //    opened the model after that.
 
         // 5. multilingual-e5-small — the DEFAULT bundled embedder since
         //    2026-09-22 (docs/local-embedding-benchmark.md). Pinned revision,

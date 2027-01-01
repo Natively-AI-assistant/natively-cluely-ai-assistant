@@ -3,6 +3,7 @@ import { useT } from '../i18n';
 import { Download, Trash2, HardDrive, Check, Loader2, AlertCircle, ChevronDown, X } from 'lucide-react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { isMac } from '../utils/platformUtils';
+import { cohereSharedInEffect } from '../lib/cohereSharedSwitch';
 // This panel speaks the AI Providers design language. The sheet has to travel
 // with it: Settings mounts one panel at a time, so on the Audio tab the
 // AIProvidersSettings component — and therefore its <style> — is not in the DOM,
@@ -46,8 +47,10 @@ export interface ChannelConfig {
     micModelId: string;
     systemModelId: string;
     globalModelId: string;
-    /** Cohere Transcribe: one loaded copy of the model for both channels. */
-    cohereShared?: boolean;
+    /** Cohere Transcribe: one loaded copy of the model for both channels; null while nobody chose. */
+    cohereShared?: boolean | null;
+    /** The models that share one copy while nobody chose. */
+    cohereSharedByDefault?: string[];
     /** The NATIVELY_COHERE_SHARED_WORKER variable decides it; the switch cannot. */
     cohereSharedForced?: boolean;
 }
@@ -379,7 +382,7 @@ export function LocalWhisperModelPanel({ onModelConfigChanged }: LocalWhisperMod
                     if (needsUpdate) {
                         setConfig(newCfg);
                         // Only the fields this path fills in. The whole object
-                        // also carries `cohereShared` as it is in effect, and
+                        // also carries `cohereShared` as it was reported, and
                         // sending that back would save a choice nobody made.
                         electronAPI?.localWhisperSetChannelConfig?.({
                             enabled: newCfg.enabled,
@@ -530,9 +533,10 @@ export function LocalWhisperModelPanel({ onModelConfigChanged }: LocalWhisperMod
     // shows a choice that is not in effect.
     const toggleCohereShared = async (next: boolean) => {
         if (config.cohereSharedForced) return;
+        const before = config.cohereShared;
         setConfig(prev => ({ ...prev, cohereShared: next }));
         const res = await electronAPI?.localWhisperSetChannelConfig?.({ cohereShared: next });
-        if (res && res.success === false) setConfig(prev => ({ ...prev, cohereShared: !next }));
+        if (res && res.success === false) setConfig(prev => ({ ...prev, cohereShared: before }));
     };
 
     if (loading) {
@@ -799,7 +803,7 @@ export function LocalWhisperModelPanel({ onModelConfigChanged }: LocalWhisperMod
                             </span>
                         </div>
                         <AipSwitch
-                            checked={config.cohereShared === true}
+                            checked={cohereSharedInEffect(config, micModelInUse)}
                             disabled={config.cohereSharedForced === true}
                             onChange={(next) => toggleCohereShared(next)}
                             label={t('One copy for both channels')}

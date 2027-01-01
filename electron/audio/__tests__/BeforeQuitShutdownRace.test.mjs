@@ -32,7 +32,7 @@ test('DefaultOutputWatcher interval body bails immediately when this._isQuitting
   const intervalIdx = mainSource.indexOf('this._defaultOutputWatcherInterval = setInterval(');
   assert.ok(intervalIdx >= 0, 'could not locate DefaultOutputWatcher setInterval');
   // Capture a generous prefix of the interval body to inspect.
-  const intervalBlock = mainSource.slice(intervalIdx, intervalIdx + 1600);
+  const intervalBlock = mainSource.slice(intervalIdx, intervalIdx + 1800);
   assert.ok(
     /if\s*\(\s*this\._isQuitting\s*\)\s*return/.test(intervalBlock),
     'BUG: the DefaultOutputWatcher interval body must check `if (this._isQuitting) return;` before any native-module read. Otherwise the last interval tick before stopDefaultOutputWatcherForShutdown can call into NativeModule.getDefaultOutputDeviceId() during V8 teardown.',

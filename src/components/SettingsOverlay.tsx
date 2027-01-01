@@ -66,6 +66,7 @@ import icon from './icon.png';
 import { WELCOME_BUTTON_TOKENS } from './onboarding/welcomeButtonTokens';
 import { isPlansTab, plansViewTransition } from '../lib/funnel/plansViewed.mjs';
 import { plansVisit } from '../lib/funnel/plansVisit.mjs';
+import { withDefaultOutputRow } from '../../electron/audio/audioDeviceSelection.mjs';
 
 // Process Disguise tiles: Liquid Glass fed this card's own tokens. `.lg-action`
 // otherwise reads the legacy action blue, and `.lg-clear`'s defaults are the
@@ -2275,8 +2276,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
                     if (savedOutput && outputs.find((d: any) => d.id === savedOutput)) {
                         setSelectedOutput(savedOutput);
-                    } else if (outputs.length > 0 && !selectedOutput) {
-                        setSelectedOutput(outputs[0].id);
+                    } else if (outputs.length > 0) {
+                        // Nothing saved, or the saved device is not connected: a meeting
+                        // started now follows the system default (connectedOutputDeviceId).
+                        setSelectedOutput('default');
                     }
                 } catch (e) {
                     console.error("Error loading native devices:", e);
@@ -4635,7 +4638,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     testSoundTimer.current = setTimeout(() => setTestSoundPlaying(false), 1000);
                                                     try {
                                                         // Where a meeting listens: the picked output, or the system's own
-                                                        // when none was ever picked (the list then only shows its first).
+                                                        // when that is picked, or nothing is, or the picked one is gone.
                                                         const picked = localStorage.getItem('preferredOutputDeviceId');
                                                         const device = picked ? outputDevices.find((d) => d.deviceId === picked) : undefined;
                                                         await playTestSound({
@@ -4754,7 +4757,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                 <CustomSelect
                                                     label={t("Output Device")}
                                                     value={selectedOutput}
-                                                    options={outputDevices}
+                                                    options={withDefaultOutputRow(outputDevices, t('Default Speakers'))}
                                                     onChange={(id) => {
                                                         setSelectedOutput(id);
                                                         localStorage.setItem('preferredOutputDeviceId', id);

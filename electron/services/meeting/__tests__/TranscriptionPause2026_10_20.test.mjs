@@ -137,7 +137,7 @@ test('the notes prompt reads the notepad\'s markdown as plain words (underline, 
 test('main: both captures go through the pause (shared by macOS and Windows); a meeting starts and ends unpaused', () => {
     const main = read('electron/main.ts');
     assert.match(main, /if \(this\.systemAudioCapture === capture\) \{[\s\S]{0,200}chunk = this\.transcriptionPause\.gate\(chunk\);[\s\S]{0,200}this\.googleSTT\?\.write\(chunk\)/);
-    assert.match(main, /const heard = this\.transcriptionPause\.gate\(meetingMuteSync\.gate\(chunk\)\);[\s\S]{0,200}this\.googleSTT_User\?\.write\(heard\)/);
+    assert.match(main, /const heard = this\.transcriptionPause\.gate\(meetingMuteSync\.gate\(chunk\)\);[\s\S]{0,200}this\.googleSTT_User\?\.write\(this\.sttGap\.forMicConnection\(heard\)\)/);
     assert.match(main, /this\.transcriptionPause\.setPaused\(false\);\s*this\.audioLevelMeter\.reset\(\);/);
     assert.match(main, /meetingAutoStop\.setPaused\(paused\)/);
     const ipc = read('electron/ipcHandlers.ts');

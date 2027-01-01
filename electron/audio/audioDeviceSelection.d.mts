@@ -19,6 +19,13 @@ export function filterSelectableDevices<T extends EnumeratedInputDevice>(
   devices: T[] | null | undefined,
 ): T[];
 
+export function withDefaultOutputRow<T extends { deviceId: string; label: string }>(
+  devices: T[],
+  label: string,
+): T[];
+
+export function isOutputDeviceGone(requestedId: string, devices: { id: string }[]): boolean;
+
 export function resolveRequestedInputDevice(
   requestedId: string | null | undefined,
   devices: EnumeratedInputDevice[] | null | undefined,
