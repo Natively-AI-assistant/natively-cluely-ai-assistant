@@ -197,7 +197,7 @@ describe('wiring', () => {
   });
 
   test('IPC, preload and the renderer type agree', () => {
-    assert.match(read('electron/ipcHandlers.ts'), /safeHandle\('take-active-window-screenshot'[\s\S]{0,400}return \{ error:/);
+    assert.match(read('electron/ipcHandlers.ts'), /safeHandle\('take-active-window-screenshot'[\s\S]{0,600}return \{ error:/);
     assert.match(read('electron/preload.ts'), /takeActiveWindowScreenshot: \(\) => ipcRenderer\.invoke\('take-active-window-screenshot'\)/);
     assert.match(read('src/types/electron.d.ts'), /takeActiveWindowScreenshot: \(\) => Promise<\{ path: string; preview: string \} \| \{ error: string \}>/);
   });

@@ -13,6 +13,7 @@ import { startChatWebSearch } from './services/webSearch/chatWebSearch';
 import { setOpenAtLogin, getOpenAtLogin } from './utils/windowsTaskbarPolicy';
 import { normalizeMeetingSurface } from './utils/meetingSurface';
 import { isDeletableScreenshotPath } from './utils/screenshotPathPolicy';
+import { shouldRestoreScreenshotFocus } from './utils/screenshotFocusPolicy';
 import { openInNotepadBlockReason, resumeBlockReason } from './services/meeting/meetingResume';
 import { micSettingsUri } from '../src/lib/micPermissionPolicy.mjs';
 import { resolveMacScreenStatus } from '../src/lib/permissionAttentionPolicy.mjs';
@@ -2543,9 +2544,14 @@ export function initializeIpcHandlers(appState: AppState): void {
     return appState.deleteScreenshot(path.resolve(filePath));
   });
 
+  // Issue #853: a capture by global shortcut must not take the focus from the
+  // app in front when Natively's windows come back (screenshotFocusPolicy).
+  const captureRestoresFocus = () =>
+    shouldRestoreScreenshotFocus(process.platform, BrowserWindow.getFocusedWindow() !== null);
+
   safeHandle('take-screenshot', async () => {
     try {
-      const screenshotPath = await appState.takeScreenshot();
+      const screenshotPath = await appState.takeScreenshot(captureRestoresFocus());
       const preview = await appState.getImagePreview(screenshotPath);
       // Make the upload JPEG now, while the user types, not when they send.
       prewarmPreparedJpeg(screenshotPath);
@@ -2584,7 +2590,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle('take-selective-screenshot', async () => {
     try {
-      const screenshotPath = await appState.takeSelectiveScreenshot();
+      const screenshotPath = await appState.takeSelectiveScreenshot(captureRestoresFocus());
       const preview = await appState.getImagePreview(screenshotPath);
       prewarmPreparedJpeg(screenshotPath);
       guideScreenshotTaken();
@@ -2602,7 +2608,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   // answer, not a crash: the overlay shows `error` in its capture banner.
   safeHandle('take-active-window-screenshot', async () => {
     try {
-      const screenshotPath = await appState.takeActiveWindowScreenshot();
+      const screenshotPath = await appState.takeActiveWindowScreenshot(captureRestoresFocus());
       const preview = await appState.getImagePreview(screenshotPath);
       prewarmPreparedJpeg(screenshotPath);
       guideScreenshotTaken();
