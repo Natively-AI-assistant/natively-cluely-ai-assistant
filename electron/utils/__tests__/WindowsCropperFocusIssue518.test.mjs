@@ -31,8 +31,8 @@ describe('Issue #518: Windows selective screenshot focus policy', () => {
   test('CropperWindowHelper places cropperWindow under attachNoActivate at creation', () => {
     assert.match(
       cropperSource,
-      /attachNoActivate\(this\.cropperWindow\)/,
-      'BUG (#518): CropperWindowHelper must call attachNoActivate(this.cropperWindow) right after ' +
+      /attachNoActivate\(this\.cropperWindow, process\.platform, \{ typedInto: false \}\)/,
+      'BUG (#518): CropperWindowHelper must call attachNoActivate(this.cropperWindow, …) right after ' +
         'creating this.cropperWindow so WS_EX_NOACTIVATE is applied on Windows.',
     );
   });

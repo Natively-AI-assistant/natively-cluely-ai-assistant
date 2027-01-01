@@ -942,7 +942,10 @@ export class CropperWindowHelper {
         // Issue #518: apply WS_EX_NOACTIVATE on Windows right after construction
         // while the window is still hidden, so clicking or dragging the cropper
         // never activates Natively or steals foreground focus from Chrome/Zoom.
-        attachNoActivate(this.cropperWindow);
+        // Nobody types in it (Escape is a global shortcut), so this does not wait for
+        // the keyboard hook: without one the click that starts the selection took the
+        // focus, and the app in front did not get it back (2027-01-02).
+        attachNoActivate(this.cropperWindow, process.platform, { typedInto: false });
 
         // Apply NSPanel stealth attributes (becomesKeyOnlyIfNeeded +
         // _setPreventsActivation: SPI + sharingType=None + collectionBehavior).

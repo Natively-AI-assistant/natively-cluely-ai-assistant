@@ -2036,14 +2036,16 @@ export class AppState {
       }
     });
     setNoActivateClickDelivery((win) => {
-      if (process.platform !== 'win32') return;
+      if (process.platform !== 'win32') return false;
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { loadNativeModule } = require('./audio/nativeModuleLoader');
       const native = loadNativeModule();
-      if (typeof native?.deliverClicksWithoutActivation !== 'function') return;
-      if (!native.deliverClicksWithoutActivation((win as BrowserWindow).getNativeWindowHandle())) {
+      if (typeof native?.deliverClicksWithoutActivation !== 'function') return false;
+      const delivered = native.deliverClicksWithoutActivation((win as BrowserWindow).getNativeWindowHandle());
+      if (!delivered) {
         console.warn('[AppState] could not subclass a no-activate window; its clicks may be eaten when no Natively window is active');
       }
+      return delivered;
     });
 
     // 2. Initialize Helpers with loaded state

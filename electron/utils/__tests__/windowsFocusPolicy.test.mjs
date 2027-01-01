@@ -399,6 +399,46 @@ test('win32: attach makes the window deliver its clicks; darwin and the no-hook 
   }
 });
 
+// 2027-01-02: without the keyboard hook (blocked, or a Chinese, Japanese or Korean keyboard at the
+// time the window is made) the area picker stayed activatable, and the click that starts a
+// selection took the focus from the app in front. Measured on a real Windows machine.
+test('win32, no hook: a window nobody types in still never takes the focus, if its clicks are delivered', () => {
+  const run = (delivery, options) => {
+    const win = fakeWindow();
+    setNoActivateClickDelivery(delivery);
+    let applied;
+    try {
+      withHookAvailable(false, () => { applied = attachNoActivate(win, 'win32', options); });
+    } finally {
+      setNoActivateClickDelivery(() => false);
+    }
+    return { applied, calls: win.calls, managed: isNoActivateManaged(win) };
+  };
+  const picker = { typedInto: false };
+  assert.deepEqual(run(() => true, picker), { applied: true, calls: [['setFocusable', false]], managed: true });
+  const untouched = { applied: false, calls: [], managed: false };
+  assert.deepEqual(run(() => false, picker), untouched, 'no native click delivery: Windows could throw its clicks away');
+  const { warn } = console;
+  console.warn = () => {};
+  try {
+    assert.deepEqual(run(() => { throw new Error('native module missing'); }, picker), untouched);
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(run(() => true, undefined), untouched, 'a window that is typed into keeps its fallback');
+});
+
+test('darwin: a window nobody types in is left alone as well', () => {
+  const win = fakeWindow();
+  setNoActivateClickDelivery(() => { throw new Error('must not be asked'); });
+  try {
+    assert.equal(attachNoActivate(win, 'darwin', { typedInto: false }), false);
+    assert.deepEqual(win.calls, []);
+  } finally {
+    setNoActivateClickDelivery(() => false);
+  }
+});
+
 test('win32: a failing click delivery never stops the policy from applying', () => {
   setNoActivateClickDelivery(() => { throw new Error('native module missing'); });
   try {

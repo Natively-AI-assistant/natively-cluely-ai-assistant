@@ -66,11 +66,12 @@ export function setStealthHookAvailabilityProvider(fn: () => boolean): void {
 // works but nothing can be clicked (2026-11-02, the notes window). The native
 // side subclasses the window to answer MA_NOACTIVATE instead: still never
 // activated, click delivered (native-module/src/no_activate_window.rs).
-// Injected like the hook provider; the default does nothing.
-let clickDelivery: (win: NoActivateWindowLike) => void = () => {};
+// Injected like the hook provider; the default does nothing. Returns whether the
+// window's clicks are now delivered.
+let clickDelivery: (win: NoActivateWindowLike) => boolean = () => false;
 
 /** Register how a no-activate window is made to deliver its clicks (main.ts). */
-export function setNoActivateClickDelivery(fn: (win: NoActivateWindowLike) => void): void {
+export function setNoActivateClickDelivery(fn: (win: NoActivateWindowLike) => boolean): void {
   clickDelivery = fn;
 }
 
@@ -83,14 +84,15 @@ const managed = new WeakSet<object>();
  * For a window that can never be focused by the way it was made (win32 only):
  * its clicks arrive all the same.
  */
-export function deliverClicksUnactivated(win: NoActivateWindowLike, platform: NodeJS.Platform = process.platform): void {
-  if (!isClickActivatingPlatform(platform)) return;
+export function deliverClicksUnactivated(win: NoActivateWindowLike, platform: NodeJS.Platform = process.platform): boolean {
+  if (!isClickActivatingPlatform(platform)) return false;
   try {
-    clickDelivery(win);
+    return clickDelivery(win);
   } catch (e) {
     // Clicks still work while a window of ours is the thread's active window;
     // log so a "notes window ignores clicks" report can be traced to this.
     console.warn('[windowsFocusPolicy] click delivery not applied:', (e as Error)?.message ?? e);
+    return false;
   }
 }
 
@@ -101,16 +103,22 @@ export function deliverClicksUnactivated(win: NoActivateWindowLike, platform: No
  * focused thereafter; a defensive blur/hide handler re-asserts focusable=false
  * in case any other code path (or Electron internals) flips it.
  * Returns true if the policy was applied.
+ *
+ * `typedInto: false` is for a window nobody types in (the area picker): it does not
+ * need the keyboard hook, so it is put under the policy without one as well. Only if
+ * its clicks are known to arrive, though: without the native click delivery Windows
+ * can throw them away, and a picker that ignores the mouse is worse than a blur.
  */
 export function attachNoActivate(
   win: NoActivateWindowLike | null | undefined,
   platform: NodeJS.Platform = process.platform,
+  { typedInto = true }: { typedInto?: boolean } = {},
 ): boolean {
   if (!isClickActivatingPlatform(platform)) return false;
+  if (!win || win.isDestroyed()) return false;
   // No stealth hook → keep the window focusable (fall back to focus-to-type
   // with a blur) rather than making an untypeable no-activate window.
-  if (!hookAvailabilityProvider()) return false;
-  if (!win || win.isDestroyed()) return false;
+  if (!hookAvailabilityProvider() && (typedInto || !deliverClicksUnactivated(win, platform))) return false;
   managed.add(win);
   win.setFocusable(false);
   deliverClicksUnactivated(win, platform);
