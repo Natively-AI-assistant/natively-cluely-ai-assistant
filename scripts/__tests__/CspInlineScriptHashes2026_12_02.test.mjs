@@ -47,7 +47,7 @@ test('the plugin runs at build only, after every other HTML transform', () => {
     assert.equal(p.apply, 'build');
     assert.equal(p.transformIndexHtml.order, 'post');
     const cfg = fs.readFileSync(path.join(ROOT, 'vite.config.mts'), 'utf8');
-    assert.match(cfg, /plugins: \[react\(\), cspInlineScriptHashes\(\)\]/);
+    assert.match(cfg, /plugins: \[react\(\), cspInlineScriptHashes\(\)(?:, asciiChunks\(\))?\]/);
 });
 
 test('source index.html: no remote font stylesheet, no Google font hosts in the CSP', () => {

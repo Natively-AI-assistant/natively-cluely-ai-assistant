@@ -415,7 +415,7 @@ export const HowItWorksRefund: React.FC = () => {
       <IconRow
         icon={<CalendarX size={20} />}
         title="Cancel or change your plan"
-        description="Do it in the customer portal any time before your renewal date."
+        description="Do it in the customer portal any time before your renewal date. Sign in with your email exactly as it appears on your receipt."
         control={(
           // Indigo: .lg-sky, the light Liquid Glass material, fed this
           // section's theme-aware indigo (HowItWorksRefund.css).
@@ -439,7 +439,7 @@ export const HowItWorksRefund: React.FC = () => {
         title="Questions or problems?"
         description={`Email ${CONTACT_EMAIL} rather than disputing a charge.`}
         control={(
-          <button type="button" onClick={() => openExternal(`mailto:${CONTACT_EMAIL}`)} className={actionButton}>
+          <button type="button" onClick={() => { void window.electronAPI?.openMailto?.({ to: CONTACT_EMAIL, subject: '', body: '' }); }} className={actionButton}>
             Email <LearnChevron />
           </button>
         )}

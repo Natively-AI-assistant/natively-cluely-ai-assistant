@@ -123,7 +123,8 @@ test('the limit rolls: old rebuilds stop counting', () => {
 const picker = readSource('electron/ModelSelectorWindowHelper.ts');
 const cropper = readSource('electron/CropperWindowHelper.ts');
 
-for (const method of ['preloadWindow', 'showWindow', 'toggleWindow']) {
+assert.match(methodBody(picker, 'preloadWindow'), /if \(this\.needsWindow\(\)\)/);
+for (const method of ['needsWindow', 'showWindow', 'toggleWindow']) {
   test(`${method} recreates the picker when its renderer is gone, not only when the window is destroyed`, () => {
     const body = methodBody(picker, method);
     assert.match(body, /hasLiveRenderer\(this\.window\)/);
@@ -171,7 +172,7 @@ test('building a window never rebuilds one: createWindow tears the old one down 
 });
 
 test('a panel that reports itself taller than its budget is told the budget again', () => {
-  const size = methodBody(picker, 'setContentSize');
+  const size = methodBody(picker, 'applyContentSize');
   assert.match(size, /if \(height > this\.heightBudget\)\s*\{\s*this\.window\.webContents\.send\('model-selector:height-budget', this\.heightBudget\)/);
 });
 
@@ -179,14 +180,16 @@ test('a panel that reports itself taller than its budget is told the budget agai
 
 test('the cropper window is replaced when its renderer goes away', () => {
   assert.match(methodBody(cropper, 'createWindow'), /onRendererGone\(win, \(\) => this\.discardDeadWindow\(win\)\)/);
-  const discard = methodBody(cropper, 'discardDeadWindow');
-  assert.match(discard, /this\.isDisposed \|\| this\.cropperWindow !== win\) return/);
-  assert.match(discard, /if \(this\.isWaitingForSelection\) this\.rejectCurrentSelection\(null\)/, 'a selection in progress ends as cancelled');
-  assert.match(discard, /this\.unregisterEscapeShortcut\(\)/, 'the Windows-only global Escape must not outlive the window');
+  const drop = methodBody(cropper, 'dropWindow');
+  assert.match(drop, /this\.isDisposed \|\| this\.cropperWindow !== win\) return false/);
+  assert.match(drop, /if \(this\.isWaitingForSelection\) this\.rejectCurrentSelection\(null\)/, 'a selection in progress ends as cancelled');
+  assert.match(drop, /this\.unregisterEscapeShortcut\(\)/, 'the Windows-only global Escape must not outlive the window');
   assert.ok(
-    discard.indexOf('this.cropperWindow = null') < discard.indexOf('win.destroy()'),
+    drop.indexOf('this.cropperWindow = null') < drop.indexOf('win.destroy()'),
     'forgotten before it is destroyed, so its own closed handler does not run the cleanup twice',
   );
+  const discard = methodBody(cropper, 'discardDeadWindow');
+  assert.match(discard, /if \(!this\.dropWindow\(win, [^)]*\)\) return/, 'a window already replaced is left alone');
   assert.match(discard, /allowRespawn\(this\.respawnHistory, Date\.now\(\)\)/);
 });
 

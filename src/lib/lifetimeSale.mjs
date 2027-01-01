@@ -5,8 +5,9 @@
 //
 //   Halloween           until 20 November 2026
 //   Black Friday        20 November – 2 December
-//   Christmas           3 – 31 December (moved up from the 5th, Evin, 2026-12-03)
-//   New Year            1 – 31 January 2027
+//   Christmas           3 – 30 December (moved up from the 5th, Evin, 2026-12-03)
+//   New Year            31 December – 31 January 2027 (from the 31st, with the
+//                       holiday sale card, Evin, 2026-12-24: holidaySale.mjs)
 //
 // Outside a named sale the lifetime card goes back to its BEST VALUE pill and
 // shows $60 with no struck $79 (yearly: $30, no struck $39, no pill): the
@@ -29,7 +30,7 @@ export const YEARLY_PCT_OFF = 24;
 
 const BLACK_FRIDAY_FROM = new Date(2026, 10, 20).getTime();
 const CHRISTMAS_FROM = new Date(2026, 11, 3).getTime();
-const NEW_YEAR_FROM = new Date(2027, 0, 1).getTime();
+const NEW_YEAR_FROM = new Date(2026, 11, 31).getTime();
 const SALE_ENDS = new Date(2027, 1, 1).getTime();
 
 // Short on purpose: the pill shares one row with "Pro · Lifetime" in a

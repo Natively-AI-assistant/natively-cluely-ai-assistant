@@ -39,8 +39,8 @@ import { withUpgradeLink, isCheckoutUrl, planChangeNote, carryLine, isYearlyLock
 import type { NativelyPackKeyState } from '../../types/nativelyUsage';
 import { usePlansSeen } from '../../lib/funnel/usePlansSeen';
 import {
-  apiPlanLabel, endedPackFromRefusal, formatMeetingTime, isPackPlan, packStatus, PRO_PACKS, YEARLY_MONTHS_FREE,
-  type BillingCycle, type PackStatus,
+  apiPlanLabel, endedPackFromRefusal, formatMeetingTime, isPackPlan, nextKeyCheck, packStatus, savedKeyBadge, PRO_PACKS, YEARLY_MONTHS_FREE,
+  type BillingCycle, type PackStatus, type SavedKeyCheck,
 } from '../../lib/apiPlans.mjs';
 import {
   formatCompact, formatMeter, formatUsd, normalizeQuota, TRIAL_FALLBACK_LIMITS,
@@ -292,9 +292,11 @@ const motifFade = (angle: string, stop: string): React.CSSProperties => ({
   maskImage: `linear-gradient(${angle}, #000 0%, transparent ${stop})`,
   WebkitMaskImage: `linear-gradient(${angle}, #000 0%, transparent ${stop})`,
 });
-const TIER_MOTIF: Record<TierPattern, React.CSSProperties[]> = {
+// --motif and --motif-cell: a field that creeps, drawn by apiTier.css on a layer of its own.
+type Motif = React.CSSProperties & { '--motif'?: string; '--motif-cell'?: string };
+const TIER_MOTIF: Record<TierPattern, Motif[]> = {
   dots: [
-    { inset: -24, backgroundImage: 'radial-gradient(var(--tier-dot) 1px, transparent 1px)', backgroundSize: '11px 11px', ...motifFade('115deg', '62%') },
+    { inset: -24, '--motif': 'radial-gradient(var(--tier-dot) 1px, transparent 1px)', '--motif-cell': '11px', ...motifFade('115deg', '62%') },
     { right: -40, top: -48, width: 140, height: 140, borderRadius: '50%', border: '1px solid var(--tier-line)' },
     { right: -14, top: -22, width: 88, height: 88, borderRadius: '50%', border: '1px dashed var(--tier-line)' },
   ],
@@ -318,8 +320,8 @@ const TIER_MOTIF: Record<TierPattern, React.CSSProperties[]> = {
   grid: [
     {
       inset: -24,
-      backgroundImage: 'linear-gradient(var(--tier-line) 1px, transparent 1px), linear-gradient(90deg, var(--tier-line) 1px, transparent 1px)',
-      backgroundSize: '20px 20px', ...motifFade('125deg', '66%'),
+      '--motif': 'linear-gradient(var(--tier-line) 1px, transparent 1px), linear-gradient(90deg, var(--tier-line) 1px, transparent 1px)',
+      '--motif-cell': '20px', ...motifFade('125deg', '66%'),
     },
     // Two cells of the grid, filled, like days marked on a calendar.
     { left: 137, top: 17, width: 19, height: 19, background: 'var(--tier-accent)' },
@@ -334,7 +336,7 @@ export function TierBand({ mesh, pattern, name, badge }: { mesh: TierMesh; patte
   return (
     <div className="api-tier-band" data-mesh={mesh} data-pattern={pattern}>
       {TIER_MOTIF[pattern].map((style, i) => (
-        <span key={i} aria-hidden="true" className="api-tier-motif" style={style} />
+        <span key={i} aria-hidden="true" className="api-tier-motif" data-creeps={'--motif' in style ? '' : undefined} style={style} />
       ))}
       <div className="api-tier-band-row">
         <span className="api-tier-name">{name}</span>
@@ -1148,6 +1150,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const [proNotice, setProNotice] = useState<string | null>(null);
   // The connection check found something it could not fix: offer the opt-in report.
   const [diagOffer, setDiagOffer] = useState(false);
+  // What the connection check said here, to take back when it no longer holds.
+  const connectionNotice = useRef<string | null>(null);
   // The retry succeeded in the background — the notice has done its job.
   useEffect(() => {
     const off = window.electronAPI?.onLicenseStatusChanged?.((d) => { if (d?.isPremium) { setProNotice(null); setDiagOffer(false); } });
@@ -1156,10 +1160,14 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     // needs no notice; Pro turns on by itself.
     // A finding that arrived while this panel was closed.
     void window.electronAPI?.getLastConnectionNotice?.().then((d) => {
-      if (d && !d.healed && d.verdict !== 'reachable') { setProNotice((cur) => cur ?? d.message); setDiagOffer(true); }
+      if (d && !d.healed && d.verdict !== 'reachable') { connectionNotice.current = d.message; setProNotice((cur) => cur ?? d.message); setDiagOffer(true); }
     }).catch(() => {});
     const offDiag = window.electronAPI?.onConnectDiagnosis?.((d) => {
-      if (d && !d.healed && d.verdict !== 'reachable') { setProNotice(d.message); setDiagOffer(true); }
+      if (!d) return;
+      if (!d.healed && d.verdict !== 'reachable') { connectionNotice.current = d.message; setProNotice(d.message); setDiagOffer(true); return; }
+      // Natively answers again: the finding is over (a Pro notice is not).
+      setProNotice((cur) => (cur === connectionNotice.current ? null : cur));
+      setDiagOffer(false);
     });
     return () => { off?.(); offDiag?.(); };
   }, []);
@@ -1171,6 +1179,9 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const [justActivatedPro, setJustActivatedPro] = useState(false);
   const [usageData, setUsageData] = useState<UsageData | null>(() => usageCache);
   const [isLoadingUsage, setIsLoadingUsage] = useState(false);
+  // What the server last said of the saved key: a refused one stays saved, and
+  // must not read as "Connected" (savedKeyBadge).
+  const [keyCheck, setKeyCheck] = useState<SavedKeyCheck>(null);
   const [planCatalog, setPlanCatalog] = useState<Record<string, NativelyPlanLimits> | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('natively_api_pro_monthly');
   const [prevPlanId, setPrevPlanId] = useState<string>('natively_api_pro_monthly');
@@ -1328,6 +1339,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     el.classList.add('t-notice-shake');
   }, [error]);
   const trialPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pageOpenRef = useRef(true);
 
   useEffect(() => {
     (async () => {
@@ -1372,6 +1384,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     try {
       // The SAVED key's plan: a pack standing in for it has its own row.
       const r = await window.electronAPI.getNativelyUsage(force, 'main');
+      setKeyCheck((cur) => nextKeyCheck(cur, r));
       // Normalized at the boundary, once, so every component below reads one
       // shape — including when the server is a build older than this one.
       const quota = r.ok ? normalizeQuota(r.quota) : null;
@@ -1406,7 +1419,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         }
       }
     } catch {
-      // no-op — see comment above
+      // see comment above; only the badge stops waiting
+      setKeyCheck((cur) => nextKeyCheck(cur, null));
     } finally {
       if (!silent) setIsLoadingUsage(false);
     }
@@ -1424,6 +1438,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
 
   useEffect(() => {
     if (!isSaved || isLoading) return;
+    setKeyCheck(null); // another key may be saved now
     // First-ever load in this session (no cache yet) shows the spinner and
     // surfaces errors normally. A re-visit with cached numbers already on
     // screen instead revalidates silently in the background — the whole
@@ -1431,6 +1446,15 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     // already seen once this session.
     fetchUsage({ force: true, silent: !!usageCache });
   }, [isSaved, isLoading, fetchUsage]);
+
+  // The key card opens over this page and can put a new key in the place of a
+  // refused one, with `isSaved` true all along: ask again, or "Not accepted"
+  // stays beside a key that works. Only while refused, so that saving any other
+  // provider's key does not ask the server about this one.
+  useEffect(() => {
+    if (!isSaved || keyCheck !== 'refused') return;
+    return window.electronAPI?.onCredentialsChanged?.(() => { void fetchUsage({ force: true, silent: true }); });
+  }, [isSaved, keyCheck, fetchUsage]);
 
   // The plan catalog — allowances and prices as the server enforces them.
   //
@@ -1473,7 +1497,16 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     }
   }, []);
 
+  // Not once the page was left: a trial that was still being looked up or started then
+  // left a poll behind that ran until the app was quit (2026-12-24).
+  const pollTrial = useCallback((everyMs: number) => {
+    if (!pageOpenRef.current) return;
+    if (trialPollRef.current) clearInterval(trialPollRef.current);
+    trialPollRef.current = setInterval(refreshTrial, everyMs);
+  }, [refreshTrial]);
+
   useEffect(() => {
+    pageOpenRef.current = true;
     // On mount: read local trial token (no network) to determine initial render state,
     // then fetch live usage from server. Setting trialState from local data first
     // prevents the "start trial" card from flashing while the server call is in flight.
@@ -1515,15 +1548,16 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         // Fetch live usage + start 15s polling (was 30s — halved so counters
         // feel more responsive during an active session).
         refreshTrial();
-        trialPollRef.current = setInterval(refreshTrial, 15_000);
+        pollTrial(15_000);
       } finally {
         setIsCheckingTrial(false);
       }
     })();
     return () => {
+      pageOpenRef.current = false;
       if (trialPollRef.current) clearInterval(trialPollRef.current);
     };
-  }, [refreshTrial]);
+  }, [refreshTrial, pollTrial]);
 
   // Main ends the trial in two places this panel does not drive: storing a real
   // Natively key (the purchase path, which can also be a key saved from the box
@@ -1592,7 +1626,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         usage: res.usage ?? { ai: 0, stt_seconds: 0, search: 0 },
       });
       if (!res.expired) {
-        trialPollRef.current = setInterval(refreshTrial, 30_000);
+        pollTrial(30_000);
       }
     } catch (e: any) {
       setTrialError(e.message || 'Network error');
@@ -1771,7 +1805,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     setError(null);
     setUsageCache(null);
     try {
-      await window.electronAPI.setNativelyApiKey('');
+      const cleared = await window.electronAPI.setNativelyApiKey('');
+      if (cleared && cleared.success === false) throw new Error(cleared.error || '');
       // A held pack key becomes the saved key when the plan's key is removed
       // (set-natively-api-key does it): show it as saved, not as no key.
       if (heldPack?.state.held) {
@@ -1850,6 +1885,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const keyPack = usageData && (usageData.billing_period === 'pack' || isPackPlan(usageData.plan))
     ? packStatus(usageData.pack)
     : null;
+  const keyBadge = savedKeyBadge({ planLabel, packEnded: !!keyPack?.ended, check: keyCheck });
   const keyIsPack = !!usageData && (usageData.billing_period === 'pack' || isPackPlan(usageData.plan));
   const fmtDate = (iso: string) => {
     try {
@@ -2376,11 +2412,9 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         {!isLoading && isSaved && (
           <div className="flex items-center justify-end px-1 mb-2">
               <div className="flex items-center gap-3 shrink-0">
-                {/* An ended pack is still the saved key, but nothing it unlocks
-                    works: amber and "ended", not the green of a live plan. */}
-                <span className={`flex items-center gap-1.5 text-[11px] font-medium ${keyPack?.ended ? 'text-amber-500' : 'text-emerald-500'}`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${keyPack?.ended ? 'bg-amber-500' : 'bg-emerald-500'}`} />
-                  {keyPack?.ended ? `${planLabel ?? 'Pack'} ended` : (planLabel ?? 'Connected')}
+                <span className={`flex items-center gap-1.5 text-[11px] font-medium ${keyBadge.tone === 'warn' ? 'text-amber-500' : keyBadge.tone === 'ok' ? 'text-emerald-500' : 'text-text-tertiary'}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${keyBadge.tone === 'warn' ? 'bg-amber-500' : keyBadge.tone === 'ok' ? 'bg-emerald-500' : 'bg-text-tertiary'}`} />
+                  {keyBadge.text}
                 </span>
                 <button
                   onClick={handleClear}

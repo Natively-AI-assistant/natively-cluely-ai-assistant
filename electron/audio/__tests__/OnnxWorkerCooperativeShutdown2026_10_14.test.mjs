@@ -118,7 +118,9 @@ for (const rel of [
       'run() or session load aborts the whole app, and a timer in front of it does not make it safe.',
     );
     assert.match(code, /retireOnnxWorker(AndWait)?\(/, 'the file must stop its workers through the cooperative helper');
-    assert.match(code, /trackOnnxWorker\(\s*(env \? )?new Worker\(/, 'and register each one at spawn, or the quit path cannot find it');
+    // 2026-12-22: speech workers start through spawnModelWorker (a utility process
+    // where that works, utils/modelWorkerHost.ts); still registered at the spawn.
+    assert.match(code, /trackOnnxWorker\(\s*(env \? )?(new Worker|spawnModelWorker)\(/, 'and register each one at spawn, or the quit path cannot find it');
   });
 }
 

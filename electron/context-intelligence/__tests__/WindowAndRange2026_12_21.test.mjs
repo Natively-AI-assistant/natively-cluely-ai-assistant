@@ -112,7 +112,8 @@ describe('not decided yet', () => {
     const material = '- Not decided: whether my husband and our son move to Doha with me at the start.';
     assert.ok(notDecidedLine('Would your family move to Doha with you?', material));
     assert.equal(notDecidedLine("How is the weather in Alexandria? Here in Doha it's lovely now.", material), null);
-    withEnv({ NATIVELY_NOT_DECIDED_SHORT_WORDS: '0' }, () => assert.equal(notDecidedLine('Would your family move to Doha with you?', material), null));
+    // The family match (2026-12-22) also reaches this line; it is switched off here to prove it is the short words that did.
+    withEnv({ NATIVELY_NOT_DECIDED_SHORT_WORDS: '0', NATIVELY_NOT_DECIDED_FAMILY: '0' }, () => assert.equal(notDecidedLine('Would your family move to Doha with you?', material), null));
   });
 });
 

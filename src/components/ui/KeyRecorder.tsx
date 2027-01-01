@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Check } from 'lucide-react';
 import { isRepresentableKey } from '../../utils/keyboardUtils';
+import { getPlatformShortcut } from '../../utils/platformUtils';
 import { useT } from '../../i18n';
 
 interface KeyRecorderProps {
@@ -32,6 +33,13 @@ export const KeyRecorder: React.FC<KeyRecorderProps> = ({ currentKeys, onSave, c
         const ctrl = e.ctrlKey;
         const alt = e.altKey;
         const shift = e.shiftKey;
+
+        // Escape alone is "never mind", as a click elsewhere is. It was saved as the shortcut,
+        // and a shortcut is taken from every other app (2026-12-24).
+        if (key === 'Escape' && !meta && !ctrl && !alt && !shift) {
+            setIsRecording(false);
+            return;
+        }
 
         // Ignore modifier key presses alone if possible, but we need to show them
         const modifiers = [];
@@ -87,7 +95,7 @@ export const KeyRecorder: React.FC<KeyRecorderProps> = ({ currentKeys, onSave, c
                     {/* Grows out of the keycaps (settings-control-in) and, until a
                         key lands, sweeps like the overlay's Thinking label so an
                         armed recorder reads as listening (src/index.css). */}
-                    {recordedKeys.length > 0 ? recordedKeys.join(' + ') : <span className="settings-listening">Press keys...</span>}
+                    {recordedKeys.length > 0 ? getPlatformShortcut(recordedKeys).join(' + ') : <span className="settings-listening">Press keys...</span>}
                 </div>
             ) : (
                 <div className="flex items-center gap-1 settings-control-in">

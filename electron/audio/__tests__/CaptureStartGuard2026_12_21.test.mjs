@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -27,8 +27,8 @@ const {
   applyCaptureFallback, captureFallbackPath, CaptureStartWatch, setCaptureStartSink,
   setSystemAudioForceSck, systemAudioForceSck,
 } = guard;
-const { summarizeRunEnd, AUDIO_START } = await import(path.join(repoRoot, 'src/lib/funnel/runEnd.mjs'));
-const { checkFunnelProps } = await import(path.join(repoRoot, 'src/lib/funnel/funnelCatalog.mjs'));
+const { summarizeRunEnd, AUDIO_START } = await import(pathToFileURL(path.join(repoRoot, 'src/lib/funnel/runEnd.mjs')).href);
+const { checkFunnelProps } = await import(pathToFileURL(path.join(repoRoot, 'src/lib/funnel/funnelCatalog.mjs')).href);
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 
 const AT = '2026-12-21T15:30:39.997Z';

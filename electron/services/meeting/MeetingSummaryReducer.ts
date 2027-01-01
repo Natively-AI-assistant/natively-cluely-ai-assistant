@@ -16,7 +16,7 @@ import type {
   RiskItem,
   TimelineItem,
 } from './types';
-import { SECTION_BULLET_CAP } from './MeetingSummaryV3';
+import { SECTION_BULLET_CAP, outsideKey } from './MeetingSummaryV3';
 
 // ── "Next steps" suppression (2026-08-24, product decision) ───────────────────
 // The labelled "Next steps" block was judged redundant in generated meeting notes
@@ -139,7 +139,8 @@ export class MeetingSummaryReducer {
  */
 export function foldDeadlines(actionItems: ActionItem[], deadlines: ActionItem[]): ActionItem[] {
   const out = actionItems.map(item => ({ ...item }));
-  const words = (text: string) => new Set(normalize(text || '').split(' ').filter(w => w.length > 2));
+  const words = oncePerText(text => new Set(normalize(text || '').split(' ').filter(w => w.length > 2)));
+  const similarTo = comparer();
   const sameOwner = (a?: string, b?: string) => !a || !b || normalize(a) === normalize(b);
   // A deadline restates a task when, once that task's own words and the words of
   // a date ("Thursday", "sent", "due") are taken away, nothing of it is left:
@@ -148,7 +149,7 @@ export function foldDeadlines(actionItems: ActionItem[], deadlines: ActionItem[]
   // proposal" ("security" is left over), however many words they share.
   const restates = (task: ActionItem, d: ActionItem) => {
     if (!sameOwner(task.owner, d.owner)) return false;
-    if (similar(task.text, d.text)) return true;
+    if (similarTo(d.text)(task.text)) return true;
     const taskWords = words(task.text);
     const dateWords = words(d.deadline || '');
     const left = [...words(d.text)].filter(w => !taskWords.has(w) && !dateWords.has(w) && !DEADLINE_FILLER.has(w));
@@ -224,6 +225,7 @@ function buildSections(modeSections: MeetingModeSectionInput[], atoms: ChunkMeet
   // invented keys, but this is a second guard so the output never contains a section the
   // user's template didn't define.
   const allowedIds = new Set(sectionMap.keys());
+  const similarTo = comparer();
   for (const atom of atoms) {
     for (const [title, findings] of Object.entries(atom.modeSpecificFindings || {})) {
       const matching = [...sectionMap.entries()].find(([, s]) => normalize(s.title) === normalize(title));
@@ -239,7 +241,8 @@ function buildSections(modeSections: MeetingModeSectionInput[], atoms: ChunkMeet
         // Keep the RICHER text, mirroring mergeSimilar: the old code dropped whichever
         // finding arrived second, and chunk 0 always arrives first — so a terse early
         // bullet permanently shadowed a more specific later one in this exact path.
-        const existing = section.bullets.find(b => similar(b.text, text));
+        const isSimilar = similarTo(text);
+        const existing = section.bullets.find(b => isSimilar(b.text));
         if (existing) {
           if (text.trim().length > (existing.text || '').trim().length) {
             existing.text = text;
@@ -560,8 +563,10 @@ function buildNoteBlocks(params: { tldr: string[]; whatChanged: string[]; decisi
 
 function mergeSimilar<T extends { text: string; evidence?: any[] }>(items: T[], kind: string): T[] {
   const merged: T[] = [];
+  const similarTo = comparer();
   for (const item of items) {
-    const existing = merged.find(other => similar(other.text, item.text));
+    const isSimilar = similarTo(item.text);
+    const existing = merged.find(other => isSimilar(other.text));
     if (!existing) {
       merged.push({ ...item });
       continue;
@@ -619,8 +624,9 @@ function deriveActionConfidence(actions: ActionItem[]): 'high' | 'medium' | 'low
 
 function dedupeStrings(values: string[]): string[] {
   const out: string[] = [];
+  const similarTo = comparer();
   for (const value of values.map(v => (v || '').trim()).filter(Boolean)) {
-    if (!out.some(existing => similar(existing, value))) out.push(value);
+    if (!out.some(similarTo(value))) out.push(value);
   }
   return out;
 }
@@ -653,27 +659,57 @@ function dedupeStrings(values: string[]): string[] {
 // NotesQuality2026_08_24.test.mjs — change one, run that suite.
 const SIMILARITY_DICE_THRESHOLD = 0.8;
 const SIMILARITY_LENGTH_RATIO_FLOOR = 0.6;
+// Text in another script needs a closer match (2026-12-24). Only small English words
+// are left out of the comparison, so "до", "για" or "है" count as shared words, and at
+// 0.8 "send the contract to the client by Friday" and "send the invoice …" were one
+// action item in Russian while they are two in English.
+const SIMILARITY_DICE_THRESHOLD_NOT_LATIN = 0.9;
+const NOT_LATIN_RE = /(?![\u0000-\u00ff]|\p{Script=Latin})\p{L}/u;
 
 export function similar(a: string, b: string): boolean {
-  const na = normalize(a);
-  const nb = normalize(b);
-  if (!na || !nb) return false;
-  if (na === nb) return true;
-  const aWords = new Set(na.split(' ').filter(Boolean));
-  const bWords = new Set(nb.split(' ').filter(Boolean));
-  if (aWords.size === 0 || bWords.size === 0) return false;
-
-  const lengthRatio = Math.min(aWords.size, bWords.size) / Math.max(aWords.size, bWords.size);
-  if (lengthRatio < SIMILARITY_LENGTH_RATIO_FLOOR) return false;
-
-  let shared = 0;
-  for (const word of aWords) if (bWords.has(word)) shared++;
-  const dice = (2 * shared) / (aWords.size + bWords.size);
-  return dice >= SIMILARITY_DICE_THRESHOLD;
+  return comparer()(b)(a);
 }
 
+/**
+ * similar() for a run through a list, where each text is taken apart once. Until
+ * 2026-12-24 that was done again for every pair, and the notes of a 3-hour meeting
+ * held up the whole app for 0.4 to 0.9 s.
+ */
+function comparer(): (b: string) => (a: string) => boolean {
+  const read = oncePerText(text => {
+    const norm = normalize(text);
+    return { norm, words: new Set(norm.split(' ').filter(Boolean)), notLatin: NOT_LATIN_RE.test(norm) };
+  });
+  return textB => textA => {
+    const a = read(textA);
+    const b = read(textB);
+    if (!a.norm || !b.norm) return false;
+    if (a.norm === b.norm) return true;
+
+    const lengthRatio = Math.min(a.words.size, b.words.size) / Math.max(a.words.size, b.words.size);
+    if (lengthRatio < SIMILARITY_LENGTH_RATIO_FLOOR) return false;
+
+    let shared = 0;
+    for (const word of a.words) if (b.words.has(word)) shared++;
+    const dice = (2 * shared) / (a.words.size + b.words.size);
+    return dice >= (a.notLatin || b.notLatin ? SIMILARITY_DICE_THRESHOLD_NOT_LATIN : SIMILARITY_DICE_THRESHOLD);
+  };
+}
+
+function oncePerText<T>(make: (text: string) => T): (text: string) => T {
+  const known = new Map<string, T>();
+  return text => {
+    let made = known.get(text);
+    if (made === undefined) known.set(text, made = make(text));
+    return made;
+  };
+}
+
+const STOP_WORDS_RE = /(?<![\p{L}\p{N}\p{M}])(?:the|a|an|to|for|and|or|of|in|on|by|with|from)(?![\p{L}\p{N}\p{M}])/gu;
+
 function normalize(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\b(the|a|an|to|for|and|or|of|in|on|by|with|from)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const text = value.toLowerCase();
+  return text.replace(outsideKey(text), ' ').replace(STOP_WORDS_RE, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function slugify(value: string): string {

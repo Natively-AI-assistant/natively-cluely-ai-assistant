@@ -285,7 +285,7 @@ describe('wiring (source contracts)', () => {
     test('a meeting start reopens it inactive; Stop hands the text over', () => {
         assert.match(main, /this\.liveNotes\.meetingStarted\(resumeBase \? \{ meetingId: resumeBase\.meetingId, text: resumeBase\.userNotes \?\? '' \} : undefined\);\s*this\.notesWindowHelper\.reopenForMeeting\(startPlan\.openNotes\);/);
         assert.match(main, /this\.liveNotes\.meetingEnded\(meetingId\)/);
-        assert.match(helper, /reopenForMeeting\(open: boolean\): void \{\s*if \(this\.isVisible\(\) \|\| !open\) return\s*this\.open\(\{ activate: false \}\)/);
+        assert.match(helper, /reopenForMeeting\(open: boolean\): void \{\s*if \(this\.isVisible\(\) \|\| this\.isOpening\(\) \|\| !open\) return\s*this\.open\(\{ activate: false \}\)/);
     });
 
     // Closing the notepad (2026-10-31): a notepad meeting closed by its X left no window at all.
@@ -329,7 +329,8 @@ describe('wiring (source contracts)', () => {
         const wh = fs.readFileSync(path.join(repoRoot, 'electron/WindowHelper.ts'), 'utf8');
         const sw = wh.slice(wh.indexOf('public switchToOverlay('), wh.indexOf('public switchToLauncher('));
         assert.match(sw, /this\.currentWindowMode = 'overlay';/);
-        assert.match(sw, /if \(opts\?\.hidden\) \{\s*this\.applyOverlayAuxVisibility\(false\);\s*if \(this\.overlayWindow\.isVisible\(\)\) this\.overlayWindow\.hide\(\);\s*this\.setWindowVisible\(false\);\s*\} else/);
+        assert.match(sw, /if \(opts\?\.hidden\) \{\s*this\.applyOverlayAuxVisibility\(false\);\s*if \(this\.overlayWindow\.isVisible\(\)\) this\.overlayWindow\.hide\(\);\s*\} else/);
+        assert.match(sw, /this\.setWindowVisible\(!opts\?\.hidden\);/, 'and counted as hidden: the first Toggle Visibility shows it');
         assert.match(sw, /this\.launcherWindow\.hide\(\);/);
         // Held down against the overlay renderer's own show requests until the user shows it.
         assert.match(sw, /this\.overlayHeldHidden = !!opts\?\.hidden;/);
@@ -349,7 +350,9 @@ describe('wiring (source contracts)', () => {
     test('closing hides (the text lives in main); the macOS panel attributes are applied before the first show', () => {
         assert.match(helper, /win\.on\('close', \(e\) => \{\s*if \(this\.quitting\) return\s*e\.preventDefault\(\)\s*this\.hide\(true\)/);
         assert.match(helper, /applyStealthToWindow/);
-        assert.match(helper, /else win\.once\('ready-to-show', show\)/);
+        assert.match(helper, /if \(this\.readiness\) this\.readiness\.whenReady\(show\)\s*else show\(\)/);
+        const painted = helper.slice(helper.indexOf("win.once('ready-to-show'"));
+        assert.ok(painted.indexOf('applyStealthToWindow(') < painted.indexOf('readiness.markPainted()'), 'shown only after the panel attributes');
         // 2026-10-20: typed into through the keyboard hook, as the overlay, so
         // it is under the no-activate policy too (never steals focus). The
         // policy skips itself when there is no hook to type through.

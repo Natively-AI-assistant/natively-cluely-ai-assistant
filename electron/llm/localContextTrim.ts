@@ -12,8 +12,15 @@
 //     lost its opening tag and the sentence that says what it is, while the
 //     contract in the system prompt still pointed at it by name.
 //
+// Nor is a composed prompt a list with its oldest lines on top: that one is made
+// to fit by composedPromptTrim.ts, and comes here only when it cannot be. Nor is
+// a long text pasted into the question: its beginning and its end stay.
+//
 // Pure: no model, no I/O, so both Ollama entry points share it and it is
 // tested under plain Node.
+
+import { fitComposedPrompt, fitLongQuestion } from './composedPromptTrim';
+import { promptTokens } from './promptTokens';
 
 const DESIGN_OPEN = /^\s*<active_design\b/;
 const DESIGN_CLOSE = /<\/active_design>/;
@@ -72,8 +79,12 @@ const linesOf = (segment: Segment): string[] =>
  * before, whatever is left from the top. One line always remains.
  */
 export function trimUserContentToFit(userContent: string, maxChars: number): string {
-  const text = String(userContent ?? '');
-  if (!(maxChars >= 0) || text.length <= maxChars) return text;
+  const whole = String(userContent ?? '');
+  if (!(maxChars >= 0) || whole.length <= maxChars) return whole;
+  const text = fitComposedPrompt(whole, maxChars);
+  if (text.length <= maxChars) return text;
+  const question = fitLongQuestion(text, maxChars);
+  if (question !== null) return question;
 
   const segments = segmentsOf(text.split('\n'));
   // Joined length = every line's length + one newline between each pair.
@@ -127,12 +138,32 @@ export function trimUserContentToFit(userContent: string, maxChars: number): str
 }
 
 /**
- * The room the user content has in a model of `maxContextTokens`, in
- * characters: what the old loop tested line by line
- * (`estimateTokens(sys) + estimateTokens(user) + 2000 > max`, four characters
- * to a token, rounded up), solved for the user content.
+ * `userContent` shortened until a small model reads at most `maxTokens` in it.
+ *
+ * What gives way is decided in characters (trimUserContentToFit). How many of them make a
+ * token depends on the script, and on what is left: a Japanese file goes, the English
+ * around it stays. So it is counted again after the cut.
  */
-export function userContentRoomChars(maxContextTokens: number, systemPrompt: string, reserveTokens = 2000): number {
-  const systemTokens = Math.ceil(String(systemPrompt ?? '').length / 4);
-  return Math.max(0, (Math.floor(maxContextTokens) - reserveTokens - systemTokens) * 4);
+export function trimUserContentToTokens(userContent: string, maxTokens: number): string {
+  const whole = String(userContent ?? '');
+  const tokens = promptTokens(whole);
+  if (!(maxTokens >= 0) || tokens <= maxTokens) return whole;
+  if (tokens === Math.ceil(whole.length / 4)) return trimUserContentToFit(whole, maxTokens * 4);
+  let best = '';
+  let shortest = whole;
+  let maxChars = Math.floor(whole.length * maxTokens / tokens);
+  for (let tries = 0; tries < 4; tries += 1) {
+    const cut = trimUserContentToFit(whole, maxChars);
+    const read = promptTokens(cut);
+    if (cut.length < shortest.length) shortest = cut;
+    if (read <= maxTokens && cut.length > best.length) best = cut;
+    if (read <= maxTokens && read > maxTokens * 0.95) break;
+    maxChars = Math.floor(maxChars * 0.98 * maxTokens / Math.max(1, read));
+  }
+  return best || shortest;
+}
+
+/** The room the user content has in a window of `maxContextTokens`, in tokens: less the system prompt and `reserveTokens` for the answer. */
+export function userContentRoomTokens(maxContextTokens: number, systemPrompt: string, reserveTokens = 2000): number {
+  return Math.max(0, Math.floor(maxContextTokens) - reserveTokens - promptTokens(String(systemPrompt ?? '')));
 }

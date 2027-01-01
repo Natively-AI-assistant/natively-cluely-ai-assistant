@@ -20,6 +20,7 @@
 // database or a model. No platform branches: nothing here touches the OS.
 
 import { getLastTimeRecap, type LastTimeRecap } from '../meeting/recurringMeetings';
+import type { MeetingDeleteTarget } from '../../db/meetingDeleteObservers';
 import type { UserIdentity } from './assistPeople';
 import type { AssistMeeting } from './assistNotes';
 import { buildCatchUp, catchUpGapMs, findCatchUpBlock, type CatchUp } from './backToBack';
@@ -43,6 +44,9 @@ const DISMISSED_MAX = 30;
 export const LIVE_RECAP_CHECKS_MS = [0, 2_000, 6_000, 15_000, 45_000, 120_000, 300_000, 600_000];
 
 export type LiveRecapPayload = { recap: LastTimeRecap; eventTitle?: string } | null;
+
+/** Talking points the model wrote for one event; `from`: the meetings they were written from (since 2026-12-25). */
+type BriefCache = Record<string, { hash: string; points: string[]; at: number; from?: string[] }>;
 
 /** Why a brief has no model-written talking points. */
 export type TalkingPointsSkip = 'privacy' | 'no-model' | 'failed';
@@ -148,7 +152,7 @@ export class AssistService {
     }
     const input = briefPromptInput(brief, clean.description);
     const hash = briefInputHash(input);
-    const cache = readJson<Record<string, { hash: string; points: string[]; at: number }>>(this.deps, KV_BRIEF_CACHE, {});
+    const cache = readJson<BriefCache>(this.deps, KV_BRIEF_CACHE, {});
     const hit = cache[clean.id];
     if (hit && hit.hash === hash && Array.isArray(hit.points) && hit.points.length && !opts.refresh) {
       return { ...brief, talkingPoints: hit.points, talkingPointsFrom: 'model' };
@@ -164,11 +168,23 @@ export class AssistService {
       points = null;
     }
     if (!points || points.length === 0) return { ...brief, modelSkipped: 'failed' };
-    const next = { ...cache, [clean.id]: { hash, points, at: this.now() } };
+    const from = [
+      brief.lastTime?.meetingId,
+      ...brief.yourOpenItems.map((i) => i.meetingId),
+      ...brief.people.flatMap((p) => [p.lastMet?.meetingId, ...p.theirOpenItems.map((i) => i.meetingId)]),
+    ].filter((id): id is string => !!id);
+    const next: BriefCache = { ...cache, [clean.id]: { hash, points, at: this.now(), from: [...new Set(from)] } };
     const keys = Object.keys(next).sort((a, b) => (next[b].at || 0) - (next[a].at || 0));
     for (const k of keys.slice(BRIEF_CACHE_MAX)) delete next[k];
     this.deps.kvSet(KV_BRIEF_CACHE, JSON.stringify(next));
     return { ...brief, talkingPoints: points, talkingPointsFrom: 'model' };
+  }
+
+  /** Talking points written from the notes of a deleted meeting go with it. */
+  meetingsDeleted(target: MeetingDeleteTarget): void {
+    const cache = readJson<BriefCache>(this.deps, KV_BRIEF_CACHE, {});
+    const kept = Object.entries(cache).filter(([, c]) => target !== 'all' && c?.from && !c.from.some((id) => target.ids.includes(id)));
+    if (kept.length < Object.keys(cache).length) this.deps.kvSet(KV_BRIEF_CACHE, JSON.stringify(Object.fromEntries(kept)));
   }
 
   /** The brief's emails, bounded and with plain strings only. */

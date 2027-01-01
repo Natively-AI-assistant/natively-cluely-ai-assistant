@@ -1,13 +1,160 @@
 # Changelog
 
+## [4.0.0] - 2027-01-01
+
+A much faster app, answers that stay true to the user, and a sharper Auto Answer: less than half the size on disk, less memory, live text that comes back sooner after a lost connection, and fixes for the crashes and freezes reported since 3.3.3. 3.3.4 was public for two days (29 to 31 December, macOS only) and 3.3.5 was never released; this entry holds both. Full notes: docs/releases/v4.0.0.md.
+
+### Added
+
+- **"I have a key"** — on the Trial ended card, for a key that came later.
+- **Meetings without a window** — when all of the app's windows were ended from outside, the running meeting ends after 30 seconds through Stop, notes included. Opening the app in that time keeps it going.
+- **Phone-only output** — a switch in Settings, Companion, Phone Mirror and in the phone's menu, off by default. From the first phone that connects, answers no longer bring the overlay up and a meeting starts and ends hidden, also while that phone is away. A new pairing link waits for a phone again (PR #887 by @tszyuileung).
+- **Default Speakers** — the first row of Output Device in Settings, Audio. A saved device that is not connected counts as none, so the meeting follows the system output (PR #875 by @bestworld91).
+- **Set-up diagnostics** — while Usage statistics is on, reports carry the settings and models in use, how the last run ended, and the computer's system version, processor, memory and graphics. Never content, keys, device names or the computer's name.
+- **Reasons in error reports** — update checks, on-device speech and microphones that could not be opened say why. A freeze report says whether the app was busy or waiting, names the call it was stuck in and where the main thread stood; a crashed window or helper says how long it had lived.
+
+### Changed
+
+- **Answers go by what the user said** — when the user answered aloud in other words than the app had suggested, their words decide the next answers, and "it" in a follow-up is what they named. On 12 calls with the real service, 28 of 28 follow-ups were right; before, 24.
+- **"Can you ...?" is a yes** — one plain yes in every mode but Seminar and Lecture. Prices, discounts, product features, company rules and skills still follow the material.
+- **No invented experience** — Looking for work and Technical Interview without a résumé: 30 of 32 answers claimed or denied something about the user before, none now. A job posting is left out of questions about the user's own work.
+- **No invented facts about the user's life** — in General, a heard yes-or-no about it gets two options to choose from.
+- **Seminar** — a fact the paper does not mention is unknown, not a "No, we didn't".
+- **No second AI check of finished answers** — it cost 0.5 to 1.4 seconds and one more request each.
+- **Installed size** — 722 MB instead of 1,949 on a Mac, 839 MB instead of 2,973 on Windows. The packages name the built files the app opens and leave out native libraries of other systems and processors, the CUDA and Vulkan builds of llama.cpp the app could not use, and an unused end-of-turn model.
+- **Search models** — the bundled search model and the reranker run in processes of their own, which end after 5 unused minutes (15 in a meeting) and are back in 0.4 and 0.2 seconds. The search model wakes when the question field is opened.
+- **Local speech models** — one that nobody uses is unloaded after 15 minutes and loaded again when a call is detected. Nemotron stays loaded.
+- **Cohere Transcribe 2 Nano** — one loaded copy for both channels by default, 0.63 GB instead of 1.27. A saved choice is kept, and the 2B model still loads one copy per channel.
+- **Ollama** — a model is held through a meeting and given back five minutes after it, at once when the app quits or another model is chosen.
+- **Windows of the app** — the five small windows share one page process, the overlay loads a page of its own, and a page nobody can see gives its memory back.
+- **Start** — main.js ships with its V8 code cache, and the main process loads only what a start needs. On a GitHub Windows machine the launcher is ready in 3,041 ms instead of 3,660 (median of 6).
+- **First start** — the splash waits until the graphics process has built what the app is drawn with. On an M4 with nothing built yet the landing missed 81 screen ticks in 3.3.3 and none now, and past meetings, search, the chat, Plans, Unlock Pro, Connections, Setup & Help and the light theme open without a stop. The logo leaves after about 8 seconds, on the very first start only. Measured on macOS only.
+- **Antigravity** — the model picker shows the names and efforts of Google's catalogue, one row per effort, and sends the picked effort. Saved picks are kept or move to the matching row (PR #883 by @narayanan-web).
+- **Antigravity and Codex logins** — Settings, AI Providers says under them that they are used at your own risk and that only the Natively API is recommended, in every app language.
+- **Apple Speech** — offered only on macOS 26 or later.
+
+### Improved
+
+- **Memory** — at rest on a GitHub Windows machine 428 MB in 7 processes instead of 737 in 11. On one Mac in a meeting, 3.3.4 against the 3.3.5 build: 1,004 to 881 MB.
+- **Live text after an outage** — 1.1 seconds after the network on average in 756 simulated outages, 4.2 at worst; before, 4.2 and 18.
+- **Own AI key, cost** — the cache marks stand where the prompts of a session part. Computed in input token prices from a recorded session of 12 questions with whole documents, one every 2 to 4 minutes: Claude 68% less, GPT-5.6 62% less; with 6 minutes between questions Claude 24%. A paid Gemini cache is made only for a prompt that comes back: 25 to 35% less in two recorded sessions of 20 questions.
+- **Connections** — the one to Natively AI is kept between questions (286 to 97 ms to the first byte, measured from India), and so is the one to an own provider, up to four minutes.
+- **First question** — the answer path is prepared when the overlay or the question field opens. On a Windows laptop the first question leaves the app after 45 ms instead of 209.
+- **Questions about a finished meeting** — another kind of question reuses the transcript already paid for.
+- **Screenshots on Windows** — 155 ms instead of 1,213, and the app stands still for 44 ms instead of 1,077 (medians of 20). Pictures are packed on a side thread, and the windows come back as soon as the picture is taken. Also on scaled screens whose size is no whole number of points (PR #881).
+- **Stop on Windows** — the main window no longer waits for the audio stream to close (PR #881).
+- **Device lists** — made on a worker thread on macOS and Windows; the microphone list on Windows takes 2 ms instead of 0.2 seconds.
+- **Documents** — PDF and Word files are read in a thread of their own. A 600-page PDF held the whole app for 3.3 seconds; now the longest pause of the upload is 0.14.
+- **Large files** — no freeze at the end of a meeting; a question over files without a search index takes a third less time; in a mode with many files, the best file's whole section reaches the answer.
+- **Local speech, processor time** — waiting threads sleep and long sentences are not transcribed from the start each time: 26 seconds of talk cost Cohere Nano 21 seconds instead of 38 to 41, Whisper Tiny 15 to 16 instead of 20 to 24 (M4).
+- **Local speech, long talk** — cut at a quiet place instead of after 14 seconds: wrong words 8.7 to 3.8% with Whisper Base EN, 7.3 to 3.7% with Small.
+- **Auto Answer** — of 45 first interview questions in 15 languages, 39 are judged when said alone instead of 18. Short English requests such as "Define polymorphism." are judged in 30 of 34 cases instead of 7. The on-device model is the one of 3.3.3. The on-device model is freed when the meeting ends.
+- **Job descriptions** — company research no longer holds up the other steps, reads the best page of every search, and takes 13 to 15 seconds instead of 34 to 39.
+- **Japanese, Chinese and Thai** — search, speaker names and echo handling work on text without spaces.
+- **Groq's free tier** — an answer refused for its size is sent again within the limit Groq names.
+- **Used-up search allowance** — is asked for once, not three times with waits of up to 30 seconds between.
+- **Popups** — a card that has never been open is drawn by the page first, and pours out as designed.
+- **Less work in the background** — the snow rests under Settings, Modes and Profile, the offer card while another app is in front, and the live search index is not brought up to date right before it is deleted.
+
+### Fixed
+
+- **Overlay crash** — the answer area appearing beside a caret or a selection crashed the window, on macOS and Windows.
+- **Crash on macOS 13** — ScreenCaptureKit can report a stopped audio stream without an error; its text was read all the same and the app ended.
+- **Windows start** — an install folder whose permissions name one AppContainer package ended the app before its first window. The missing permission is added at the start.
+- **Slow sound devices** — listing devices and opening, starting and closing the microphone no longer run on the main thread. A microphone that took 1 second per question held the app for 6.1 seconds at a meeting's start and 7.1 at a switch.
+- **Settings on a new Mac** — with the microphone permission still undecided, listing the microphones asked macOS for it and the app stood still until the user had answered (8 to 177 s in four reports).
+- **Headphones that join and leave** — the microphone that is already open is not opened again, which stopped system audio for about 1.8 seconds.
+- **Lost devices** — a default microphone or a picked output that goes away in a meeting is noticed, and Test Sound plays on the picked output.
+- **Lost speech** — sentences survive a dropped connection, a failed upload, sleep, a changed key, a change of language and a service that falls silent.
+- **Wrong speaker** — on a new microphone connection the other side's words out of the speakers were taken for the user's (PR #881).
+- **ElevenLabs** — an endless loop while its session started froze the app.
+- **Capture Screen & Ask AI** — the question could leave without its screenshot, and one pressed during an answer was never asked (PR #874 by @bestworld91).
+- **Screenshots** — all pictures of a question are read and, on custom endpoints, sent. Removed and old ones are not sent again.
+- **Answers** — text after a pause flows on; a button press no longer cuts off another answer; Stop ends the answer and not only its card; dollar amounts and number ranges show as written; a heard question is not rewritten into another one; a remark after a question does not replace it; "Verify coding answers" judges only what it tested.
+- **Long résumés** — from about 12,500 characters the AI's reading was cut off after 8 seconds and a simple parser took over: one job with 120 lines instead of 15 jobs in one test.
+- **Role Insight and stories** — degrees, certificates, years and usual wordings are judged by exact rules, and a story is matched to a company value under its own employer (42 of 119 matches named another one).
+- **Interviews** — "No, I haven't" no longer replaces a true yes when the résumé names a tool in another way.
+- **Meetings ended too early** — a closed launch tab, a mute near the end of the event, or a change from the browser to the Zoom app no longer counts as the end of the call. A call that was stopped or declined is not offered again, and the next one is.
+- **Saved meetings** — a database another program holds for a moment is waited for instead of losing the newest meetings; edits and renamed speakers survive Regenerate.
+- **Meeting notes** — attached pictures reach the notes, text of screens kept on this device stays out of cloud notes, no tasks nobody set, and notes in non-Latin scripts keep their decisions and action items.
+- **Meeting search** — short turns and words like "right" and "sure" are kept. In Japanese, Chinese and Thai about 7% of the text had reached the search.
+- **Notepad** — what was typed comes back as typed, late results stay with their own meeting, and it needs far less processor time.
+- **Files** — text files that are not UTF-8 are read as written, very long tables are split with their header, commented code in Markdown stays whole, and a scan with a stamped line on each page is not shown as Indexed.
+- **Saved keys and licence** — a denied or locked keychain no longer deletes the stored keys, and one unreadable moment no longer locks Pro until a restart.
+- **Free trial** — judged by the server's clock, so a computer that runs ahead gets all 30 minutes; a trial never replaces what was paid for.
+- **Privacy** — Usage statistics off also stops Google Analytics and stays off while the settings file cannot be read; deleted and "do not save" meetings leave nothing behind, and picture copies kept by 3.3.3 are removed.
+- **Settings** — a refused change is shown and rolled back, and what was being typed is kept.
+- **Custom endpoints and local models** — templates with a picture slot work, Ollama and Anthropic formats are read, LM Studio's models are found, and a failed Ollama download says so.
+- **Follow-up emails on Windows** — one too long for a link is copied, and the mail window opens with the people and the subject.
+- **Calendar** — one invite in two calendars is one meeting, and links with more than 5,000 events list what is to come.
+- **Phone page** — catches up after it was away, and a failed answer says why.
+- **Extensions** — an update the user declines is not installed.
+- **Dead windows** — pages ended from outside are loaded again when the app is opened or shown.
+- **Restart and update on macOS** — works after the notes window was opened.
+- **Quit** — a helper process that the app itself ends no longer closes the database during the quit.
+- **Welcome** — the first screen's entrance plays again, after the splash has lifted.
+- **Self-built copies** — no automatic update check that can only fail.
+- **Homebrew script** — starts again.
+
+## [3.3.3] - 2026-12-24
+
+A holiday sale and a steadier app: up to 35% off the first month of Max, Ultra and Unlimited, a Text size setting, active window screenshots, and fixes for crashes at start-up and in meetings. 3.3.2 was never published, so this release also brings everything in its entry below. Full notes: [v3.3.3](docs/releases/v3.3.3.md).
+
+### Added
+
+- **Holiday sale** — a home screen card with live artwork: Christmas until 30 December 2026, New Year from 31 December to 10 January 2027. First month only: Max 25% off ($18.75), Ultra 30% ($24.50), Unlimited 35% ($29.25), then the regular price. The checkout link carries the discount and has no box for another code. It opens 4 seconds after the home screen, ahead of other offers, one card at a time and never in a meeting. Not shown on a free trial, on a yearly API plan, or to Max, Ultra and Unlimited subscribers. The Pro Yearly and Lifetime sale labels change to New Year on 31 December too.
+- **Text size** — Settings → Overlay, 12, 14, 16, 18 or 20 px for answers, code, the transcript, the question and the question box. 14 px is the default and unchanged. Buttons, the model picker and banners keep their size (#673).
+- **Active Window Screenshot** — a keybind that captures only the window in front (macOS and Windows), with no keys set until you choose them in Settings → Keybinds. The desktop, taskbar and Natively's own windows are never picked, and a failure says why instead of taking the full screen (#849).
+- **Keep the answer's start in view** — Settings → Overlay, off by default. An answer you asked for is followed only until its first line reaches the top (#854).
+- **Christmas theme** — the home screen until the end of 6 January 2027, with a switch in Settings → General while it runs. It pauses while another window has focus and stops with reduced motion.
+- **In-app messages** — the home screen can show a message signed by us. Checked about once a day, never during a meeting. PRIVACY.md §3.4.1.
+- **Native crash and freeze reports** — while Usage statistics is on, the app reads its own crash reports and sends a summary without content; the reports stay on the computer. A freeze of the main process is measured. PRIVACY.md §3.2.2.
+- **Failed start-up notice** — says what to try (restart, reinstall, antivirus, Visual C++ runtime) with a reference line for support. Not shown while Undetectable is saved on.
+- **Purchase and licence security** — checkout links go through heynatively.com/checkout with the install id, and licence activations and a daily check-in are recorded with IP address, country and app details for 180 days. Not under Usage statistics. PRIVACY.md §3.3.1.
+
+### Changed
+
+- **Custom buttons** — a press sends the full description (up to 2,000 characters) after the short version Natively writes from it, and the final check reads it too.
+- **Local speech models** — run in their own process, "Natively Speech", where that works, and in a worker thread otherwise. A native crash there ends only that process.
+- **Technical Interview** — an open design prompt with no stated requirement gets clarifying questions first; the interviewer's reply then brings the full design and its diagram.
+- **Seminar** — answers speak as the presenter and never say "my notes" to the audience.
+- **Builds without premium/** — build and run, and point to the official build where Pro would be. Packaging still refuses them.
+
+### Improved
+
+- **Worked out in code** — weekdays next to dates, days since a dated item, date windows, times across time zones, delivery days with their order deadline, percentage changes, per-second rates, and an age on a date.
+- **Questions put to someone else** — a colleague called by name, someone who introduced themself, or a person said to be joining is no longer answered for.
+- **Interviews** — a résumé loaded is read as the full record: work, tools and languages it does not show are not claimed, and a year-only date is not shown as January.
+- **Typed questions during a meeting** — "Did I tell him the price?" is answered from what you said aloud, and more new questions are no longer tied to the previous answer by mistake.
+- **Small talk** — a short reply that claims nothing about you.
+- **System audio warning on macOS** — shown when a known call app plays on another device, as on Windows.
+
+### Fixed
+
+- **macOS 14.4.1** — the app closed at every meeting start, because that version lacks a Core Audio call the app used. It now checks for the call itself, any such failure falls back to another way of capturing, and a start that still ends the app moves system audio to ScreenCaptureKit.
+- **Second launch on Windows** — opening Natively again during start-up built the app twice and ended it with no message.
+- **Intel build on Apple Silicon** — refused to start under Rosetta. It starts, and offers the Apple Silicon build once per version.
+- **Window crash loops on Windows** — the next launch turns graphics acceleration off, until the app moves to a new Electron version.
+- **System audio on macOS** — the tap hears only the chosen output (#870), follows a headset into call mode, and captures the output half of a Bluetooth headset.
+- **Stopping audio** — a stop during set-up no longer blocks the app, a chosen microphone is released on macOS, and three faults in the native module that could end or freeze the app are guarded.
+- **Real-time prompt** — standing rules against tables, diagrams and charts are read in more wordings, and a word cap is a ceiling (#855).
+- **Marked notes** — a note line marked "Confidential" or "Do not quote" is said when asked for.
+- **Follow-up emails** — the résumé stays out of them.
+- **Refused Natively key** — reads "Not accepted" in Plans & Billing after a restart, and "Connected" again once a working key is saved.
+- **Quit** — no 15-second wait for a local speech model that has already stopped.
+- **Windows** — the shortcut recorder shows Windows key names, and the key card draws Japanese in one font.
+- **Deepgram** — its current logo and brand colour (#872).
+
 ## [3.3.2] - 2026-12-19
+
+Tagged but not published; released as part of 3.3.3.
 
 Answers that wait for the question: Auto Answer that decides first on a sharper model, earlier answers that stay, your own AI first, and WeChat Pay in China. Full notes: [v3.3.2](docs/releases/v3.3.2.md).
 
 ### Added
 
 - **Auto Answer decides first** — Auto Answer no longer drafts an answer while the decider is still ruling or on interim speech; it starts the answer when a "yes" verdict is held to the end of the turn. Replayed on 8 recorded interviews and calls (89 questions): as many answers shown, and none written from an unfinished question.
-- **Auto Answer model in the background** — the on-device decider (~151 MB) installs in the background for a Pro licence or an accepted Natively API key, never during a meeting, and stops after two meeting cancels in a run; a free trial can install it from Settings. A Remove made before 2026-12-12 is respected.
+- **Auto Answer model in the background** — the on-device decider (~151 MB) installs in the background for a Pro licence, an accepted Natively API key, or a free user who shares transcripts, never during a meeting, and stops after two meeting cancels in a run; a free trial can install it from Settings. A Remove made before 2026-12-12 is respected.
 - **Decider student v6** — the on-device Auto Answer model (2026.12.18-student-v6), the same recipe as v5 on 2,363 more cleaned shared meetings, every label by Claude Opus 5.5. Held-out test against v5: right 83.1% vs 78.9%, real questions caught 934 vs 841 of 1,117, decided alone 66% vs 63% with 80 costly mistakes vs 92; gold 33 of 34 questions caught vs 29, 152 of 187 decided alone vs 136. Cut-offs answer 0.84, silent 0.61, wait 0.775, fitted on calib only. Same size and speed.
 - **Still in a meeting?** — an OS notification with a Keep listening button comes with the one-minute notice before the silence stop. Never while Undetectable or a disguise is on.
 - **Earlier answers stay** — a question asked in the overlay while an earlier one is still being answered no longer aborts it; both stream, and the overlay keeps following the newest answer when earlier content changes height.

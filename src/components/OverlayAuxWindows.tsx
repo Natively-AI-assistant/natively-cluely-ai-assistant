@@ -250,6 +250,11 @@ function useManagedGroupDrag(rootRef: React.RefObject<HTMLDivElement | null>): b
   return managed;
 }
 
+// The pill and the button fade with the panel, on the panel's own timings.
+const OVERLAY_FADE = (out: boolean) => out
+  ? 'opacity 0.22s cubic-bezier(0.32, 0, 0.67, 0)'
+  : 'opacity 0.34s cubic-bezier(0.23, 1, 0.32, 1)';
+
 export function OverlayPillWindow() {
   const { state, synced } = useOverlayUiState();
   // First-run guide step 5: the Stop button lives in this window, so this
@@ -304,7 +309,7 @@ export function OverlayPillWindow() {
         style={{
           opacity: state.expanded === false ? 0 : 1,
           pointerEvents: state.expanded === false ? 'none' : 'auto',
-          transition: 'opacity 0.22s cubic-bezier(0.32, 0, 0.67, 0)',
+          transition: OVERLAY_FADE(state.expanded === false),
         }}
       >
         <TopPill
@@ -352,9 +357,7 @@ export function OverlayToggleWindow() {
         style={{
           opacity: state.expanded === false ? 0 : 1,
           pointerEvents: state.expanded === false ? 'none' : 'auto',
-          transition: state.expanded === false
-            ? 'opacity 0.22s cubic-bezier(0.32, 0, 0.67, 0)'
-            : 'opacity 0.34s cubic-bezier(0.23, 1, 0.32, 1)',
+          transition: OVERLAY_FADE(state.expanded === false),
         }}
       >
         <ResizeToggle

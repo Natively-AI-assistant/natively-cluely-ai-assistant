@@ -3467,21 +3467,14 @@ body {
    has scrolled down from the top (the follow-up email's .mn-fu-msg values).
    Each fade grows with the distance to its end, over the last 32px and first
    24px of scroll, so at the very bottom, where a streaming answer sits, the
-   last line is whole, and an answer that fits (no scroll, so the timeline is
-   inactive) gets none. Guarded: without scroll timelines the two animations
-   would run at once to their end and leave a fade at the head for good. */
+   last line is whole, and an answer that fits gets none. The two lengths are
+   set by src/lib/scrollFade.ts. Never by a scroll-driven animation: one that
+   appears while the question box has its caret crashes the window (see there). */
 @property --ov-fade-top { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --ov-fade-bottom { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@keyframes ov-scroll-fade-top { to { --ov-fade-top: 24px; } }
-@keyframes ov-scroll-fade-bottom { from { --ov-fade-bottom: 32px; } to { --ov-fade-bottom: 0px; } }
-@supports (animation-timeline: scroll()) {
-  .overlay-scroll-fade {
-    animation: ov-scroll-fade-top linear both, ov-scroll-fade-bottom linear both;
-    animation-timeline: scroll(self y), scroll(self y);
-    animation-range: 0px 24px, calc(100% - 32px) 100%;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ov-fade-top), #000 calc(100% - var(--ov-fade-bottom)), transparent 100%);
-            mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ov-fade-top), #000 calc(100% - var(--ov-fade-bottom)), transparent 100%);
-  }
+.overlay-scroll-fade {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ov-fade-top), #000 calc(100% - var(--ov-fade-bottom)), transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ov-fade-top), #000 calc(100% - var(--ov-fade-bottom)), transparent 100%);
 }
 
 .overlay-chip-surface {
@@ -3634,6 +3627,26 @@ body {
   to   { opacity: 1; }
 }
 
+/* A still copy of a popup card, drawn once for its picture (cardPicture.ts): what
+   fades or slides in on the card would start anew in the copy, from nothing. */
+.genie-still, .genie-still *, .genie-still *::before, .genie-still *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* What the pointer over the big card brings, shown once while the launcher is drawn under the
+   splash (App.tsx): the words a little brighter, and the glass arrows, one of them as it is
+   with the pointer right on it. With the pointer there at the start all this came in during
+   the landing, and building it stopped that. Glass cannot be drawn too faint to be seen
+   instead: it is left out then. */
+[data-all-shown] .near-pointer-only,
+[data-all-shown] .near-pointer-only + .near-pointer-only > * {
+  opacity: 1;
+}
+[data-all-shown] .group-hover\:brightness-105 {
+  filter: brightness(1.05);
+}
+
 .natively-reveal-block-fade {
   animation: reveal-block-in 140ms ease forwards;
 }
@@ -3660,7 +3673,7 @@ body {
   margin-top: 8px;
   padding: 3px 10px;
   border-radius: 9999px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ov-text, 1));
   line-height: 1.4;
   color: var(--overlay-text-secondary);
   background: color-mix(in srgb, var(--hotword-color, #A9C0FB) 12%, transparent);
@@ -3681,7 +3694,7 @@ body {
 .overlay-gist-chip::before {
   content: 'GIST';
   flex: none;
-  font-size: 9px;
+  font-size: calc(9px * var(--ov-text, 1));
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--hotword-color, #A9C0FB);
@@ -3753,12 +3766,38 @@ body {
   container-name: overlay-shell;
 }
 
+/* The meeting card fills its transparent window, so no part of the page is ever
+   behind it: a backdrop-filter here has nothing to blur (the desktop is out of
+   the page's reach) and still had the whole card drawn again for every frame,
+   whatever moved in it (29 % of a graphics core for one pulsing dot, 14 %
+   without). will-change keeps the one thing it did do: the card stays the
+   backdrop root, so the glass inside it is drawn against the card as before.
+   Same picture to the last value in all four themes. The popups, the pill and
+   the settings previews keep their blur: they do not carry these classes. */
+[data-shell-card].overlay-shell-surface.overlay-shell-container {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  will-change: opacity;
+}
+
 .overlay-input-placeholder-compact { display: none; }
 
 @container overlay-shell (max-width: 560px) {
   .overlay-input-placeholder-full { display: none; }
   .overlay-input-placeholder-compact { display: inline; }
 }
+
+/* A larger Text size (Settings › Overlay) runs out of room sooner: the same
+   560px in proportion at 16px, and from 18px on more than the overlay's default
+   expanded width, so always the short line. */
+@container overlay-shell (max-width: 640px) {
+  [data-overlay-text-size='16'] .overlay-input-placeholder-full { display: none; }
+  [data-overlay-text-size='16'] .overlay-input-placeholder-compact { display: inline; }
+}
+[data-overlay-text-size='18'] .overlay-input-placeholder-full,
+[data-overlay-text-size='20'] .overlay-input-placeholder-full { display: none; }
+[data-overlay-text-size='18'] .overlay-input-placeholder-compact,
+[data-overlay-text-size='20'] .overlay-input-placeholder-compact { display: inline; }
 
 /* Resize handles. The hit strips are invisible; the cursor is the entire
    affordance, so without these rules the feature is undiscoverable. Nothing
@@ -10810,22 +10849,12 @@ html[data-platform="linux"][data-window="launcher"] body {
 
 /* The message fades out where it scrolls, instead of a line over the toolbar:
    a 32px fade at the foot while there is more below, and 24px at the head
-   once it has scrolled down from the top. A scroll-driven animation sets the
-   two lengths, so an email that fits (no scroll, so the timeline is inactive)
-   gets none, and each fade goes as its end is reached. */
+   once it has scrolled down from the top. src/lib/scrollFade.ts sets the two
+   lengths (a scroll-driven animation crashes the window, see there); an email
+   that fits gets none, and each fade goes as its end is reached. */
 @property --fu-fade-top { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --fu-fade-bottom { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@keyframes mn-fu-msg-fade {
-  0%   { --fu-fade-top: 0px;  --fu-fade-bottom: 32px; }
-  8%   { --fu-fade-top: 24px; }
-  92%  { --fu-fade-bottom: 32px; }
-  100% { --fu-fade-top: 24px; --fu-fade-bottom: 0px; }
-}
 .mn-fu-msg {
-  --fu-fade-top: 0px;
-  --fu-fade-bottom: 0px;
-  animation: mn-fu-msg-fade linear both;
-  animation-timeline: scroll(self y);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fu-fade-top), #000 calc(100% - var(--fu-fade-bottom)), transparent 100%);
           mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fu-fade-top), #000 calc(100% - var(--fu-fade-bottom)), transparent 100%);
 }
@@ -12578,7 +12607,7 @@ html[data-platform="linux"][data-window="launcher"] body {
   overflow: hidden;
   pointer-events: none;
   /* No `font: inherit`. This rule lands after `@tailwind utilities`, so the
-     shorthand overrode the element's own `text-[13px] leading-relaxed` and the
+     shorthand overrode the element's own `text-ov-13 leading-relaxed` and the
      mirror measured the text at the wrapper's 16px while the input drew it at
      13px — the caret drifted ~1.5px further right with every character. The
      family and weight already inherit; the size comes from those classes. */

@@ -1,7 +1,8 @@
 // electron/audio/__tests__/CohereSharedWorker2026_12_16.test.mjs
 //
 // Cohere Transcribe with one loaded model for both audio channels
-// (whisper/cohere/sharedWorker.ts), against the default of one worker each.
+// (whisper/cohere/sharedWorker.ts), against one worker each. Nano shares unless
+// told otherwise (Evin, 2026-12-29); the 2B model has one copy per channel.
 //
 // EXECUTED, not grepped: two real LocalWhisperSTT instances (microphone and
 // system audio) go through their real start(), the real shared-worker
@@ -105,23 +106,45 @@ function begin(modelId, channel) {
 }
 
 /** Starts both channels on `modelId` and answers each channel's init. */
-async function bothReady(modelId = NANO) {
+async function bothReady(modelId = NANO, wait = tick) {
   const mic = begin(modelId, 'mic');
   const system = begin(modelId, 'system');
-  await tick();
+  await wait();
   const w = FakeWorker.instances.at(-1);
   w.emit('message', { type: 'ready', channelId: 'mic' });
   w.emit('message', { type: 'ready', channelId: 'system' });
-  await tick();
+  await wait();
   return { mic, system, w };
+}
+
+/**
+ * Time that moves only when the test says so, for the tests of a time limit.
+ * On the real clock "20 ms" is about 30 on Windows, whose timers step by some
+ * 15.6 ms: seven of them took 178 to 225 ms (measured 2026-12-22), so a test
+ * that must act before a 200 ms ceiling failed two runs in five. Stepped one
+ * millisecond at a time, so a timer set by another timer runs when it is due.
+ */
+function controlledTime(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  return async (ms = 20) => {
+    for (let i = 0; i < ms; i++) t.mock.timers.tick(1);
+    await new Promise((r) => setImmediate(r)); // what the timers left for later
+  };
 }
 
 // ── The switch ──────────────────────────────────────────────────────────────
 
-test('the switch: off unless asked for, and read from the environment it is given', () => {
-  assert.equal(shared.cohereChannelsShareWorker({}), false, 'default: one worker per channel, as before the option existed');
-  for (const on of ['1', 'true', 'TRUE', ' on ']) assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: on }), true, on);
-  for (const off of ['0', 'false', 'off', '', 'maybe']) assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: off }), false, off);
+test('the switch: Nano shares and the 2B model does not, unless the environment it is given says otherwise', () => {
+  assert.equal(shared.cohereChannelsShareWorker(NANO, {}), true, 'Nano: one copy, 0.6 GB instead of 1.2 (2026-12-29)');
+  assert.equal(shared.cohereChannelsShareWorker(BIG, {}), false, '2B: one worker per channel, not measured since the live passes got shorter');
+  for (const id of [NANO, BIG]) {
+    for (const on of ['1', 'true', 'TRUE', ' on ']) assert.equal(shared.cohereChannelsShareWorker(id, { [SWITCH]: on }), true, `${id} ${on}`);
+    for (const off of ['0', 'false', 'off']) assert.equal(shared.cohereChannelsShareWorker(id, { [SWITCH]: off }), false, `${id} ${off}`);
+  }
+  for (const nothing of ['', 'maybe']) {
+    assert.equal(shared.cohereChannelsShareWorker(NANO, { [SWITCH]: nothing }), true, `Nano, "${nothing}" says nothing`);
+    assert.equal(shared.cohereChannelsShareWorker(BIG, { [SWITCH]: nothing }), false, `2B, "${nothing}" says nothing`);
+  }
 });
 
 test('each model id is its own family: the two Cohere models never share a worker with each other or with Nemotron', () => {
@@ -310,27 +333,28 @@ test('sharing on: both channels join a warm-up that is still loading, however li
   assert.deepEqual([...mic.errors, ...system.errors], []);
 });
 
-test('sharing on: a channel whose last sentence never comes back gives up alone, and the other keeps the worker', async () => {
+test('sharing on: a channel whose last sentence never comes back gives up alone, and the other keeps the worker', async (t) => {
+  const wait = controlledTime(t);
   // After stop() a channel waits for its last sentence, for a bounded time.
   // On a shared worker that wait includes the other channel's passes. When
   // the time runs out the channel leaves; the worker and the other channel stay.
-  const { mic, system, w } = await bothReady();
+  const { mic, system, w } = await bothReady(NANO, wait);
   const original = LocalWhisperSTT.DRAIN_WATCHDOG_MS;
   LocalWhisperSTT.DRAIN_WATCHDOG_MS = 60;
   try {
     mic.lws['vad'] = { flush: () => [{ samples: speech() }] };
     mic.lws.stop();
-    await tick();
+    await wait();
     assert.equal(w.of('transcribe').filter((m) => m.channelId === 'mic' && m.streaming === false).length, 1, 'the last sentence was sent');
     assert.equal(w.of('closeChannel').length, 0, 'the channel is still waiting for it');
-    await tick(200);
+    await wait(200);
     assert.deepEqual(w.of('closeChannel').map((m) => m.channelId), ['mic']);
     assert.equal(w.of('shutdown').length, 0, 'BUG: one channel running out of time stopped the worker the other is using');
     assert.equal(w.terminated, 0);
 
     system.lws['dispatchFinal'](speech());
     w.emit('message', { type: 'result', taskId: 't1', channelId: 'system', text: 'Unaffected.' });
-    await tick();
+    await wait();
     assert.deepEqual(system.transcripts.map((t) => t.text), ['Unaffected.']);
     assert.deepEqual(system.errors, []);
   } finally {
@@ -345,57 +369,61 @@ async function withLimit(name, ms, body) {
   try { await body(); } finally { LocalWhisperSTT[name] = original; }
 }
 /** The worker answers `channelId` every `everyMs`, `times` times: it is alive and busy with that channel. */
-async function workerKeepsAnswering(w, channelId, times, everyMs) {
+async function workerKeepsAnswering(w, channelId, times, everyMs, wait) {
   for (let i = 0; i < times; i++) {
-    await tick(everyMs);
+    await wait(everyMs);
     w.emit('message', { type: 'partial', taskId: `other-${i}`, channelId, text: '' });
   }
 }
 
-test('sharing on: a stopped channel keeps waiting for its last sentence while the worker is answering the other channel', async () => {
+test('sharing on: a stopped channel keeps waiting for its last sentence while the worker is answering the other channel', async (t) => {
+  const wait = controlledTime(t);
   // The limit on that wait was sized for a worker of the channel's own. On a
   // shared worker the sentence also waits for the other channel's passes
   // (17.6 s measured on a busy Mac against a 15 s limit), and leaving at the
   // limit threw away the last sentence of the meeting from a working worker.
-  const { mic, w } = await bothReady();
+  const { mic, w } = await bothReady(NANO, wait);
   await withLimit('DRAIN_WATCHDOG_MS', 80, async () => {
     mic.lws['vad'] = { flush: () => [{ samples: speech() }] };
     mic.lws.stop();
-    await workerKeepsAnswering(w, 'system', 8, 30); // three times the limit
+    await workerKeepsAnswering(w, 'system', 8, 30, wait); // three times the limit
     assert.equal(w.of('closeChannel').length, 0, 'BUG: left a worker that was working, and lost the last sentence');
     const last = w.of('transcribe').find((m) => m.channelId === 'mic' && m.streaming === false);
     w.emit('message', { type: 'result', taskId: last.taskId, channelId: 'mic', text: 'The last sentence of the meeting.' });
-    await tick();
+    await wait();
     assert.deepEqual(mic.transcripts.map((t) => t.text), ['The last sentence of the meeting.']);
     assert.deepEqual(w.of('closeChannel').map((m) => m.channelId), ['mic'], 'and then it leaves, as it always did');
     assert.equal(w.of('shutdown').length, 0);
   });
 });
 
-test('sharing on: that wait has a ceiling, however long the other channel keeps the worker busy', async () => {
-  const { mic, system, w } = await bothReady();
+test('sharing on: that wait has a ceiling, however long the other channel keeps the worker busy', async (t) => {
+  const wait = controlledTime(t);
+  const { mic, system, w } = await bothReady(NANO, wait);
   await withLimit('DRAIN_WATCHDOG_MS', 50, async () => {
     mic.lws['vad'] = { flush: () => [{ samples: speech() }] };
     mic.lws.stop();
-    await workerKeepsAnswering(w, 'system', 7, 20); // 140 ms: past the limit, inside four times it
-    assert.equal(w.of('closeChannel').length, 0);
-    await workerKeepsAnswering(w, 'system', 9, 20); // 320 ms in all: past four times the limit
+    await workerKeepsAnswering(w, 'system', 9, 20, wait); // 180 ms: past the limit, inside four times it
+    await wait(19);
+    assert.equal(w.of('closeChannel').length, 0, 'BUG: gave up before four times the limit');
+    await wait(1); // 200 ms: four times the limit, 20 ms after the worker last answered
     assert.deepEqual(w.of('closeChannel').map((m) => m.channelId), ['mic'], 'BUG: a reply that never comes held the channel for good');
     assert.equal(w.of('shutdown').length, 0);
     assert.deepEqual(system.errors, []);
   });
 });
 
-test('sharing on: an interim pass waiting behind the other channel is not reported as a stuck worker; a silent worker is', async () => {
-  const { mic, w } = await bothReady();
+test('sharing on: an interim pass waiting behind the other channel is not reported as a stuck worker; a silent worker is', async (t) => {
+  const wait = controlledTime(t);
+  const { mic, w } = await bothReady(NANO, wait);
   await withLimit('STREAMING_WATCHDOG_MS', 80, async () => {
     mic.lws['streamingTaskInFlight'] = true;
     mic.lws['streamingTaskId'] = 's1';
     mic.lws['armStreamingWatchdog']();
-    await workerKeepsAnswering(w, 'system', 8, 30); // three times the limit
+    await workerKeepsAnswering(w, 'system', 8, 30, wait); // three times the limit
     assert.deepEqual(mic.errors, [], 'BUG: a busy shared worker was reported as stuck');
     assert.equal(mic.lws['streamingTaskInFlight'], true);
-    await tick(160); // now nobody hears from it
+    await wait(160); // now nobody hears from it
     assert.equal(mic.errors.length, 1);
     assert.match(mic.errors[0].message, /did not return/);
     assert.equal(mic.lws['streamingTaskInFlight'], false);
@@ -437,7 +465,8 @@ test('sharing on: "transcription is behind" is reported by the channel whose sen
   assert.deepEqual(system.errors, []);
 });
 
-test('a channel restarted while its last sentence is still awaited keeps its place on the shared worker (Cohere and Nemotron)', async () => {
+test('a channel restarted while its last sentence is still awaited keeps its place on the shared worker (Cohere and Nemotron)', async (t) => {
+  const wait = controlledTime(t);
   // stop() keeps the worker for the sentence in flight and arms a limit on
   // that wait. A start() before the sentence came back used to join the
   // worker a second time and leave the old wait running: when its limit came
@@ -445,16 +474,16 @@ test('a channel restarted while its last sentence is still awaited keeps its pla
   // was never given back, so the worker outlived every meeting.
   for (const modelId of [NANO, NEMOTRON]) {
     FakeWorker.instances = [];
-    const { mic, system, w } = await bothReady(modelId);
+    const { mic, system, w } = await bothReady(modelId, wait);
     await withLimit('DRAIN_WATCHDOG_MS', 60, async () => {
       mic.lws['vad'] = { flush: () => [{ samples: speech() }] };
       mic.lws.stop();
-      await tick();
+      await wait();
       assert.equal(w.of('closeChannel').length, 0, `${modelId}: waiting for its last sentence`);
       mic.lws.start();
-      await tick();
+      await wait();
       w.emit('message', { type: 'ready', channelId: 'mic' });
-      await tick(200); // the old limit comes up, on a worker that says nothing more
+      await wait(200); // the old limit comes up, on a worker that says nothing more
 
       const forMic = w.posted.filter((m) => m.channelId === 'mic' && (m.type === 'init' || m.type === 'closeChannel')).map((m) => m.type);
       assert.deepEqual(forMic, ['init', 'closeChannel', 'init'], `${modelId}: BUG: the old wait closed the restarted channel, or its hold was never given back`);
@@ -464,7 +493,7 @@ test('a channel restarted while its last sentence is still awaited keeps its pla
     assert.equal(mic.lws['worker'], w, modelId);
     mic.lws.stop();
     system.lws.stop();
-    await tick();
+    await wait();
     assert.equal(w.of('shutdown').length, 1, `${modelId}: BUG: a hold was left on the worker`);
     assert.equal(w.terminated, 0);
   }
@@ -656,27 +685,68 @@ test('queue: without channelOf it is one channel, as Whisper uses it', async () 
 // sharedWorker.ts at launch and on every change; the environment variable
 // still overrides it.
 
-test('the setting: the user\'s choice decides when the environment variable is unset, and the variable wins when it is set', () => {
-  assert.equal(shared.cohereChannelsShareWorker({}, null), false, 'nothing chosen: one worker per channel');
-  assert.equal(shared.cohereChannelsShareWorker({}, true), true);
-  assert.equal(shared.cohereChannelsShareWorker({}, false), false);
-  assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: '0' }, true), false, 'the variable overrides a choice of on');
-  assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: '1' }, false), true, 'and a choice of off');
-  assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: 'maybe' }, true), true, 'a value that says nothing leaves the choice in charge');
+test('the setting: the user\'s choice decides for every Cohere model when the environment variable is unset, and the variable wins when it is set', () => {
+  assert.equal(shared.cohereChannelsShareWorker(NANO, {}, null), true, 'nothing chosen: Nano shares');
+  assert.equal(shared.cohereChannelsShareWorker(BIG, {}, null), false, 'nothing chosen: 2B has one worker per channel');
+  for (const id of [NANO, BIG]) {
+    assert.equal(shared.cohereChannelsShareWorker(id, {}, true), true);
+    assert.equal(shared.cohereChannelsShareWorker(id, {}, false), false, 'whoever switched it off keeps it off, Nano too');
+    assert.equal(shared.cohereChannelsShareWorker(id, { [SWITCH]: '0' }, true), false, 'the variable overrides a choice of on');
+    assert.equal(shared.cohereChannelsShareWorker(id, { [SWITCH]: '1' }, false), true, 'and a choice of off');
+    assert.equal(shared.cohereChannelsShareWorker(id, { [SWITCH]: 'maybe' }, true), true, 'a value that says nothing leaves the choice in charge');
+  }
   assert.equal(shared.cohereSharedWorkerEnvOverride({}), null);
   assert.equal(shared.cohereSharedWorkerEnvOverride({ [SWITCH]: 'on' }), true);
   assert.equal(shared.cohereSharedWorkerEnvOverride({ [SWITCH]: 'off' }), false);
 });
 
+test('the setting: what Settings is told is the decision for every model, or null while the model\'s own default applies', () => {
+  assert.equal(shared.cohereSharedWorkerDecision({}, null), null);
+  assert.equal(shared.cohereSharedWorkerDecision({}, false), false);
+  assert.equal(shared.cohereSharedWorkerDecision({ [SWITCH]: '1' }, false), true);
+  assert.deepEqual([...shared.COHERE_SHARED_BY_DEFAULT], [NANO]);
+});
+
 test('the setting: what is pushed in is what the default arguments read, and anything but a boolean forgets it', () => {
   delete process.env[SWITCH];
   shared.setCohereSharedWorkerChoice(true);
-  assert.equal(shared.cohereChannelsShareWorker(), true);
+  assert.equal(shared.cohereChannelsShareWorker(BIG), true);
   shared.setCohereSharedWorkerChoice(false);
-  assert.equal(shared.cohereChannelsShareWorker(), false);
+  assert.equal(shared.cohereChannelsShareWorker(NANO), false);
   shared.setCohereSharedWorkerChoice(true);
   shared.setCohereSharedWorkerChoice(undefined);
-  assert.equal(shared.cohereChannelsShareWorker(), false, 'a settings file without the key is the default, not the last value');
+  assert.equal(shared.cohereChannelsShareWorker(BIG), false, 'a settings file without the key is the default, not the last value');
+  assert.equal(shared.cohereChannelsShareWorker(NANO), true, 'and the default is the model\'s own');
+});
+
+test('nothing chosen, no environment variable: the two channels of a Nano meeting load one model between them', async () => {
+  delete process.env[SWITCH];
+  const { mic, system, w } = await bothReady(NANO);
+  assert.equal(FakeWorker.instances.length, 1);
+  assert.strictEqual(mic.lws['worker'], w);
+  assert.strictEqual(system.lws['worker'], w);
+  assert.deepEqual([...mic.errors, ...system.errors], []);
+});
+
+test('nothing chosen, no environment variable: each channel of a 2B meeting loads its own copy, as before', async () => {
+  delete process.env[SWITCH];
+  begin(BIG, 'mic');
+  begin(BIG, 'system');
+  await tick(60);
+  assert.equal(FakeWorker.instances.length, 2);
+  assert.equal(shared.isSharedCohereWorkerRunning(BIG), false);
+});
+
+test('nothing chosen, no environment variable: Nano warmed at launch is the copy the meeting then uses', async () => {
+  delete process.env[SWITCH];
+  modelPreloader.preload(NANO);
+  await tick();
+  assert.equal(FakeWorker.instances.length, 1);
+  FakeWorker.instances[0].emit('message', { type: 'ready', channelId: 'preload-warm' });
+  await tick();
+  const { mic, system } = await bothReady(NANO);
+  assert.equal(FakeWorker.instances.length, 1, 'no second copy beside the warm one');
+  assert.strictEqual(mic.lws['worker'], system.lws['worker']);
 });
 
 test('the setting on, no environment variable: the two channels of a meeting load one model between them', async () => {
@@ -713,14 +783,15 @@ test('the setting, wiring: saved, pushed to the running process, and part of wha
   const repoRoot = path.resolve(__dirname, '../../..');
   const ipc = fs.readFileSync(path.join(repoRoot, 'electron/ipcHandlers.ts'), 'utf8');
   const effective = ipc.slice(ipc.indexOf('const effectiveLocalSttModels'), ipc.indexOf('const applyLocalSttModelChange'));
-  assert.match(effective, /cohereChannelsShareWorker\(\) \? 'shared' : 'own'/, 'a flip alone changes the key, so the channels are rebuilt and the warm-up re-aimed');
+  assert.match(effective, /cohereChannelsShareWorker\(id\) \? 'shared' : 'own'/, 'a flip alone changes the key, so the channels are rebuilt and the warm-up re-aimed');
   const set = ipc.slice(ipc.indexOf("'local-whisper-set-channel-config'"), ipc.indexOf("safeHandle('local-whisper-delete-model'"));
   assert.match(set, /sm\.set\('localCohereSharedWorker', cfg\.cohereShared\)/);
   assert.match(set, /setCohereSharedWorkerChoice\(cfg\.cohereShared\)/);
   assert.ok(set.indexOf('setCohereSharedWorkerChoice(cfg.cohereShared)') < set.indexOf('applyLocalSttModelChange(before)'), 'pushed before the rebuild reads it');
   assert.ok(set.indexOf('const before = effectiveLocalSttModels()') < set.indexOf("sm.set('localCohereSharedWorker'"), 'the "before" key is taken before the choice changes');
   const get = ipc.slice(ipc.indexOf("safeHandle('local-whisper-get-channel-config'"), ipc.indexOf("'local-whisper-set-channel-config'"));
-  assert.match(get, /cohereShared: cohereChannelsShareWorker\(\)/, 'the panel shows what is in effect');
+  assert.match(get, /cohereShared: cohereSharedWorkerDecision\(\)/, 'the panel shows what is in effect');
+  assert.match(get, /cohereSharedByDefault: \[\.\.\.COHERE_SHARED_BY_DEFAULT\]/, 'and knows each model\'s own default while nothing is chosen');
   assert.match(get, /cohereSharedForced: cohereSharedWorkerEnvOverride\(\) !== null/);
 
   const main = fs.readFileSync(path.join(repoRoot, 'electron/main.ts'), 'utf8');
@@ -737,6 +808,7 @@ test('the setting, panel: the row is for both channels on one Cohere model, and 
   const panel = fs.readFileSync(path.join(repoRoot, 'src/components/LocalWhisperModelPanel.tsx'), 'utf8');
   assert.match(panel, /micModelInUse === systemModelInUse\s*\n?\s*&& \/cohere-transcribe\/i\.test\(micModelInUse\)/);
   assert.match(panel, /\{showCohereShared && \(/);
+  assert.match(panel, /checked=\{cohereSharedInEffect\(config, micModelInUse\)\}/, 'what the switch shows follows the model, also right after another one is picked');
   assert.match(panel, /disabled=\{config\.cohereSharedForced === true\}/, 'a choice the environment variable overrides is shown as unavailable');
   const autoSelect = panel.slice(panel.indexOf('if (needsUpdate) {'), panel.indexOf('} finally {'));
   assert.ok(!/localWhisperSetChannelConfig\?\.\(newCfg\)/.test(autoSelect), 'the whole config, with the arrangement in effect, is not sent back');

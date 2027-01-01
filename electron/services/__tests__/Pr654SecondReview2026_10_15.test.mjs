@@ -156,7 +156,7 @@ test('a local final that comes back empty ends the wait (no hang to the hard lim
 test('the providers that upload or infer after the audio say when work is still on its way', () => {
     const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8');
     assert.match(read('electron/audio/RestSTT.ts'), /public hasPendingWork\(\): boolean \{[\s\S]*?this\.isUploading \|\| this\.flushPending/);
-    assert.match(read('electron/audio/OpenAIStreamingSTT.ts'), /public hasPendingWork\(\): boolean \{[\s\S]*?this\.mode === 'rest' && \(this\.restIsUploading \|\| this\.restFlushPending\)/);
+    assert.match(read('electron/audio/OpenAIStreamingSTT.ts'), /public hasPendingWork\(\): boolean \{[\s\S]*?this\.mode === 'rest' && \(this\.restIsUploading \|\| this\.restFlushPending \|\| this\.restRetryTimer !== null\)/);
     const lw = read('electron/audio/LocalWhisperSTT.ts');
     assert.match(lw, /hasPendingWork\(\): boolean \{[\s\S]*?this\.pendingAudio\.length > 0 \|\| this\.finalTasksOutstanding > 0/);
     assert.match(lw, /if \(!streaming\) this\.finalTasksOutstanding\+\+;/);

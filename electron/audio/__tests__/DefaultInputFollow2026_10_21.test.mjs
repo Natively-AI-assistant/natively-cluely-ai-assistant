@@ -19,7 +19,7 @@ const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 
 const base = {
   meetingActive: true, pinnedInput: undefined, hasCapture: true, busy: false,
-  previous: 'MacBook Air Microphone', current: 'Jabra Evolve2 30', currentIsBluetooth: false, builtInAvailable: false, currentSelectable: true,
+  previous: 'MacBook Air Microphone', current: 'Jabra Evolve2 30', openOn: 'MacBook Air Microphone', currentIsBluetooth: false, builtInAvailable: false, currentSelectable: true,
 };
 
 test('a new default mic is followed when the meeting uses the default', () => {
@@ -35,6 +35,13 @@ test('a mic the user picked, or meeting start switched to, is never left', () =>
 test('a Bluetooth default is not taken while a built-in mic exists (call mode), but is when it is the only mic', () => {
   assert.equal(defaultInputDecision({ ...base, current: 'AirPods Pro', currentIsBluetooth: true, builtInAvailable: true }), 'observe');
   assert.equal(defaultInputDecision({ ...base, current: 'AirPods Pro', currentIsBluetooth: true, builtInAvailable: false }), 'follow');
+});
+
+test('the microphone that is open is not opened again when it becomes the default', () => {
+  const back = { ...base, previous: 'AirPods Pro', current: 'MacBook Air Microphone' };
+  assert.equal(defaultInputDecision({ ...back, openOn: 'MacBook Air Microphone' }), 'observe');
+  assert.equal(defaultInputDecision({ ...back, openOn: 'Jabra Evolve2 30' }), 'follow');
+  assert.equal(defaultInputDecision({ ...back, openOn: '' }), 'follow', 'an older native module, or one that is silent');
 });
 
 test('nothing happens without a change, a meeting, a capture, or while another rebuild runs', () => {
@@ -59,7 +66,9 @@ test('main.ts: the watcher runs with the output watcher and hands a change to th
 
 test('native: the default input is exported on both platforms and declared for JS', () => {
   assert.match(read('native-module/src/lib.rs'), /pub fn get_default_input_device_id\(\) -> String \{\s*microphone::default_input_device_name\(\)/);
-  assert.match(read('native-module/src/microphone.rs'), /pub fn default_input_device_name\(\) -> String \{\s*cpal::default_host\(\)\s*\.default_input_device\(\)/);
+  // Read through without_cpal_panic (2026-12-22): cpal's WASAPI backend can panic
+  // here, and a panic in this 4 s poll aborted the app.
+  assert.match(read('native-module/src/microphone.rs'), /pub fn default_input_device_name\(\) -> String \{\s*without_cpal_panic\("default input device name", \|\| \{\s*cpal::default_host\(\)\s*\.default_input_device\(\)/);
   assert.match(read('native-module/index.js'), /module\.exports\.getDefaultInputDeviceId = nativeBinding\.getDefaultInputDeviceId/);
   assert.match(read('native-module/index.d.ts'), /export declare function getDefaultInputDeviceId\(\): string/);
 });
@@ -72,6 +81,7 @@ test('a default the input list does not offer is noted, not followed', () => {
   const main = read('electron/main.ts');
   const watcher = main.slice(main.indexOf('private startDefaultInputWatcher'), main.indexOf('private stopDefaultInputWatcher'));
   assert.match(watcher, /!isInternalCaptureDevice\(current\)/);
-  assert.match(watcher, /AudioDevices\.getInputDevices\(\)\.some\(/);
+  assert.match(watcher, /AudioDevices\.list\('input'\)/);
+  assert.match(watcher, /inputs\.some\(/);
   assert.match(watcher, /currentSelectable: selectable/);
 });

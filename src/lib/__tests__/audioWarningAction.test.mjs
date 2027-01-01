@@ -46,7 +46,7 @@ test('both platforms: "Meeting Audio on Another Device" opens Settings → Audio
   // output-route-mismatch arrives on the system channel; its message says
   // "Choose <device> as the output in Settings → Audio".
   const w = { kind: 'audio-capture-failure', channel: 'system', titleKey: 'Meeting Audio on Another Device',
-    message: 'Audio is playing on Speakers, but Natively is listening to Headphones. Choose Speakers as the output in Settings → Audio.' };
+    message: 'Audio is playing on Speakers, but Natively is listening to Headphones. Choose Speakers as the output in Settings → Audio, then restart the meeting.' };
   for (const platform of ['darwin', 'win32']) {
     assert.deepEqual(audioWarningAction({ ...w, platform }), { type: 'settings-tab', tab: 'audio' }, platform);
   }

@@ -34,6 +34,8 @@ test('catalog order and card links', () => {
       ['auto_answer_paid', 1.2, 'auto_answer_paid'],
       ['auto_answer_free', 1.4, 'auto_answer_free'],
       ['server_notice', 1.6, 'server_notice'],
+      ['xmas_sale', 1.7, 'xmas_sale'],
+      ['newyear_sale', 1.8, 'newyear_sale'],
       ['plans', 2, 'plans'],
       ['demo_video', 3, 'demo_video'],
       ['natively_api_new', 4, 'natively_api_new'],
@@ -56,7 +58,7 @@ test('onboarding cards wait for permissions; promos wait for nothing', () => {
   for (const id of ['plans', 'demo_video', 'natively_api_new', 'browser_extension']) {
     assert.deepEqual(byId[id].requiresStages, ['permissions'], id);
   }
-  for (const id of ['max_ultra', 'natively_api_existing', 'profile_ad', 'jd_ad', 'review_prompt', 'support']) {
+  for (const id of ['xmas_sale', 'newyear_sale', 'max_ultra', 'natively_api_existing', 'profile_ad', 'jd_ad', 'review_prompt', 'support']) {
     assert.equal(byId[id].requiresStages, undefined, id);
   }
 });

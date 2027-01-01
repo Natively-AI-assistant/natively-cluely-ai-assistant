@@ -51,6 +51,10 @@ export interface MeetingDetectionDeps {
     native: NativeSignals | null;
     self: SelfIdentity;
     isMeetingActive: () => boolean;
+    /** A call was found, whether or not it is offered: a meeting may start soon. */
+    onCallSeen?: () => void;
+    /** The user is muted in the meeting app, by its window or page (MeetingMuteSync) or because the others are still heard. */
+    muted?: () => boolean;
     /** Undetectable's native-prompt gate, or a disguise. */
     promptsBlocked: () => boolean;
     /** The calendar's recent list (CalendarManager.getCachedEvents), or null. */
@@ -121,6 +125,8 @@ export function wireMeetingDetection(deps: MeetingDetectionDeps): MeetingDetecto
         log: (line) => console.log(`[MeetingDetection] ${line}`),
     });
     lastOffers = offers;
+    /** Which call an id was last detected for (Detection.call). */
+    const callOf = new Map<string, string>();
     const detector = new MeetingDetector({
         read: () => ({
             platform: deps.platform,
@@ -131,6 +137,7 @@ export function wireMeetingDetection(deps: MeetingDetectionDeps): MeetingDetecto
             self: deps.self,
         }),
         isMeetingActive: deps.isMeetingActive,
+        muted: deps.muted,
         // The call ended before anyone answered: its offer and countdown go.
         onGone: (id) => offers.callGone(id),
         // Back within the minute: the same call, already offered; nothing is
@@ -140,6 +147,11 @@ export function wireMeetingDetection(deps: MeetingDetectionDeps): MeetingDetecto
             offers.callBack(id);
         },
         onDetected: (d) => {
+            try { deps.onCallSeen?.(); } catch (e) { console.warn('[MeetingDetection] onCallSeen failed:', (e as Error)?.message); }
+            if (d.call) {
+                if (callOf.has(d.id) && callOf.get(d.id) !== d.call) offers.otherCall(d.id);
+                callOf.set(d.id, d.call);
+            }
             if (deps.promptsBlocked()) {
                 console.log(`[MeetingDetection] ${d.app} call detected; prompt skipped (Undetectable or a disguise is on)`);
                 return;

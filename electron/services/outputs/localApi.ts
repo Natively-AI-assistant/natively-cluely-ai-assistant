@@ -21,6 +21,7 @@ import type { LocalApiStatus } from '../../../src/types/connectors';
 import { buildNotesDocument, notesToMarkdown, plainTitle, type NotesDocument } from './notesDocument';
 import { MCP_SCAN_MEETINGS, isLoopbackHost, randomMcpPort, type MeetingSource } from './mcpServer';
 import { CONNECTORS_PRO_HTTP, checkAllowed } from './connectorAccess';
+import { wordsToFind } from '../../utils/spokenWords';
 
 export const LOCAL_API_HOST = '127.0.0.1';
 export const LOCAL_API_PREFIX = '/v1';
@@ -117,10 +118,6 @@ function decodeCursor(raw: string): { id: string; offset: number } {
     throw new ApiError(400, 'invalid_request', '"cursor" is not one this API gave out. Start again without it.');
 }
 
-function words(query: string): string[] {
-    return query.toLowerCase().split(/\s+/).map((t) => t.trim()).filter((t) => t.length > 1).slice(0, 8);
-}
-
 function excerpt(text: string, term: string, width = 200): string {
     const i = text.toLowerCase().indexOf(term);
     if (i < 0) return text.slice(0, width);
@@ -203,7 +200,7 @@ function getTranscript(ctx: RouteContext, id: string): unknown {
 
 function search(ctx: RouteContext, params: URLSearchParams): unknown {
     const q = (params.get('q') || '').slice(0, 500).trim();
-    const ts = words(q);
+    const ts = wordsToFind(q).slice(0, 8);
     if (!ts.length) throw new ApiError(400, 'invalid_request', 'Add words to look for, like /v1/search?q=budget. Each word needs two or more letters.');
     const limit = limitParam(params.get('limit'), LOCAL_API_SEARCH_DEFAULT_LIMIT);
     const byId = new Map(ctx.source.listMeetings(MCP_SCAN_MEETINGS).map((m) => [m.id, m]));

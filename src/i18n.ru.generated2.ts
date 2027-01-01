@@ -1,4 +1,4 @@
-// Auto-generated (batch 2) RU translations. Spread in i18n.tsx.
+// Auto-generated (batch 2) RU translations. Spread in i18n.tables.ts.
 export const RU_GENERATED2: Record<string, string> = {
     "Meeting ongoing": "Встреча идёт",
     "Profile Intelligence": "Профиль-аналитика",

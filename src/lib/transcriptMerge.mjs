@@ -13,9 +13,11 @@ function normalize(text) {
 // comparing raw tokens would treat identical spoken words as non-overlapping
 // and fall through to concatenation, reproducing the doubled-question bug
 // this helper exists to prevent. Internal apostrophes are preserved so
-// contractions ("don't") still compare as a single token.
+// contractions ("don't") still compare as a single token. So are the vowel signs
+// of Hindi and its neighbours, which are marks (\p{M}), not letters: without them
+// "है" and "हो" were the same word, and one was dropped (2026-12-24).
 function stripPunctuationForCompare(word) {
-  return word.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '');
+  return word.replace(/^[^\p{L}\p{M}\p{N}']+|[^\p{L}\p{M}\p{N}']+$/gu, '');
 }
 
 // Word-array prefix/suffix checks — deliberately NOT string startsWith/endsWith,

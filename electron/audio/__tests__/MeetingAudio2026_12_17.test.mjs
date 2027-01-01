@@ -216,7 +216,6 @@ describe('capture errors', () => {
   test('an error that names a device, or may: a fixed sentence and a code', () => {
     const cases = [
       [`Failed: Input device '${NAME}' not found. Available devices: ${NAME}, MacBook Pro Microphone`, 'input_device_not_found'],
-      [`[MicrophoneCapture] Failed to recreate stream: Input device '${NAME}' not found. Available devices: `, 'input_device_not_found'],
       [`Failed: Failed to get default input config: ${NAME} is gone`, 'mic_config_failed'],
       [`Failed: supported_input_configs failed: ${NAME}`, 'mic_config_failed'],
       [`Failed to start stream: ${NAME}`, 'mic_start_failed'],
@@ -225,11 +224,17 @@ describe('capture errors', () => {
       [`[SystemAudioCapture] FATAL: stream() failed: WASAPI init failed: ${NAME} (0x80070005)`, 'wasapi_init_failed', '0x80070005'],
       [`[SystemAudioCapture] Capture stream stopped by the system: WASAPI loopback read failed 20 times in a row (device invalidated or endpoint changed): ${NAME}`, 'wasapi_read_failed'],
       [`[SystemAudioCapture] Capture stream stopped by the system: ScreenCaptureKit stopped the system-audio stream (com.apple.ScreenCaptureKit.SCStreamErrorDomain code -3815): ${NAME} went away`, 'sck_stopped', '-3815'],
+      // macOS 13 can report the stop without an error (sck.rs, stop_reason).
+      ['[SystemAudioCapture] Capture stream stopped by the system: ScreenCaptureKit stopped the system-audio stream (macOS gave no error)', 'sck_stopped'],
       [`[SystemAudioCapture] FATAL: All init attempts failed: ScreenCaptureKit access denied: Error { ${NAME} }`, 'sck_access_denied'],
       [`[SystemAudioCapture] FATAL: stream() failed: SCK start failed: Error { ${NAME} }`, 'sck_start_failed'],
       [`[SystemAudioCapture] FATAL: stream() failed: ScreenCaptureKit add_stream_output failed: ${NAME}`, 'sck_output_failed'],
       [`[AudioFallback] Microphone capture failed: NotReadableError: Could not start ${NAME}`, 'chromium_mic_failed', 'NotReadableError'],
       [`[AudioFallback] System audio capture failed: ${NAME}`, 'chromium_loopback_failed'],
+      // 2026-12-28: a microphone that Windows or macOS did not open (4 installs of 3.3.3 said only "capture_error").
+      [`Failed: A backend-specific error has occurred: ${NAME} is in use (0x8889000A)`, 'mic_open_failed', '0x8889000A'],
+      [`Failed: A backend-specific error has occurred: ${NAME}`, 'mic_open_failed'],
+      ['Failed: Failed to get default input config: The requested device is no longer available. For example, it has been unplugged.', 'mic_config_failed', 'device_gone'],
       [`something new about ${NAME}`, 'capture_error'],
       // A sentence of ours with more in it than we wrote.
       [`Native audio engine unavailable — the audio capture module failed to load. Reinstall the app (dev: npm run build:native). ${NAME}`, 'capture_error'],
@@ -251,6 +256,11 @@ describe('capture errors', () => {
     for (const [message, code] of [
       ['Native audio engine unavailable — the audio capture module failed to load. Reinstall the app (dev: npm run build:native).', 'native_module_missing'],
       ['Failed: No input device found', 'no_input_device'],
+      // 2026-12-29: 4 of the first 47 installs of 3.3.4 said only "capture_error" for this one.
+      ['The microphone stopped delivering audio', 'mic_stopped_delivering'],
+      ['Failed: The requested device is no longer available. For example, it has been unplugged.', 'mic_device_gone'],
+      ['Failed: The requested stream configuration is not supported by the device.', 'mic_config_unsupported'],
+      ['Failed: the audio backend failed while opening the microphone (device removed?)', 'mic_backend_failed'],
       ['Failed: Microphone exposes no supported format (need F32/I16/I32). Default was U8.', 'unsupported_format'],
       ['Capture already running', 'already_running'],
       ['[SystemAudioCapture] FATAL: stream() failed: WASAPI init failed: default render device unavailable (no console or communications default)', 'no_output_device'],
@@ -260,6 +270,7 @@ describe('capture errors', () => {
       ['[SystemAudioCapture] FATAL: All init attempts failed: ScreenCaptureKit content callback never fired (10s) — likely Screen Recording permission denied', 'sck_no_answer'],
       ['[AudioFallback] System audio capture failed: Error: no system audio track was granted', 'chromium_no_track'],
       ['[AudioFallback] Microphone capture failed: mic capture did not start within 15 s', 'chromium_timeout'],
+      ['The microphone did not open within 15 s', 'mic_open_timeout'],
     ]) {
       const f = captureErrorFields(new Error(message))
       assert.equal(f.error_code, code, message)
@@ -271,9 +282,13 @@ describe('capture errors', () => {
   test('the texts are the ones the code has: a reworded one falls to the fixed sentence, and this says so', () => {
     const rust = ['lib.rs', 'microphone.rs', 'speaker/sck.rs', 'speaker/windows.rs'].map((f) => read(`native-module/src/${f}`)).join('\n')
     for (const text of ["Input device '{}' not found. Available devices: {}", 'No input device found', 'Failed to get default input config: ', 'supported_input_configs failed: ', 'Failed to start stream: ', 'Microphone exposes no supported format (need F32/I16/I32). Default was {:?}.',
-      '[MicrophoneCapture] CPAL error: ', '[MicrophoneCapture] Failed to recreate stream: ', 'no render device could be captured: ', 'WASAPI init failed: ', 'WASAPI init timed out after 5s (no default render device, or device busy in exclusive mode)', 'WASAPI loopback read failed ', 'WASAPI audio session disconnected ({:?})',
+      '[MicrophoneCapture] CPAL error: ', 'no render device could be captured: ', 'WASAPI init failed: ', 'WASAPI init timed out after 5s (no default render device, or device busy in exclusive mode)', 'WASAPI loopback read failed ', 'WASAPI audio session disconnected ({:?})',
       'default render device unavailable (no console or communications default)', 'ScreenCaptureKit stopped the system-audio stream ({} code {}): {}', 'ScreenCaptureKit access denied: ', 'SCK start failed: ', 'ScreenCaptureKit add_stream_output failed: ', 'ScreenCaptureKit system-audio stream was stopped from the macOS screen-sharing menu',
       'ScreenCaptureKit content callback never fired (10s) — likely Screen Recording permission denied', '[SystemAudioCapture] Capture stream stopped by the system: ', '[SystemAudioCapture] FATAL: stream() failed: ', '[SystemAudioCapture] FATAL: All init attempts failed: ', 'Capture already running']) assert.ok(rust.includes(text), text)
+    const cpal = read('native-module/vendor/cpal/src/error.rs')
+    for (const text of ['A backend-specific error has occurred: {}', 'The requested device is no longer available. For example, it has been unplugged.', 'The requested stream type is not supported by the device.', 'The requested stream configuration is not supported by the device.']) assert.ok(cpal.includes(text), text)
+    assert.ok(rust.includes('the audio backend failed while opening the microphone (device removed?)'))
+    assert.ok(read('electron/audio/MicrophoneCapture.ts').includes('`The microphone did not open within ${OPEN_LIMIT_MS / 1000} s`'))
     for (const f of ['SystemAudioCapture.ts', 'MicrophoneCapture.ts']) assert.ok(read(`electron/audio/${f}`).includes('Native audio engine unavailable — the audio capture module failed to load. Reinstall the app (dev: npm run build:native).'))
     assert.ok(read('electron/audio/fallback/rendererCaptureMonitor.ts').includes("[AudioFallback] ${this.kind === 'mic' ? 'Microphone' : 'System audio'} capture failed: ${reason}"))
     assert.ok(read('electron/audio/fallback/capture.html').includes('no system audio track was granted'))
@@ -319,7 +334,7 @@ function meeting({ platform = 'darwin', fallback, begin = {}, enabled = true, ..
     platform,
     fallback: fallback ?? { mic: null, system: null },
     ownSpeechServer: () => false,
-    countDevices: () => ({ inputs: 2, outputs: 3 }),
+    countDevices: async () => ({ inputs: 2, outputs: 3 }),
     now: () => clock.now,
     defer: (fn) => soon.push(fn),
     setTimer: (fn, ms) => { const t = { fn, at: clock.now + ms }; timers.push(t); return t },
@@ -355,7 +370,9 @@ describe('every meeting says what it heard', () => {
       h.audio.end()
       h.audio.end()
       const sent = h.records.filter((r) => r.name === 'meeting_audio')
-      assert.deepEqual(sent.map((r) => r.properties), [
+      assert.ok(sent.every((r) => r.properties.ram_gb > 0), 'and on which computer')
+      const own = ({ system, cpu_name, cpu_threads, ram_gb, ...rest }) => rest
+      assert.deepEqual(sent.map((r) => own(r.properties)), [
         { channel: 'mic', seconds_captured: 0, seconds_with_sound: 0, final_lines: 0, stt_route: 'natively', capture_backend: 'microphone', device_kind: 'bluetooth' },
         { channel: 'system', seconds_captured: 15, seconds_with_sound: 12, loudest_dbfs: -20, final_lines: 1, stt_route: 'own', capture_backend: want, device_kind: 'unknown' },
       ])
@@ -771,33 +788,56 @@ describe('speech to text', () => {
 })
 
 describe('devices that change', () => {
-  test('a burst is one event, with the counts read once; it says which default moved', () => {
+  const counted = () => new Promise((r) => setImmediate(r))
+
+  test('a burst is one event, with the counts read once; it says which default moved', async () => {
     let reads = 0
-    const h = meeting({ countDevices: () => { reads++; return { inputs: 2, outputs: 3 } } })
+    const h = meeting({ countDevices: async () => { reads++; return { inputs: 2, outputs: 3 } } })
     h.audio.deviceChanged('input')
     h.advance(500)
     h.audio.deviceChanged('output')
     h.audio.deviceChanged('output')
     assert.equal(reads, 0)
     h.advance(5000)
+    await counted()
     assert.equal(reads, 1)
     assert.deepEqual(h.named('audio_devices_changed'), [{ inputs: 2, outputs: 3, default_input_changed: true, default_output_changed: true }])
     h.audio.deviceChanged('output')
     h.advance(5000)
+    await counted()
     assert.deepEqual(h.named('audio_devices_changed')[1], { inputs: 2, outputs: 3, default_input_changed: false, default_output_changed: true })
   })
 
-  test('the meeting ends before the burst is over: sent without reading the devices', () => {
+  test('a system that takes long to count: one event, also for what changes meanwhile; a meeting that ends first sends it without the counts', async () => {
+    for (const ends of [false, true]) {
+      let answer
+      const h = meeting({ countDevices: () => new Promise((r) => { answer = r }) })
+      h.audio.deviceChanged('input')
+      h.advance(5000)
+      h.audio.deviceChanged('output')
+      h.advance(5000)
+      assert.equal(h.named('audio_devices_changed').length, 0, 'nothing waits for the answer but the event')
+      if (ends) h.audio.end()
+      answer({ inputs: 2, outputs: 3 })
+      await counted()
+      assert.deepEqual(h.named('audio_devices_changed'), [{ ...(ends ? {} : { inputs: 2, outputs: 3 }), default_input_changed: true, default_output_changed: true }])
+    }
+  })
+
+  test('the meeting ends before the burst is over: sent without reading the devices', async () => {
     const h = meeting({ countDevices: () => { throw new Error('not now') } })
     h.audio.deviceChanged('input')
     h.audio.end()
     assert.deepEqual(h.named('audio_devices_changed'), [{ default_input_changed: true, default_output_changed: false }])
     h.advance(60000)
     assert.equal(h.named('audio_devices_changed').length, 1)
-    const broken = meeting({ countDevices: () => { throw new Error('no devices') } })
-    broken.audio.deviceChanged('input')
-    broken.advance(5000)
-    assert.equal(broken.named('audio_devices_changed').length, 1)
+    for (const countDevices of [() => { throw new Error('no devices') }, async () => { throw new Error('no devices') }]) {
+      const broken = meeting({ countDevices })
+      broken.audio.deviceChanged('input')
+      broken.advance(5000)
+      await counted()
+      assert.deepEqual(broken.named('audio_devices_changed'), [{ default_input_changed: true, default_output_changed: false }])
+    }
   })
 })
 
@@ -892,9 +932,9 @@ describe('the wiring in main.ts', () => {
     const run = (broken) => {
       const h = meeting()
       const started = []
-      const part = (name) => ({ start: () => { if (broken === name) throw new Error(`${name} is down`); started.push(name) } })
+      const part = (name) => ({ start: () => { if (broken === name) throw new Error(`${name} is down`); started.push(name) }, whenOpen: async () => {} })
       const banners = []
-      const app = host(['startCaptureChannels'], {
+      const app = host(['startCaptureChannels', 'whenMicFailsToOpen'], {
         meetingAudio: h.audio, microphoneCapture: part('mic'), googleSTT_User: part('mic stt'), systemAudioCapture: part('system'), googleSTT: part('system stt'),
         sendAudioCaptureFailed: (b) => banners.push(b.channel),
       })
@@ -915,14 +955,15 @@ describe('the wiring in main.ts', () => {
   test('the speaker: the one the capture is bound to, its kind only, and a system that does not answer changes nothing', () => {
     const h = meeting()
     const asked = []
-    const app = host(['noteSpeakerDevice'], { meetingAudio: h.audio, getEffectiveOutputDeviceName: (id) => { asked.push(id); return NAME } })
+    const app = host(['noteSpeakerDevice'], { meetingAudio: h.audio, getEffectiveOutputDeviceName: (id, outputs) => { asked.push([id, outputs]); return NAME } })
+    const outputs = [{ id: 'uid-1', name: NAME }]
     const bound = (id) => ({ getRequestedDeviceId: () => id })
-    app.noteSpeakerDevice(bound('uid-1'))
-    app.noteSpeakerDevice(bound(null))
-    app.noteSpeakerDevice(null)
-    assert.deepEqual(asked, ['uid-1', undefined])
+    app.noteSpeakerDevice(bound('uid-1'), outputs)
+    app.noteSpeakerDevice(bound(null), outputs)
+    app.noteSpeakerDevice(null, outputs)
+    assert.deepEqual(asked, [['uid-1', outputs], [undefined, outputs]])
     app.getEffectiveOutputDeviceName = () => { throw new Error('the system is busy') }
-    assert.doesNotThrow(() => app.noteSpeakerDevice(bound('uid-1')))
+    assert.doesNotThrow(() => app.noteSpeakerDevice(bound('uid-1'), outputs))
     h.audio.end()
     assert.equal(h.named('meeting_audio')[1].device_kind, 'bluetooth')
     assert.ok(!JSON.stringify(h.records).includes('AirPods'))

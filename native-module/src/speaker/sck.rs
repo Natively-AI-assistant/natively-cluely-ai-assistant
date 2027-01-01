@@ -8,8 +8,6 @@
 use super::stop_signal::StopSignal;
 use anyhow::Result;
 use cidre::sc::StreamOutput;
-// Brings the optional-method selector helpers (sel_*) into scope for add_methods.
-use cidre::sc::stream::Delegate as _;
 use cidre::{api, arc, cm, define_obj_type, dispatch, ns, objc, sc};
 use ringbuf::{
     traits::{Producer, Split},
@@ -133,38 +131,64 @@ impl sc::stream::OutputImpl for AudioHandler {
 /// (or macOS) stopping the capture from the screen-sharing menu-bar item.
 /// The delegate raises the reason on a shared StopSignal; the DSP loop in
 /// lib.rs takes it and surfaces a capture error so main.ts rebuilds the capture.
+///
+/// The reports are declared here and not taken from cidre: its declaration says
+/// the error is always there. macOS 13 also sends nil for it (seen on 13.7.8, an
+/// Intel Mac, a minute after its display had slept in a meeting: 3.3.4 read the
+/// error's text through nil and the whole app ended).
+#[objc::protocol(SCStreamDelegate)]
+trait StopReports: objc::Obj {
+    #[objc::optional]
+    #[objc::msg_send(stream:didStopWithError:)]
+    fn stream_did_stop_with_err(&mut self, stream: Option<&sc::Stream>, error: Option<&ns::Error>);
+
+    #[objc::optional]
+    #[objc::msg_send(userDidStopStream:)]
+    fn user_did_stop_stream(&mut self, stream: Option<&sc::Stream>);
+}
+
 pub struct StopDelegateInner {
     signal: Arc<StopSignal>,
 }
 
 define_obj_type!(
-    StopDelegate + sc::stream::DelegateImpl,
+    StopDelegate + StopReportsImpl,
     StopDelegateInner,
     STOP_DELEGATE_CLS
 );
 
+// What `Stream::with_delegate` asks for; none of its methods is used.
 impl sc::stream::Delegate for StopDelegate {}
+impl StopReports for StopDelegate {}
+
+/// The sentence for a stop. Its beginning is what meetingAudioCore.mjs knows it by.
+fn stop_reason(error: Option<&ns::Error>) -> String {
+    let Some(error) = error else {
+        return "ScreenCaptureKit stopped the system-audio stream (macOS gave no error)".to_string();
+    };
+    let domain: &ns::String = &error.domain();
+    format!(
+        "ScreenCaptureKit stopped the system-audio stream ({} code {}): {}",
+        domain,
+        error.code(),
+        error.localized_desc()
+    )
+}
 
 #[objc::add_methods]
-impl sc::stream::DelegateImpl for StopDelegate {
+impl StopReportsImpl for StopDelegate {
     extern "C" fn impl_stream_did_stop_with_err(
         &mut self,
         _cmd: Option<&objc::Sel>,
-        _stream: &sc::Stream,
-        error: &ns::Error,
+        _stream: Option<&sc::Stream>,
+        error: Option<&ns::Error>,
     ) {
-        let domain: &ns::String = &error.domain();
-        let reason = format!(
-            "ScreenCaptureKit stopped the system-audio stream ({} code {}): {}",
-            domain,
-            error.code(),
-            error.localized_desc()
-        );
+        let reason = stop_reason(error);
         println!("[SystemAudio-SCK] {}", reason);
         self.inner_mut().signal.raise(reason);
     }
 
-    extern "C" fn impl_user_did_stop_stream(&mut self, _cmd: Option<&objc::Sel>, _stream: &sc::Stream) {
+    extern "C" fn impl_user_did_stop_stream(&mut self, _cmd: Option<&objc::Sel>, _stream: Option<&sc::Stream>) {
         let reason = "ScreenCaptureKit system-audio stream was stopped from the macOS screen-sharing menu".to_string();
         println!("[SystemAudio-SCK] {}", reason);
         self.inner_mut().signal.raise(reason);
@@ -459,6 +483,41 @@ impl Drop for SpeakerStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::c_void;
+
+    extern "C" {
+        fn objc_msgSend();
+    }
+
+    /// Sends `stream:didStopWithError:` the way ScreenCaptureKit does, by message
+    /// through the Objective-C runtime, and returns what the stream's owner is told.
+    fn told_after_stop(error: *const c_void) -> Option<String> {
+        let signal = Arc::new(StopSignal::new());
+        let mut delegate = StopDelegate::with(StopDelegateInner { signal: signal.clone() });
+        let receiver = delegate.as_mut() as *mut StopDelegate as *mut c_void;
+        unsafe {
+            let sel = objc::sel_reg_name(c"stream:didStopWithError:".as_ptr());
+            let send: unsafe extern "C" fn(*mut c_void, &objc::Sel, *const c_void, *const c_void) =
+                std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            send(receiver, sel, std::ptr::null(), error);
+        }
+        assert!(signal.was_ever_raised());
+        signal.take()
+    }
+
+    /// 3.3.4 ended here with a bad access: macOS 13 reports a stop without an error.
+    #[test]
+    fn a_stop_without_an_error_is_told_and_ends_nothing() {
+        let told = told_after_stop(std::ptr::null()).expect("the stop must be told");
+        assert!(told.starts_with("ScreenCaptureKit stopped the system-audio stream "), "{told}");
+    }
+
+    #[test]
+    fn a_stop_with_an_error_names_its_domain_and_number() {
+        let error = ns::Error::with_domain(ns::ErrorDomain::posix(), -3815, None);
+        let told = told_after_stop(error.as_ref() as *const ns::Error as *const c_void).expect("the stop must be told");
+        assert!(told.starts_with("ScreenCaptureKit stopped the system-audio stream (NSPOSIXErrorDomain code -3815): "), "{told}");
+    }
 
     /// Regression test for the macOS 13.0 gate on SCK audio capture. Pins the contract so
     /// a future cidre refactor that breaks `OsVersion::at_least` doesn't silently let the

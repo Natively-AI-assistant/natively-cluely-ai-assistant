@@ -312,6 +312,9 @@ export interface CaptureStartWatchOptions {
   pollMs?: number;
 }
 
+/** Native capture log lines that end a run's set-up (lib.rs SystemAudioCapture). */
+const DETACHED_SETUP_ENDED = /stopped during set-up|: ended,|: stopped after \d+ ms of capture/;
+
 export class CaptureStartWatch {
   private active = false;
   private seq = 0;
@@ -383,6 +386,49 @@ export class CaptureStartWatch {
    */
   holdForStop(): void {
     this.clearTimers();
+  }
+
+  /**
+   * The native stop let go of a start still setting up (2026-12-22: the native
+   * stop no longer waits for set-up, which froze the app for seconds, or for
+   * good on a hung Windows driver). The set-up goes on in the background and
+   * can still crash inside the tap or SCK start, so the breadcrumb stays until
+   * the native log says the run ended (in `flushedAtStop`, the lines the stop
+   * itself drained, or in a later poll), up to the hard cap since begin(); the
+   * start window without a native log to read. A start begun meanwhile, here
+   * or on another capture, owns the breadcrumb: this stops polling at once, so
+   * it never drains that start's log lines.
+   */
+  settleAfterDetachedSetup(token: number | null, flushedAtStop: readonly string[] = []): void {
+    if (!this.active || token === null || token !== this.seq) return;
+    this.clearTimers();
+    if (flushedAtStop.some((l) => DETACHED_SETUP_ENDED.test(l))) {
+      this.settle('stopped', token);
+      return;
+    }
+    const until = this.startedAt + (this.flush ? this.hardCapMs : this.windowMs);
+    const timer = setInterval(() => {
+      if (!this.active || this.seq !== token) {
+        clearInterval(timer);
+        if (this.poll === timer) this.poll = null;
+        return;
+      }
+      if (!isNewest(this.channel, token)) {
+        // Another start owns the breadcrumb: end this one without touching it.
+        this.settle('stopped', token);
+        return;
+      }
+      let ended = false;
+      if (this.flush) {
+        try {
+          const lines = this.flush();
+          ended = !!lines && lines.some((l) => DETACHED_SETUP_ENDED.test(l));
+        } catch { /* diagnostics only */ }
+      }
+      if (ended || this.clock() >= until) this.settle('stopped', token);
+    }, this.pollMs);
+    (timer as any).unref?.();
+    this.poll = timer;
   }
 
   isActive(): boolean {

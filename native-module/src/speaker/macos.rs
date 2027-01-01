@@ -132,6 +132,15 @@ impl SpeakerStream {
         }
     }
 
+    /// The UID of the one output device this capture hears. None when it hears
+    /// every device (ScreenCaptureKit, the global tap, a Multi-Output Device).
+    pub fn bound_output(&self) -> Option<&str> {
+        match &self.backend {
+            BackendStream::CoreAudio(s) => s.bound_output(),
+            BackendStream::Sck(_) => None,
+        }
+    }
+
     /// Pause the underlying audio stream without destroying it.
     pub fn pause(&mut self) {
         match &mut self.backend {

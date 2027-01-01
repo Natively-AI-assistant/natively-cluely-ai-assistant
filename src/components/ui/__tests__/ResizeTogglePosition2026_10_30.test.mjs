@@ -45,7 +45,8 @@ test('the button fades with the panel on its timings, out 220ms and in 340ms', (
   const win = aux.slice(aux.indexOf('export function OverlayToggleWindow'));
   assert.match(win, /opacity: state\.expanded === false \? 0 : 1,/);
   assert.match(win, /pointerEvents: state\.expanded === false \? 'none' : 'auto',/);
-  assert.match(win, /\? 'opacity 0\.22s cubic-bezier\(0\.32, 0, 0\.67, 0\)'\s*: 'opacity 0\.34s cubic-bezier\(0\.23, 1, 0\.32, 1\)'/);
+  assert.match(win, /transition: OVERLAY_FADE\(state\.expanded === false\),/);
+  assert.match(aux, /\? 'opacity 0\.22s cubic-bezier\(0\.32, 0, 0\.67, 0\)'\s*: 'opacity 0\.34s cubic-bezier\(0\.23, 1, 0\.32, 1\)'/);
   // the panel's own fade, which these mirror
   const overlay = read('../../NativelyInterface.tsx');
   assert.match(overlay, /transition: \{ duration: 0\.34, ease: \[0\.23, 1, 0\.32, 1\] \}/);

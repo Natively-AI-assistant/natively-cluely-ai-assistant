@@ -19,6 +19,7 @@ import { PermissionsToaster } from './PermissionsToaster';
 import { BrowserExtensionToaster } from './BrowserExtensionToaster';
 import { PlansToaster } from './PlansToaster';
 import { DemoVideoToaster } from './DemoVideoToaster';
+import { HolidaySaleToaster } from './HolidaySaleToaster';
 import { PurchaseReasonToaster, type PurchaseReasonChoice } from './PurchaseReasonToaster';
 import { FoundUsToaster, type FoundUsChoice } from './FoundUsToaster';
 import { SupportToaster } from '../SupportToaster';
@@ -340,6 +341,19 @@ export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, o
             closeWith('max_ultra')(reason);
           }}
           onUpgrade={() => openSettings('plans')}
+        />
+      );
+
+    // The holiday sale (2026-12-24): one card, dressed for the season the stage names.
+    case 'xmas_sale':
+    case 'newyear_sale':
+      return (
+        <HolidaySaleToaster
+          key={activeId}
+          isOpen={true}
+          sale={activeId === 'xmas_sale' ? 'christmas' : 'newyear'}
+          hasNativelyKey={orch.getUserState().hasNativelyKey}
+          onDismiss={closeWith(activeId)}
         />
       );
 

@@ -83,12 +83,11 @@ describe('profile:delete / profile:delete-jd IPC handlers use the transactional 
       const body = handlerBody(routeName);
       const txCallIdx = body.indexOf('deleteProfileTransactional(');
       const afterCall = body.slice(txCallIdx);
-      const nextCatchIdx = afterCall.indexOf('} catch');
-      const returnSuccessIdx = afterCall.indexOf('return { success: true }');
-      assert.ok(
-        returnSuccessIdx >= 0 && returnSuccessIdx < nextCatchIdx,
-        `${routeName}: no inner catch must sit between the transactional delete and the success return`,
-      );
+      // A `try` of its own around the call would swallow the failure. Later ones
+      // (own-answer drafts, 2026-12) run only once the delete has gone through.
+      const inner = body.slice(body.indexOf('try {') + 5, txCallIdx);
+      assert.doesNotMatch(inner, /\btry\s*\{/, `${routeName}: the transactional delete must not sit in an inner try`);
+      assert.ok(afterCall.includes('return { success: true }'), `${routeName}: success is said after the delete`);
     }
   });
 });

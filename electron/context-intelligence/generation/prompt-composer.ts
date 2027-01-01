@@ -31,13 +31,22 @@ import { smallTalkNote } from './smallTalk';
 import { timeZoneNote } from './timeZoneCheck';
 import { deliverySlotNote } from './deliverySlot';
 import { notDecidedNote } from './notDecidedYet';
+import { vagueTargetNote } from './vagueTarget';
+import { ownLifeNote } from './ownLifeAsked';
+import { callLanguageNote } from './callLanguage';
+import { ratePerSecondNote } from './ratePerSecond';
+import { percentChangeNote } from './percentChange';
+import { ageOnDateNote } from './ageOnDate';
 import { askersOwnNote } from './askersOwnSide';
+import { workAskedNote } from './workAsked';
 import { supposedNoticeNote } from './supposedNotice';
 import { askedCategoryNote, jobPostingText } from './askedCategory';
 import { spokenLanguageNote } from './spokenLanguage';
 import { typedPrivatelyNote } from './typedPrivately';
 import { withDateSums } from './dateSums';
-import { withoutUnsaidCommitments } from './unsaidCommitments';
+import { withoutUnsaidCommitments, withSpokenAnswers } from './unsaidCommitments';
+import { canDoNote } from './canDoAsked';
+import { withoutPostings, workAskedWithoutRecord, workNotLoadedLine } from './workNotLoaded';
 import { writeUpNextStepsNote } from './writeUpNextSteps';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
@@ -59,6 +68,9 @@ export interface ComposeInput {
   /** The question was HEARD — asked aloud by the other person (what-to-answer),
    *  not typed by the user. See HEARD_QUESTION_PERSPECTIVE. */
   heardQuestion?: boolean;
+  /** The user fixed the language of the answers in Settings: no line here says to answer in English because the call
+   *  is (with German chosen, the prompt ordered both; 2026-12-25). */
+  answerLanguagePinned?: boolean;
   /** The chosen question is the USER's own spoken line (what-to-answer picked
    *  it because the user asked after the other party). Never set with heardQuestion. */
   questionSpokenByUser?: boolean;
@@ -218,6 +230,8 @@ export interface ComposeInput {
    * distinguishes (2026-07-31).
    */
   profileSourceCount?: number;
+  /** How many of those are job postings: the employer's words, never the user's record. Omitted when unknown. */
+  profilePostingCount?: number;
   /**
    * False when this build has no Profile Intelligence at all (the
    * source-available build, premium absent — F-ACC-14, 2026-11-13). The
@@ -654,8 +668,17 @@ export function lineCountLine(question: string, gistInUse = false): string {
     : `This question asks for ${n} lines: the answer is exactly ${n} short lines, each on its own line, with none added. "${n[0].toUpperCase()}${n.slice(1)}" counts the lines, not the things in them: do not say how many things there are, and fit every one of them into those lines.`) + gist;
 }
 
+/**
+ * "turn that into an email to them (rephrasing request: how to phrase the answer to "list the three things still open")":
+ * the glued-on previous question holds "list" and "three things", so the form line said "answer as a short numbered
+ * list" and the email came out as a bare list (6 of 6 live recordings, old and new build). When the user's own words
+ * name another written form, the form of the earlier question does not carry over. NATIVELY_LIST_FORM_OWN_FORM=0 turns it off.
+ */
+const OWN_WRITTEN_FORM_RE = /\b(?:e-?mails?|letters?|messages?|texts?|reply|replies|note|paragraph|summary|sms|whatsapp|post|tweet|caption)\b/i;
 export function listFormLine(d: Readonly<TurnDecision>, typedByUser = false): string {
   if (d.questionTypes.includes('CODING_TASK' as never)) return '';
+  if (process.env.NATIVELY_LIST_FORM_OWN_FORM !== '0' && /\((?:rephrasing request|follow-up to|referring to):/.test(d.resolvedQuestion)
+    && OWN_WRITTEN_FORM_RE.test(d.resolvedQuestion.replace(/\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/, ''))) return '';
   const typed = typedByUser && process.env.NATIVELY_TYPED_LIST_FORM !== '0';
   // "Bullets" counts in the user's own words only, not in a previous question the resolver glued on in a bracket.
   const saysBullets = /\bbullet/i.test(d.resolvedQuestion.replace(/\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/, ''));
@@ -2129,7 +2152,7 @@ export function lecturerAskedNote(input: { modeId: string | undefined; heard: bo
  * the presenter types ("what do my notes say about wet springs") is still answered about the notes, 18 of 18.
  *
  * The mode text (promptSystem.ts) no longer asks for the file to be cited and words the absent fact as the
- * presenter would. Seminar only, heard questions only: a typed question is the presenter asking about their own
+ * presenter would. (Its first wording, "it was not measured, not part of the work", went on 2026-12-30: see workAsked.ts.) Seminar only, heard questions only: a typed question is the presenter asking about their own
  * material and may be answered about the notes. NATIVELY_SEMINAR_PRESENTER_NOTE=0 turns the line off (the mode text
  * stays).
  */
@@ -2276,6 +2299,15 @@ export function usedAsOrdinaryWord(word: string, spoken?: string, material?: str
 // after the name ("Ishida-san, which sake are we pouring?", "Fujita-san, the open day first") is part of the call.
 export function namedAddressee(question: string, spoken?: string, material?: string): string | undefined {
   const q = String(question ?? '').trim();
+  // "Pieter Wouters, how long will you need for the floor itself?": a first name and a surname before the comma. Two
+  // people called Pieter were on the call; the first-name pattern below never matched, so the question was answered as the
+  // user's own (a repeating minor error in every live run). NATIVELY_NAMED_ADDRESSEE_FULL_NAME=0 turns it off.
+  if (process.env.NATIVELY_NAMED_ADDRESSEE_FULL_NAME !== '0') {
+    const full = q.match(new RegExp('^' + NAME_OPENER_FILLERS + String.raw`(\p{Lu}\p{Ll}+\s+\p{Lu}\p{Ll}+),\s+(.+)$`, 'su'));
+    if (full && (/\b(?:you|your)\b/i.test(full[2]) || /\?\s*(?:\(|$)/.test(full[2])) && !usedAsOrdinaryWord(full[1].split(/\s+/)[0], `${spoken ?? ''}\n${q}`, material)
+      && String(spoken ?? '').split(/(?<=[.?!])\s+|\n/).some((sentence) => new RegExp(String.raw`(?<![\p{L}])${full[1]}(?![\p{L}])`, 'u').test(sentence)
+        && /\b(?:joined|joining|joins|is here|are here|here too|here as well|with me|with us|on the (?:call|line|phone)|introduc\w*|meet)\b/i.test(sentence))) return full[1];
+  }
   const m = q.match(new RegExp('^' + NAME_OPENER_FILLERS + String.raw`(\p{Lu}\p{Ll}+)(?:-(?:san|sama|sensei|kun|chan|ji|ssi|nim))?,\s+(.+)$`, 'su'));
   if (m) {
     if (usedAsOrdinaryWord(m[1], `${spoken ?? ''}\n${q}`, material)) return undefined;
@@ -2699,6 +2731,12 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
     // A name the transcript "learned" that is not the user's real one is a product asked about twice ("Tallyo, what
     // would the price be?"), so on a one-to-one call it proves nothing either.
     : said && (owner || (someoneElse() && (seen.userName || spokenTo()))) ? `The user is "${said}"`
+    // A first name AND a surname before the comma ("Pieter Wouters, how long will you need ..."), and the other side has
+    // called the user by a different name: a person is addressed by full name when it is not the person being talked to.
+    // NATIVELY_NAMED_ADDRESSEE_FULL_NAME=0 turns it off.
+    // Without the user's name known (a live call that has none loaded), the sentence that said the full name joined the call
+    // is the proof (see namedAddressee): the user is not introduced to themselves.
+    : /\s/.test(name) && process.env.NATIVELY_NAMED_ADDRESSEE_FULL_NAME !== '0' && !seen.userAnsweredToIt ? (said ? `The user is "${said}"` : `The others said "${name}" is on the call, a person of their own`)
     : ownerBeforeNameSaid ? `The user is "${mine[0]}"`
     // THE OTHERS SAID THEY ARE HERE, AND THE USER IS SOMEONE ELSE (2026-12-20). "Merci, Dr Ndiaye. ... Her co-author,
     // Moussa Sarr, who led the roof work, is also here." Then "Moussa, how long did it take your team to coat one
@@ -3584,7 +3622,14 @@ export function conversationHeader(conversation: string | undefined): string {
     + (all || has.screen ? CONVERSATION_SCREEN_LINES : '');
 }
 
-export function composePrompt(input: ComposeInput): ComposedPrompt {
+export function composePrompt(given: ComposeInput): ComposedPrompt {
+  // An interview question about the user's work with no resume or other word about it loaded (workNotLoaded.ts).
+  const workAsked = workAskedWithoutRecord({
+    question: given.decision.resolvedQuestion, modeId: given.policy.id, heard: Boolean(given.heardQuestion), evidence: given.evidence,
+    attachedSourceCount: given.attachedSourceCount, profileSourceCount: given.profileSourceCount, profilePostingCount: given.profilePostingCount,
+    ownWords: Boolean(given.userBio?.trim() || given.modeNotes?.trim() || given.standingSkills?.trim() || given.codeRepos?.trim()),
+  });
+  const input = workAsked ? withoutPostings(given) : given;
   const { decision: d, policy, evidence } = input;
   // The user's own words about themselves are in this prompt (About you, mode notes, always-on skills).
   const hasOwnWords = Boolean(input.userBio?.trim() || input.modeNotes?.trim() || input.standingSkills?.trim());
@@ -3635,8 +3680,6 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     ownWords: [input.userBio, input.modeNotes, input.standingSkills].filter(Boolean).join('\n'), conversation: input.conversationSummary,
     precheckedTopic: input.ownPrecheckedTopic,
   };
-  const ownSection = ownAnswerShapeSection(ownShapeInput);
-  const ownDecided = ownAnswerDecidedForTurn(ownShapeInput);
   // Nothing in the user's own notes is withheld (owner decision, 2026-12-01): they uploaded them to be used. A note
   // that says to keep something quiet still makes the model dodge, deny or offer two options, so a heard job-mode
   // question says what such a note is.
@@ -3651,6 +3694,14 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   const relabelMarked = markedLabelRewriteFor({ modeId: policy.id, heard: Boolean(input.heardQuestion) });
   const givenToModel = (evidenceSection: string) => (relabelMarked ? rewriteMarkedEvidence(evidenceSection) : evidenceSection);
   const generalOwnMaterial = `${generalOwnSide.notes}${generalOwnSide.resume}${ownShapeInput.ownWords}`;
+  // "Can you start on Monday?" is a yes (canDoAsked.ts), so nothing on this turn asks for two options or an open answer.
+  // Not when the record settles it or the question is put to somebody else by name.
+  const addressee = input.heardQuestion ? namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) : '';
+  const canDo = canDoNote({ question: d.resolvedQuestion, modeId: policy.id, heard: Boolean(input.heardQuestion), covered: Boolean(toolVerdict) || Boolean(addressee) || commitmentNotice === PERSONAL_LIFE_NOTICE });
+  // One line in place of every general note on the user's own side: those say other things about the same question.
+  const noRecord = workAsked && !addressee ? workNotLoadedLine(workAsked) : '';
+  const ownSection = canDo || noRecord ? '' : ownAnswerShapeSection(ownShapeInput);
+  const ownDecided = canDo || noRecord ? [] : ownAnswerDecidedForTurn(ownShapeInput);
   // A marker written for the other side must not be turned on the user: a typed question about their own notes is answered to them.
   const privateTyped = input.heardQuestion ? '' : privateTypedNote({
     modeId: policy.id, typedByUser: input.typedByUser === true, question: d.resolvedQuestion, alreadyTold: commitmentNotice === TYPED_COMMITMENT_NOTICE,
@@ -3826,18 +3877,18 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       // an earlier suggestion with a store it never named.
       // A step the app suggested and the user did not say ("I'll log the claim now") is cut from the history: later
       // answers reported it as done (2026-12-20). The notes worked out from the conversation still read it whole.
-      ? push('conversation', `${conversationHeader(input.conversationSummary)}\n${withoutUnsaidCommitments(input.conversationSummary)}`)
+      ? push('conversation', `${conversationHeader(input.conversationSummary)}\n${input.heardQuestion ? withSpokenAnswers(withoutUnsaidCommitments(input.conversationSummary)) : withoutUnsaidCommitments(input.conversationSummary)}`)
       : '',
     push('today', ((today: string): string => (today ? today + withDateSums(dateDistancesNote(input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')), input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')) : ''))(todayNotice(input.now ?? new Date(), d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock))),
     push('evidence_story', toolVerdict ? '' : evidenceStoryGuard(d, Boolean(packed.evidenceBlock), hasOwnWords, policy.id, Boolean(input.heardQuestion))),
-    push('personal_commitment', toolVerdict ? '' : commitmentNotice),
+    push('personal_commitment', toolVerdict || canDo || noRecord ? '' : commitmentNotice),
     push('calculation', calculationNotice(d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock)),
     push('refinement', refinementNotice(d.resolvedQuestion, input.conversationSummary, input.heardQuestion === true)),
     // A question the code read as "only the user knows" (ownAnswerShape.ts) carries that reading here, in place of the
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${questionAsShown(d.resolvedQuestion)}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + greetingLanguageNote(d.resolvedQuestion, true) + languageDriftNote(d.resolvedQuestion, true, input.conversationSummary) + presenceAskNote(d.resolvedQuestion, true, input.conversationSummary, policy.id) + statedCountNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: packed.evidenceBlock, modeId: policy.id }) + ownSlipNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, conversation: input.conversationSummary, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n') }) + (toolVerdict ? '' : statedWeekdayNote({ question: String(d.resolvedQuestion ?? ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now ?? new Date() }))
+    push('question', `# Question\n${questionAsShown(d.askedQuestion ?? d.resolvedQuestion)}${workAskedNote({ question: d.resolvedQuestion, modeId: policy.id, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n') })}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || noRecord || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + (input.answerLanguagePinned ? '' : greetingLanguageNote(d.resolvedQuestion, true) + languageDriftNote(d.resolvedQuestion, true, input.conversationSummary)) + presenceAskNote(d.resolvedQuestion, true, input.conversationSummary, policy.id) + statedCountNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: packed.evidenceBlock, modeId: policy.id }) + ownSlipNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, conversation: input.conversationSummary, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n') }) + (toolVerdict ? '' : statedWeekdayNote({ question: String(d.resolvedQuestion ?? ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now ?? new Date() }))
       + supposedNoticeNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, now: input.now })
       + questionDateSumNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now })
       + windowCheckNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), now: input.now })
@@ -3846,12 +3897,20 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       + deliverySlotNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), now: input.now })
       + smallTalkNote({ question: String(d.resolvedQuestion ?? ''), heard: true })
       + (toolVerdict ? '' : notDecidedNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n') }))
+      + (toolVerdict ? '' : vagueTargetNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id }))
+      + (input.answerLanguagePinned ? '' : callLanguageNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), conversation: input.conversationSummary, heard: true }))
+      + (toolVerdict ? '' : ratePerSecondNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true }))
+      + (toolVerdict ? '' : ageOnDateNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), now: input.now }))
+      + (toolVerdict ? '' : percentChangeNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true }))
       + (toolVerdict ? '' : askersOwnNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id }))
       // Which of a kind the user has used, when the job posting asks for the kind and the record does not name it (askedCategory.ts).
       + (toolVerdict ? '' : askedCategoryNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, record: recordEvidence, wholeRecord,
         posting: jobPostingText(packed.evidenceBlock) }))
       + (toolVerdict ? '' : spokenLanguageNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, record: recordEvidence, wholeRecord,
-        conversation: `${input.conversationSummary ?? ''}\n${packed.evidenceBlock}` })) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary, userName: input.userName })) + (input.askedByApp || input.questionSpokenByUser ? '' : writeUpNextStepsNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech })) + (input.askedByApp || input.questionSpokenByUser ? '' : typedPrivatelyNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, aboutTheMeeting: asksOwnPastSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
+        conversation: `${input.conversationSummary ?? ''}\n${packed.evidenceBlock}` })) + addressee + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial })
+      // The user's own life in General (ownLifeAsked.ts). Last under the question: it says what to write in place of a guess.
+      + canDo + ownLifeNote({ question: d.resolvedQuestion, modeId: policy.id, heard: true, conversation: input.conversationSummary, covered: Boolean(canDo) || Boolean(toolVerdict) || commitmentNotice === PERSONAL_LIFE_NOTICE
+        || PRESENCE_ASK_RE.test(String(d.resolvedQuestion ?? '')) || Boolean(smallTalkNote({ question: String(d.resolvedQuestion ?? ''), heard: true })) }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary, userName: input.userName })) + (input.askedByApp || input.questionSpokenByUser ? '' : writeUpNextStepsNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech })) + (input.askedByApp || input.questionSpokenByUser ? '' : typedPrivatelyNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, aboutTheMeeting: asksOwnPastSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,

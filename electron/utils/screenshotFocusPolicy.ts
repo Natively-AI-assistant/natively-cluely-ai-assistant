@@ -1,21 +1,17 @@
 /**
- * Whether a screenshot capture should restore focus to Natively afterwards.
+ * Whether Natively's windows take the focus when they come back after a screenshot.
  *
- * Issue #853 (Windows): the rebound Selective Screenshot shortcut
- * (`Ctrl+Shift+H`) is a global hotkey, so the user is normally in another app
- * (a browser / proctoring page) when they invoke it. The IPC handler used to
- * call `takeSelectiveScreenshot()` with its default `restoreFocus = true`,
- * which made `restoreWindowsAfterScreenshot` call `switchToOverlay(false)` —
- * `overlayWindow.show()` + `focus()` on Windows. That emitted a `blur` event
- * on the foreground page right after the selection finished, which a
- * browser-based proctoring app treats as a tab switch / screenshot attempt.
+ * Issue #853 (Windows): Selective Screenshot (`Ctrl+Shift+H`) and the other
+ * screenshot shortcuts are global, so the user is normally in another app when
+ * they press one. The IPC handlers used AppState's default `restoreFocus = true`,
+ * and `restoreWindowsAfterScreenshot` then called `show()` + `focus()` on the
+ * window it had hidden. That can take the focus from the app in front: always for
+ * the launcher, and for the overlay when it is focusable (windowsFocusPolicy
+ * leaves it so without the keyboard hook).
  *
- * Only restore focus when a Natively window actually held focus when the
- * capture was requested (an in-app button or focused-window shortcut). A
- * background global-hotkey capture restores every window inactive, matching
- * the macOS `restoreWithoutFocus` guarantee. The `darwin` branch mirrors that
- * guarantee here as well so the decision is explicit and testable on both
- * platforms.
+ * So the focus goes back to Natively only if a Natively window had it when the
+ * capture was asked for. macOS never activates on a restore
+ * (`restoreWithoutFocus`); the `darwin` branch says the same here.
  */
 export function shouldRestoreScreenshotFocus(
   platform: NodeJS.Platform,

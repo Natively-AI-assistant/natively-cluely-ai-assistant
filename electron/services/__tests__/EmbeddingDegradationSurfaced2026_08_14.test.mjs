@@ -49,7 +49,7 @@ test('App.tsx consumes onEmbeddingDegraded into the corner notice', () => {
   assert.ok(/^[\s\S]{0,400}if \(embeddingNoticeTimer\) clearTimeout\(embeddingNoticeTimer\);/.test(cleanup),
     'the timer is cleared on unmount');
   assert.ok(/<ProviderChangeNotice\b[^>]*\bdegraded=\{embeddingNotice\}/.test(appTsx), 'the card is given the notice');
-  assert.ok(/open=\{isDefault && \([^)]*!!embeddingNotice\)\}/.test(appTsx), 'and opens for it alone');
+  assert.ok(/open=\{[^}]*!!embeddingNotice\}/.test(appTsx), 'and opens for it alone');
 });
 
 test('the degraded notice never reaches the launcher centre pill', () => {

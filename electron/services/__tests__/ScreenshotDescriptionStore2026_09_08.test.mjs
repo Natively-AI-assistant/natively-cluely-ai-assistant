@@ -20,6 +20,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 // Must be set before DatabaseManager is first required — it resolves its path
 // once, in the constructor.
 process.env.NATIVELY_TEST_USERDATA ??= fs.mkdtempSync(path.join(os.tmpdir(), 'screenshot-store-'));
+// The store asks the settings whether anything may be kept, and settings that cannot be read mean no.
+globalThis.__nativelySettingsManagerV1__ = { get: () => undefined };
 
 const { DatabaseManager } = require(path.join(root, 'dist-electron/electron/db/DatabaseManager.js'));
 const store = require(path.join(root, 'dist-electron/electron/services/screen/ScreenshotDescriptionStore.js'));

@@ -176,9 +176,10 @@ describe('source: modelPreloader recent-failures + workerPath validation', () =>
     // The existsSync check must gate the new Worker call. Walk the body and
     // confirm fs.existsSync appears BEFORE new Worker.
     const existsIdx = preloadBody.search(/fs\.existsSync\(\s*workerPath\s*\)/);
-    const newWorkerIdx = preloadBody.search(/new\s+Worker\(\s*workerPath\s*\)/);
+    // 2026-12-22: the worker starts through spawnModelWorker (utils/modelWorkerHost.ts).
+    const newWorkerIdx = preloadBody.search(/(new\s+Worker|spawnModelWorker)\(\s*workerPath\b/);
     assert.ok(existsIdx >= 0, 'fs.existsSync(workerPath) must be present');
-    assert.ok(newWorkerIdx >= 0, 'new Worker(workerPath) must be present');
+    assert.ok(newWorkerIdx >= 0, 'the worker spawn (spawnModelWorker(workerPath, ...)) must be present');
     assert.ok(
       existsIdx < newWorkerIdx,
       'fs.existsSync check must run BEFORE new Worker() (so a missing path doesn\'t throw)',

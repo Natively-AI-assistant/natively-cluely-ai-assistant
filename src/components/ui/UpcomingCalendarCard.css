@@ -600,3 +600,33 @@
   .cal-banner > .glass-cta__edge, .cal-banner::after, .cal-banner::before { transition: none !important; }
   .cal-tile-arc { transition: none !important; }
 }
+
+/* ─── The launcher's Christmas theme (until 6 January 2027) ──────────────────
+   The same card in crimson with champagne times (components/xmas/xmas.css has
+   the ornaments). Every violet and cyan above that a linked, empty, loading or
+   sample card shows is answered here; the faces keep their own colours. The
+   last 15 minutes stay a step brighter than an ordinary time. */
+.cal-xmas .cal-banner,
+.cal-xmas .cal-classic {
+  --cal-accent: #ecd3a2;
+  --cal-lead: #f7e6c8;
+  --cal-soon: #ffd84d;
+  --cal-card: radial-gradient(60% 150% at 50% 130%, rgba(214, 64, 72, 0.42), rgba(214, 64, 72, 0) 80%), linear-gradient(180deg, #5a0d18 0%, #3f0710 55%, #2c040a 100%);
+  --cal-ring: #3f0710;
+  --cal-rim: inset 0 1px 0 rgba(255, 196, 170, 0.42), inset 1px 0 0 rgba(255, 196, 170, 0.12), inset -1px 0 0 rgba(255, 196, 170, 0.12);
+  --cal-shadow: 0 10px 24px -12px rgba(38, 2, 8, 0.85);
+}
+.cal-xmas .t-stagger-line--2 { color: rgba(255, 255, 255, 0.84); }
+.cal-xmas .cal-banner {
+  --cta-edge-hi: rgba(255, 196, 170, 0.42);
+  --cta-edge-mid: rgba(255, 196, 170, 0.12);
+}
+.cal-xmas .cal-banner::after { box-shadow: 0 14px 26px -10px rgba(34, 2, 7, 0.9); }
+.cal-xmas .cal-stack .t-stack-banner[data-depth="1"] .cal-banner { --cal-peek: #6d1420; }
+.cal-xmas .cal-stack .t-stack-banner[data-depth="2"] .cal-banner { --cal-peek: #841d2a; }
+.cal-xmas .cal-classic-peek--mid { background: #6d1420; }
+.cal-xmas .cal-classic-peek--back { background: #841d2a; }
+.cal-xmas .cal-classic-more { color: rgba(255, 226, 214, 0.75); }
+.cal-xmas .cal-tile-weekday { color: #ecd3a2; }
+.cal-xmas .cal-tile-arc { stroke: #ecd3a2; }
+.cal-xmas .cal-tile.is-soon .cal-tile-arc { stroke: #ffd84d; }

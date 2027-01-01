@@ -12,6 +12,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { removeTreeWithLinks } from '../../../../electron/services/__tests__/isolatedDistTree.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -32,7 +33,7 @@ before(async () => {
   fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules'), 'junction');
   h = require(file);
 });
-after(() => fs.rmSync(dir, { recursive: true, force: true }));
+after(() => removeTreeWithLinks(dir, ['node_modules']));
 
 /** A button stand-in. `honoursOption` false: the engine ignores focusVisible. */
 function button({ honoursOption }) {

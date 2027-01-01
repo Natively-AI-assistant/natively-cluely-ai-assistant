@@ -106,7 +106,14 @@ function verifyAll(repoRoot = process.cwd(), opts = {}) {
   if (platform !== 'darwin' && platform !== 'win32') {
     return { ok: true, skipped: true, mismatches: [] };
   }
-  const expected = detectHardwareArch();
+  // What has to load these binaries is this process (2026-12-22). A packaged
+  // Intel build on an Apple Silicon Mac runs under Rosetta as an x64 process
+  // and loads its x64 binaries fine; held against the Mac's chip, that build
+  // was refused at every launch (42 installs in 21 days, 9 never came back).
+  // In development the Mac's chip stays the rule: binaries built under
+  // Rosetta there are the mistake this check exists for.
+  const hardware = detectHardwareArch();
+  const expected = opts.packaged ? (opts.processArch || process.arch) : hardware;
   const mismatches = [];
   for (const rel of TARGETS) {
     const abs = resolveTargetPath(rel, { repoRoot, resourcesPath: opts.resourcesPath });
@@ -129,7 +136,10 @@ function verifyAll(repoRoot = process.cwd(), opts = {}) {
   }
   return {
     ok: mismatches.length === 0,
-    hardware: expected,
+    hardware,
+    // A packaged Intel build running translated on Apple Silicon: it works,
+    // and main.ts offers the Apple Silicon build (utils/appleSiliconNotice.ts).
+    translated: platform === 'darwin' && !!opts.packaged && hardware === 'arm64' && expected === 'x64',
     mismatches,
     fix: buildFixCommand({ packaged: opts.packaged, platform }),
     packaged: !!opts.packaged,

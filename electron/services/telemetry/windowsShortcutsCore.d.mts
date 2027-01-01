@@ -4,7 +4,9 @@ export const RENDERER_GONE_REASONS: readonly string[];
 
 export function rendererWindowName(url: unknown): string;
 export function isCrashReason(reason: unknown): boolean;
-export function rendererGoneProps(window: string, details: unknown): Record<string, unknown>;
+/** How far a page had come when its process ended. */
+export interface PageLife { lived_sec?: number; loaded?: boolean; run_sec?: number }
+export function rendererGoneProps(window: string, details: unknown, life?: PageLife): Record<string, unknown>;
 export function offEveryDisplay(bounds: unknown, displays: unknown, min?: number): boolean;
 
 export interface DisplaySnapshot { count: number; primaryScale: number }
@@ -16,7 +18,7 @@ export interface WindowSignals {
   unresponsive(window: string): void;
   responsive(window: string): void;
   rendererReset(window: string): void;
-  rendererGone(window: string, details: unknown): void;
+  rendererGone(window: string, details: unknown, life?: PageLife): void;
   primeDisplays(): void;
   displaysChanged(): void;
   overlayPlacement(offscreen: boolean): void;

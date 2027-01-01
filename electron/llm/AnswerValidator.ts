@@ -25,14 +25,19 @@ const CODING_SECTIONS = [...CANONICAL_CODING_SECTIONS];
 
 const REQUIRED_MARKDOWN_HEADINGS = CODING_SECTIONS.map(section => `## ${section}`);
 
+// Blanks within the header's own line, and each optional part takes the blanks
+// after it. As `\s*#{0,3}\s*(?:\*\*)?\s*…` they crossed line ends and a run of
+// empty lines was retried in every combination: 250 empty lines in an answer (a
+// small local model that loops) took 0.6 s of the main thread, 500 took 8 s.
+const B = '[^\\S\\r\\n]*';
 const sectionHeader = (label: string): RegExp =>
-  new RegExp(`^\\s*#{0,3}\\s*(?:\\*\\*)?\\s*(?:${label})\\s*(?:\\*\\*)?\\s*(?::|[-–—])?\\s*$`, 'im');
+  new RegExp(`^${B}(?:#{1,3}${B})?(?:\\*\\*${B})?(?:${label})${B}(?:\\*\\*${B})?(?:[:\\-–—]${B})?$`, 'im');
 
 // The SAME label alternations as `sectionHeader`, but requiring a real markdown
 // heading (`#`..`###`) and refusing the bold form. Kept beside the aliases so
 // the two cannot drift apart.
 const markdownSectionHeader = (label: string): RegExp =>
-  new RegExp(`^\\s*#{1,3}\\s+(?:${label})\\s*(?::|[-–—])?\\s*$`, 'im');
+  new RegExp(`^${B}#{1,3}\\s+(?:${label})${B}(?:[:\\-–—]${B})?$`, 'im');
 
 const SECTION_LABELS: Record<string, string> = {
   Approach: 'Approach',

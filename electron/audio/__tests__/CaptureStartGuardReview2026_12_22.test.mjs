@@ -41,7 +41,9 @@ test('1: the forced route is the strict one, and the native start never retries 
   assert.equal(effectiveSystemAudioDevice('win32', null, true), null, 'Windows is never forced');
   const lib = read('native-module/src/lib.rs');
   assert.match(lib, /fn is_strict_device\(device_id: Option<&str>\) -> bool \{\s*device_id == Some\("sck-strict"\)/);
-  assert.match(lib, /let retried = if retry_default \{ open\(None\) \} else \{ Err\(e\) \};/);
+  // The retry needs retry_default (false for the strict device); since the
+  // bounded stop (2026-12-22) it also skips a run that was stopped meanwhile.
+  assert.match(lib, /let retried = if retry_default(?: && !stop_signal\.load\(Ordering::SeqCst\))? \{ open\(None\) \} else \{ Err\(e\) \};/);
   const macos = read('native-module/src/speaker/macos.rs');
   assert.match(macos, /pub const SCK_STRICT_DEVICE_ID: &str = "sck-strict";/);
   assert.match(macos, /let force_sck = strict_sck \|\| device_id\.as_deref\(\) == Some\("sck"\);/);
@@ -172,7 +174,7 @@ test('7: a stop holds the breadcrumb until the native stop returned, and never c
   for (const [file, label] of [['electron/audio/SystemAudioCapture.ts', 'system'], ['electron/audio/MicrophoneCapture.ts', 'mic']]) {
     const src = read(file);
     const stop = src.slice(src.indexOf('public stop(): Promise<void>'));
-    const nativeStop = stop.indexOf('monitor?.stop();');
+    const nativeStop = stop.indexOf(label === 'system' ? 'await stopNative(monitor);' : 'await closeNative(monitor);');
     assert.ok(stop.indexOf('this.startWatch.holdForStop();') < nativeStop, `${label}: held before the native stop`);
     assert.ok(stop.indexOf("this.startWatch.settle('stopped', startToken)") > nativeStop, `${label}: settled after it`);
   }

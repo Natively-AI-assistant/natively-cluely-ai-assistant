@@ -147,8 +147,8 @@ describe('a press knows its own answer, with the real engine', () => {
     const second = live.startPhonePress();
     const summary = await second.run(() => engine.runRecap());
     release();
-    // runRecap returns what it had when overtaken; the handler would copy it.
-    assert.equal(await firstRun, 'Old ');
+    // Overtaken: no answer, as for every other button, so the handler has nothing to copy.
+    assert.equal(await firstRun, null);
     assert.equal(summary, 'New recap.');
     const ids = [...new Set(tokens.map((t) => t.id))];
     assert.equal(ids.length, 2, 'the second press never wrote into the first card');

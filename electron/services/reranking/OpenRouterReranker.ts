@@ -216,7 +216,9 @@ export class OpenRouterReranker implements RerankSeamPort {
       };
       this.lastStats = stats;
       this.options.onStats?.(stats);
-      throw new OpenRouterRerankError(kind, describeFailure(kind, model), httpStatus);
+      // This class speaks to every hosted reranker; the sentence names the one that was asked.
+      const asked = { jina: 'Jina', voyage: 'Voyage', natively: 'Natively', custom: 'Your server' }[this.options.providerId ?? ''];
+      throw new OpenRouterRerankError(kind, asked ? describeFailure(kind, model).replaceAll('OpenRouter', asked) : describeFailure(kind, model), httpStatus);
     };
 
     const isAnonymousAllowed = this.options.allowAnonymousApiKey || this.options.providerId === 'custom';

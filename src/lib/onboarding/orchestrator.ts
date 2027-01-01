@@ -70,7 +70,9 @@ export type ToasterId =
   | 'found_us'
   | 'auto_answer_paid'
   | 'auto_answer_free'
-  | 'server_notice';
+  | 'server_notice'
+  | 'xmas_sale'
+  | 'newyear_sale';
 
 export interface OrchestratorState {
   version: string;
@@ -130,6 +132,10 @@ export interface UserState {
   nativelyQuotaPct: number;
   /** When the current Natively quota cycle ends (ms): Max/Ultra "acted" retires until then. */
   nativelyQuotaResetsAt: number | null;
+  /** How the Natively key in use is paid for; 'none' once refused, null when not known (cardInputs.mjs). */
+  apiBilling: 'monthly' | 'yearly' | 'pack' | 'none' | null;
+  /** The plan of the Natively key in use, by the key's own answer; null when not known. */
+  apiPlan: string | null;
   /** The last checkout this install opened (main remembers it); null when none. For the purchase survey card. */
   lastCheckout: LastCheckout | null;
   /** The Auto Answer offer card waiting to show (main: auto-answer:offer); null when none. */
@@ -148,6 +154,8 @@ export interface UserState {
    * unlock Pro, so the plans card is not offered there.
    */
   premiumInBuild: boolean;
+  /** The holiday sale's checkout codes are in this build (src/premium/index.tsx): without them its card could not keep its price. */
+  holidaySaleAvailable: boolean;
   /** A free trial was ever claimed on this device (one per device). */
   trialClaimed: boolean;
   /** The main-process card ledger (cards:get); null until it has loaded. */
@@ -285,11 +293,14 @@ export const DEFAULT_USER_STATE: UserState = {
   hasJD: false,
   nativelyQuotaPct: 0,
   nativelyQuotaResetsAt: null,
+  apiBilling: null,
+  apiPlan: null,
   lastCheckout: null,
   autoAnswerOffer: null,
   serverNotice: null,
   adsAvailable: false,
   premiumInBuild: true,
+  holidaySaleAvailable: false,
   trialClaimed: false,
   cardLedger: null,
   trialEndedOpen: false,
@@ -584,6 +595,7 @@ export class OnboardingOrchestrator {
     for (const id of this.state.queue) {
       const config = this.stageConfigs.find(c => c.id === id);
       if (!config || this.state.skipped.has(id) || this.isDismissedThisLaunch(id)) continue;
+      if (this.externalCardId !== null && !this.saysWhyNoMeeting(id)) continue;
 
       // A hard skip is progress that evaluateAndDispatch can make immediately.
       if (config.skipWhen?.(ctx.userState)) {
@@ -616,7 +628,7 @@ export class OnboardingOrchestrator {
         if (wait === null) continue; // not this launch, or waiting for the ledger (an event re-arms)
         delay = Math.max(delay, wait);
       }
-      if (!config.isGateOnly) delay = Math.max(delay, this.spacingRemainingMs());
+      if (!config.isGateOnly && !this.saysWhyNoMeeting(id)) delay = Math.max(delay, this.spacingRemainingMs());
       if (triggers.requiresHomepageDuration != null) {
         delay = Math.max(delay, triggers.requiresHomepageDuration - ctx.homepageMountedFor);
       }
@@ -636,9 +648,22 @@ export class OnboardingOrchestrator {
       this.state.homepageCurrentlyMounted &&
       !this.state.meetingActive &&
       this.state.activeToasterId === null &&
-      this.externalCardId === null &&
+      (this.externalCardId === null || this.saysWhyNoMeeting('permissions')) &&
       !this.userState.trialEndedOpen
     );
+  }
+
+  /**
+   * The user pressed Start and the microphone is refused: the permissions card is
+   * all that says so. The first-run guide ("Start your first meeting") held the
+   * slot, and the gap after the last card held it for a minute, while they pressed
+   * Start again and again and nothing happened (2026-12-25).
+   */
+  private saysWhyNoMeeting(id: ToasterId): boolean {
+    return id === 'permissions'
+      && this.userState.permissionsRecoveryRequested && this.userState.permissionsNeedAttention
+      && (this.externalCardId === null || this.externalCardId === 'first_run_guide')
+      && !this.isDismissedThisLaunch(id);
   }
 
   private evaluateAndDispatch(): void {
@@ -667,7 +692,7 @@ export class OnboardingOrchestrator {
       progressMade = false;
       for (const id of this.state.queue) {
         const config = this.stageConfigs.find(c => c.id === id);
-        if (!config) continue;
+        if (!config || (this.externalCardId !== null && !this.saysWhyNoMeeting(id))) continue;
 
         // Auto-skip: if skipWhen returns true, mark the stage as skipped so
         // downstream requiresStages are unblocked.
@@ -738,7 +763,7 @@ export class OnboardingOrchestrator {
     // 7. One full-window card per launch, spacing after the previous card,
     // and the card ledger.
     if (!this.launchSlotOpen(config, ctx)) return false;
-    if (!config.isGateOnly && this.spacingRemainingMs() > 0) return false;
+    if (!config.isGateOnly && !this.saysWhyNoMeeting(config.id) && this.spacingRemainingMs() > 0) return false;
     if (config.card) {
       const wait = this.cardWaitMs(config.card, ctx);
       if (wait === null || wait > 0) return false;

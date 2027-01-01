@@ -1,3 +1,5 @@
+import { noteEvent } from '../../diagnostics/eventTrail';
+import { thisComputer } from '../../diagnostics/computer';
 import fs from 'fs';
 import path from 'path';
 import eventCatalogue from './eventCatalogue.json';
@@ -14,6 +16,11 @@ export type TelemetryEventName =
   | 'update_error'
   | 'main_error'
   | 'renderer_error'
+  // A native crash's summary, read from its dump; a main-process freeze; a helper
+  // process that crashed (electron/diagnostics/).
+  | 'native_crash'
+  | 'main_freeze'
+  | 'child_gone'
   | 'resource_summary'
   | 'memory_high'
   | 'diagnostics_dropped'
@@ -139,7 +146,17 @@ export type TelemetryEventName =
   | 'quota_exhausted'
   | 'update_check'
   | 'update_downloaded'
-  | 'app_updated';
+  | 'app_updated'
+  // How the app is set up, the local models it loads, and a run that ended badly
+  // (telemetry/setupSnapshot.ts, telemetry/previousRun.ts)
+  | 'device_info'
+  | 'app_settings'
+  | 'meeting_settings'
+  | 'ai_setup'
+  | 'speech_setup'
+  | 'search_setup'
+  | 'local_model'
+  | 'previous_run';
 
 export type TelemetrySinkName = 'local-jsonl' | 'posthog' | 'axiom' | 'sentry' | 'natively';
 
@@ -220,6 +237,8 @@ export interface TelemetryRecord {
 }
 
 const DEFAULT_FILE_NAME = 'telemetry.jsonl';
+/** A local log of this size becomes telemetry.jsonl.1, the only older copy: natively_debug.log's limit (main.ts). */
+const LOCAL_MAX_BYTES = 10 * 1024 * 1024;
 /** crypto.randomUUID's shape: the only meeting id the server keeps. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The one free-text property an event may carry, scrubbed (see sanitizeObject). */
@@ -424,9 +443,12 @@ export class TelemetryService {
 
       // Hold the event to its catalogue entry: only listed fields of the
       // listed type survive; an unknown name is sent with the sanitized fields
-      // and marked uncatalogued (catalogueCore.mjs).
-      const routed = routeByCatalogue({ name: String(input.name), properties: callerProps }, this.catalogue);
+      // and marked uncatalogued (catalogueCore.mjs). A report whose entry asks
+      // for the computer gets it here.
+      const routed = routeByCatalogue({ name: String(input.name), properties: callerProps }, this.catalogue, thisComputer());
       if (!routed.known) this.warnUncatalogued(String(input.name));
+
+      if (routed.known) noteEvent(routed.event.name);
 
       const record: TelemetryRecord = {
         name: String(input.name),
@@ -585,6 +607,9 @@ export class TelemetryService {
   private appendLocal(record: TelemetryRecord): void {
     try {
       fs.mkdirSync(path.dirname(this.logFilePath), { recursive: true });
+      try {
+        if (fs.statSync(this.logFilePath).size >= LOCAL_MAX_BYTES) fs.renameSync(this.logFilePath, `${this.logFilePath}.1`);
+      } catch { /* no log yet, or another program holds it: the next event tries again */ }
       fs.appendFileSync(this.logFilePath, `${JSON.stringify(record)}\n`, 'utf8');
     } catch (error) {
       // Telemetry must never break app behavior.

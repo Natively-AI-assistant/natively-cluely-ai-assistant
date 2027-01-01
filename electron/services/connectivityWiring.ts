@@ -16,6 +16,7 @@ import { dropSystemCertificates, restoreSystemCertificates, getSystemCertificate
 import { funnelTelemetry } from './FunnelTelemetry';
 import { connectivityState } from './connectivityState';
 import { wrapFetchForApiFailures } from './apiFailureHook';
+import { keepApiConnection, OWN_KEY_ORIGINS } from './keptApiConnection';
 import { describeProbeError } from '../rag/providers/probeError';
 
 function broadcast(channel: string, payload: unknown): void {
@@ -82,13 +83,32 @@ export function reportApiFailure(reason: FailureReason, description: string | un
   try { void getAppConnectivityWatcher().onFailure(reason, description).catch(() => { /* best effort */ }); } catch { /* best effort */ }
 }
 
-/** Start the connection check for any failed fetch to the Natively API. Call once, after .env is loaded. */
+/**
+ * Natively answered a call: what a check found before is over. One failed call
+ * while the Wi-Fi came up left "This computer does not seem to be online" in
+ * Settings for the rest of the run (2026-12-25).
+ */
+export function connectionWorks(): void {
+  const state = connectivityState();
+  const notice = state.lastNotice;
+  if (!notice) return;
+  state.lastNotice = undefined;
+  if (!notice.healed && notice.verdict !== 'reachable') broadcast('connect-diagnosis', { verdict: 'reachable', message: '', healed: false });
+}
+
+/**
+ * Start the connection check for any failed fetch to the Natively API, and keep
+ * its connection, and those to the providers of the user's own keys, open between
+ * two questions. Call once, after .env is loaded.
+ */
 export function installApiFailureHook(): void {
   try {
     if (typeof globalThis.fetch !== 'function') return;
-    globalThis.fetch = wrapFetchForApiFailures(globalThis.fetch, {
-      apiOrigin: new URL(nativelyApiBase()).origin,
+    const apiOrigin = new URL(nativelyApiBase()).origin;
+    globalThis.fetch = wrapFetchForApiFailures(keepApiConnection(globalThis.fetch, { apiOrigin, ownKeyOrigins: OWN_KEY_ORIGINS }), {
+      apiOrigin,
       onFailure: reportApiFailure,
+      onAnswer: connectionWorks,
       describe: describeProbeError,
     });
   } catch { /* the app works without it */ }

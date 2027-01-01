@@ -35,7 +35,8 @@ const SELECTION_BG = 'rgba(92, 207, 230, 0.25)';
 
 const baseTokenStyle = {
   color: WHITE,
-  fontSize: '13px',
+  // Scaled by the overlay's Text size; 13px where nothing sets --ov-text (notes).
+  fontSize: 'calc(13px * var(--ov-text, 1))',
   textShadow: 'none',
   fontFamily:
     'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Andale Mono", "Ubuntu Mono", "Courier New", monospace',

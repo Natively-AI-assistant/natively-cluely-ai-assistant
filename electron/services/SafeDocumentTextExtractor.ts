@@ -13,6 +13,8 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { decodeText } from './textEncoding';
+import { readInThread, isThreadUnavailable, type DocumentText, type DocumentTextRequest } from './documentTextReader';
 
 /** The complete shared document-format contract for Modes + Profile uploads. */
 export const SAFE_DOCUMENT_EXTENSIONS = new Set([
@@ -104,9 +106,8 @@ export const SAFE_DOCUMENT_MAX_BYTES = 50 * 1024 * 1024;
 // parsing simply for being long, indistinguishable from a genuinely hung
 // parse. pdf-parse/mammoth parse the whole document in one pass (no
 // incremental/streaming option) — bigger files really do take longer.
-// Parsing already runs non-blocking in the background (see
-// ModeReferenceFileIngestion.ts's onIndexStatus callback), so there's no
-// UX cost to waiting longer for a large legitimate file.
+// It runs in a thread of its own (documentTextReader.ts), so waiting longer
+// for a large legitimate file costs the user nothing.
 const MIN_PARSE_TIMEOUT_MS = 30_000;
 const MAX_PARSE_TIMEOUT_MS = 5 * 60_000;
 const PARSE_TIMEOUT_MS_PER_MB = 2_000;
@@ -191,9 +192,9 @@ const pinPdfjsWorkerSrcOnce = async (): Promise<void> => {
 /**
  * Decode a plain-text extension's bytes to a Unicode string. BOM is
  * stripped. UTF-16 BE is detected and byte-swapped; UTF-16 LE is detected
- * via BOM; UTF-8 with BOM is stripped; everything else is decoded as
- * UTF-8. A run of NUL bytes in the first 2 KiB throws — the file is
- * almost certainly binary and was mislabeled.
+ * via BOM; UTF-8 with BOM is stripped; everything else is UTF-8 or an old
+ * code page (textEncoding.ts). A run of NUL bytes in the first 2 KiB
+ * throws — the file is almost certainly binary and was mislabeled.
  */
 const parseTextFile = (buffer: Buffer, fileName: string, ext: string): string => {
   if (buffer.length === 0) throw new Error(`${fileName} is empty`);
@@ -214,7 +215,17 @@ const parseTextFile = (buffer: Buffer, fileName: string, ext: string): string =>
   if (buffer.subarray(0, Math.min(2048, buffer.length)).includes(0)) {
     throw new Error(`${fileName} looks binary despite ${ext}`);
   }
-  return buffer.toString('utf8');
+  return decodeText(buffer, systemLanguages());
+};
+
+/** The likeliest origin of a file that is not Unicode: a computer set like this one. */
+const systemLanguages = (): string[] => {
+  try {
+    const { app } = require('electron') as typeof import('electron');
+    return [app.getSystemLocale(), ...app.getPreferredSystemLanguages()];
+  } catch {
+    return [Intl.DateTimeFormat().resolvedOptions().locale];
+  }
 };
 
 export interface SafeDocumentTextExtractResult {
@@ -228,30 +239,13 @@ export interface SafeDocumentTextExtractResult {
 }
 
 /**
- * Extract text from a user-selected regular file. Callers MUST authorize the
- * path (and the file's provenance as a "user selected it" event) before
- * calling this function. This module enforces file safety only — extension,
- * size, BOM, binary-mislabel, symlink. PDF/DOCX/text parsing goes through
- * the same code path the Modes upload already trusted (extracted from
- * ModeReferenceFileIngestion).
+ * Reads a PDF or Word file on the CALLING thread, which gets no turn until it is
+ * done. documentTextThread.ts calls it; the main process only does so when that
+ * thread could not be started.
  */
-export const extractSafeDocumentText = async (
-  inputFilePath: string,
-): Promise<SafeDocumentTextExtractResult> => {
-  const filePath = path.resolve(inputFilePath);
-  const fileName = path.basename(filePath);
-  const extension = path.extname(fileName).toLowerCase();
-  if (!SAFE_DOCUMENT_EXTENSIONS.has(extension)) {
-    throw new Error(`unsupported file type ${extension || 'none'}`);
-  }
-
-  const stats = await fs.promises.lstat(filePath);
-  if (!stats.isFile()) throw new Error('selected path is not a regular file');
-  if (stats.size > SAFE_DOCUMENT_MAX_BYTES) throw new Error('file exceeds 50 MB limit');
-
-  const binary = await fs.promises.readFile(filePath);
-  const binarySha256 = crypto.createHash('sha256').update(binary).digest('hex');
-  const parseTimeoutMs = computeParseTimeoutMs(stats.size);
+export const parseDocumentHere = async (
+  { filePath, extension, binary, timeoutMs: parseTimeoutMs }: DocumentTextRequest,
+): Promise<DocumentText> => {
   let content = '';
   let pageCount: number | undefined;
   let extractedPageCount: number | undefined;
@@ -305,6 +299,54 @@ export const extractSafeDocumentText = async (
       parseTimeoutMs,
     );
     content = String(data?.value || '');
+  }
+  return { content, pageCount, extractedPageCount };
+};
+
+const readDocument = async (request: DocumentTextRequest, inThread: typeof readInThread): Promise<DocumentText> => {
+  try {
+    return await inThread(request);
+  } catch (error: any) {
+    if (!isThreadUnavailable(error)) throw error;
+    console.warn('[SafeDocumentTextExtractor] reading on the main thread, the reader did not start:', error.message);
+    return parseDocumentHere(request);
+  }
+};
+
+/**
+ * Extract text from a user-selected regular file. Callers MUST authorize the
+ * path (and the file's provenance as a "user selected it" event) before
+ * calling this function. This module enforces file safety only — extension,
+ * size, BOM, binary-mislabel, symlink. PDF/DOCX/text parsing goes through
+ * the same code path the Modes upload already trusted (extracted from
+ * ModeReferenceFileIngestion).
+ */
+export const extractSafeDocumentText = async (
+  inputFilePath: string,
+  inThread: typeof readInThread = readInThread,  // tests stand in for it
+): Promise<SafeDocumentTextExtractResult> => {
+  const filePath = path.resolve(inputFilePath);
+  const fileName = path.basename(filePath);
+  const extension = path.extname(fileName).toLowerCase();
+  if (!SAFE_DOCUMENT_EXTENSIONS.has(extension)) {
+    throw new Error(`unsupported file type ${extension || 'none'}`);
+  }
+
+  const stats = await fs.promises.lstat(filePath);
+  if (!stats.isFile()) throw new Error('selected path is not a regular file');
+  if (stats.size > SAFE_DOCUMENT_MAX_BYTES) throw new Error('file exceeds 50 MB limit');
+
+  const binary = await fs.promises.readFile(filePath);
+  const binarySha256 = crypto.createHash('sha256').update(binary).digest('hex');
+  const parseTimeoutMs = computeParseTimeoutMs(stats.size);
+  let content = '';
+  let pageCount: number | undefined;
+  let extractedPageCount: number | undefined;
+
+  if (extension === '.pdf' || extension === '.docx') {
+    ({ content, pageCount, extractedPageCount } = await readDocument({
+      filePath, extension, binary, timeoutMs: parseTimeoutMs,
+    }, inThread));
   } else {
     content = parseTextFile(binary, fileName, extension);
     if (HTML_EXTENSIONS.has(extension)) content = htmlToText(content);

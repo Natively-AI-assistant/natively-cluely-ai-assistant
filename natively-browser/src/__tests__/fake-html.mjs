@@ -3,9 +3,9 @@
 // A small DOM for tests that need real markup (math-text.test.mjs): parses
 // well-formed HTML/SVG into nodes with the surface extract.ts and
 // math-text.ts touch: nodeType, nodeName, childNodes, parentNode,
-// getAttribute, textContent, cloneNode, replaceChild, removeChild,
-// querySelector / querySelectorAll (comma-separated `tag`, `.class` or `tag.class` only; any
-// other selector matches nothing), createTextNode.
+// getAttribute, style (the attribute's own), textContent, cloneNode, replaceChild,
+// removeChild, closest / querySelector / querySelectorAll (comma-separated `tag`,
+// `.class` or `tag.class` only; any other selector matches nothing), createTextNode.
 
 const VOID = new Set(['br', 'img', 'hr', 'input', 'meta', 'link']);
 
@@ -42,19 +42,11 @@ class Node {
     return this.childNodes.map((c) => c.textContent).join('');
   }
   querySelectorAll(sel) {
-    const tests = sel.split(',').map((part) => {
-      const m = /^([a-zA-Z][\w-]*)?(?:\.([\w-]+))?$/.exec(part.trim());
-      if (!m || (!m[1] && !m[2])) return () => false;
-      const name = m[1]?.toLowerCase();
-      const cls = m[2];
-      return (el) =>
-        (!name || el.localName === name) &&
-        (!cls || (el.getAttribute('class') || '').split(/\s+/).includes(cls));
-    });
+    const test = matcher(sel);
     const out = [];
     const walk = (n) => {
       for (const c of n.childNodes) {
-        if (c.nodeType === 1 && tests.some((t) => t(c))) out.push(c);
+        if (c.nodeType === 1 && test(c)) out.push(c);
         walk(c);
       }
     };
@@ -64,6 +56,20 @@ class Node {
   querySelector(sel) {
     return this.querySelectorAll(sel)[0] || null;
   }
+}
+
+/** (el) => does it match one of the comma-separated `tag`, `.class` or `tag.class` selectors? */
+function matcher(sel) {
+  const tests = sel.split(',').map((part) => {
+    const m = /^([a-zA-Z][\w-]*)?(?:\.([\w-]+))?$/.exec(part.trim());
+    if (!m || (!m[1] && !m[2])) return () => false;
+    const name = m[1]?.toLowerCase();
+    const cls = m[2];
+    return (el) =>
+      (!name || el.localName === name) &&
+      (!cls || (el.getAttribute('class') || '').split(/\s+/).includes(cls));
+  });
+  return (el) => tests.some((t) => t(el));
 }
 
 class Text extends Node {
@@ -101,8 +107,13 @@ class Element extends Node {
     if (deep) for (const c of this.childNodes) el.appendChild(c.cloneNode(true));
     return el;
   }
-  closest() {
+  closest(sel) {
+    const test = matcher(sel);
+    for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (test(n)) return n;
     return null;
+  }
+  get style() {
+    return Object.fromEntries((this.attrs.style || '').split(';').map((rule) => rule.split(':').map((s) => s.trim())).filter((r) => r.length === 2));
   }
 }
 

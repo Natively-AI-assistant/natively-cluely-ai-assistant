@@ -57,6 +57,7 @@ export const SURFACES = Object.freeze([
   'overlay',               // the meeting overlay's trial notice
   'trial_meter',           // the launcher's small card: trial clock, voice and AI used
   'server_notice',         // a card the server sent (lib/notices), its buttons' links
+  'holiday_sale',          // the Christmas and New Year sale card (2026-12-24)
   'other',
 ])
 
@@ -76,6 +77,8 @@ export const CARD_IDS = Object.freeze([
   'auto_answer_paid', 'auto_answer_free',
   // 2026-12-20: a message from the server (the notice cards).
   'server_notice',
+  // 2026-12-24: the holiday sale, one card per season.
+  'xmas_sale', 'newyear_sale',
 ])
 
 /**
@@ -382,6 +385,7 @@ export const FUNNEL_CATALOG = Object.freeze({
     ],
     arch: ['arm64', 'x64', 'ia32', 'other'],
     translated: BOOL,       // an Intel build running under Rosetta (or x64 emulation on Windows Arm)
+    gpu_off: BOOL,          // started with graphics acceleration off after a crash loop (Windows, utils/gpuFallback.ts)
     os_version: INT,        // macOS: Darwin major (25 = macOS 26). Windows: build (26100)
     // The computer's last power or session signal the run heard (2026-12-07),
     // and how many whole minutes before its last sign of life. A run that
@@ -395,6 +399,30 @@ export const FUNNEL_CATALOG = Object.freeze({
     // Which audio channels were mid-start when it died (2026-12-21): a native
     // crash in the microphone or system-audio start. src/lib/funnel/runEnd.mjs.
     audio_start: ['system', 'mic', 'both'],
+    // A module that failed to load (2026-12-22): which one and why, from fixed
+    // lists (runEnd.mjs LOAD_MODULES / LOAD_ERRORS), never the loader's message.
+    error_module: [
+      'better_sqlite3', 'keytar', 'sharp', 'sqlite_vec', 'onnxruntime', 'onnxruntime_decider',
+      'node_llama_cpp', 'natively_audio', 'app', 'other_package', 'other',
+    ],
+    load_error: [
+      'abi_mismatch', 'file_missing', 'missing_dependency', 'wrong_arch', 'access_denied', 'file_in_use',
+      'init_failed', 'missing_symbol', 'out_of_memory', 'blocked_by_policy', 'blocked_by_antivirus',
+      'code_signature', 'file_corrupt', 'path_too_long', 'other',
+    ],
+    // What the run carried (2026-12-22, electron/diagnostics/diagnosticState.ts):
+    // the kinds of local model loaded at its last change, and memory at its
+    // last heartbeat. A run that vanished with a model loaded points there.
+    local_stt: BOOL,        // local speech-to-text (Whisper, Nemotron, the preload or a model check)
+    local_rag: BOOL,        // local embeddings or reranker
+    local_router: BOOL,     // the local question router
+    local_other: BOOL,      // the Auto Answer decider, or a model started without a label
+    rss_mb: INT,            // the main process's memory
+    app_mb: INT,            // every process of the app together
+    // Its main process had stopped answering for at least 10 s when it ended
+    // (2026-12-22, electron/diagnostics/freezeWatch.ts), and for how long.
+    frozen: BOOL,
+    freeze_sec: INT,
   },
   // A window or helper process died while the app kept running (2026-12-07),
   // sent at once: app_run_ended only reaches us if the app is opened again, so

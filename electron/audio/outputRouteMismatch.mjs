@@ -1,5 +1,7 @@
-// Windows: the meeting is playing on an output device the system-audio loopback
-// is not bound to.
+// The meeting is playing on an output device the system-audio capture is not
+// bound to. Written for Windows, below; macOS feeds it the meeting app's own
+// level per device (outputRouteProbe.ts) and no role defaults, so there it only
+// ever warns.
 //
 // WASAPI loopback captures ONE render endpoint. Teams/Zoom/Discord play on the
 // eCommunications default by default, and any meeting app can be pointed at a

@@ -19,6 +19,7 @@ import type { RetrievalPort } from '../orchestration/orchestrator';
 import type { RetrievalAttemptTrace } from '../observability/answer-trace';
 import { adaptLegacyChunks, type LegacyChunk } from './legacy-adapter';
 import { extractIdentifiers, positionalDirection, POSITIONAL_RE } from './query-rewrite';
+import { spreadOverFiles } from '../../services/modes/spreadOverFiles';
 
 /** The shape the legacy retriever returns (ModeHybridRetriever.retrieve). */
 export interface LegacyRetrieveFn {
@@ -281,11 +282,13 @@ export function createLegacyRetrievalPort(deps: LegacyPortDeps): RetrievalPort {
       // question names an exact identifier that no admitted chunk contains, or
       // targets a document position. Never expands to unauthorized sources —
       // the retry runs through the same runPass filters.
-      const identifiers = extractIdentifiers(decision.resolvedQuestion);
+      // Read from the question as asked: the routing text has lost some words ("ER-2026-14" is "-2026-14" there, 2026-12-24).
+      const asked = decision.askedQuestion ?? decision.resolvedQuestion;
+      const identifiers = extractIdentifiers(asked);
       const identifierMissing =
         identifiers.length > 0 &&
         !primary.some((e) => identifiers.some((id) => e.content.toLowerCase().includes(id.toLowerCase())));
-      const direction = positionalDirection(decision.resolvedQuestion);
+      const direction = positionalDirection(asked);
 
       let merged = primary;
       if (identifierMissing || direction) {
@@ -293,7 +296,7 @@ export function createLegacyRetrievalPort(deps: LegacyPortDeps): RetrievalPort {
           ? identifiers.join(' ')
           // Strip the positional compound so lexical search finds the asked-for
           // head term wherever it sits ("last-page canary" → "canary").
-          : decision.resolvedQuestion.replace(new RegExp(POSITIONAL_RE.source, 'gi'), ' ').replace(/\s+/g, ' ').trim();
+          : asked.replace(new RegExp(POSITIONAL_RE.source, 'gi'), ' ').replace(/\s+/g, ' ').trim();
         const retry = retryQuery
           ? await runPass(retryQuery, 2, identifierMissing ? 'targeted_exact_lookup' : 'targeted_positional')
           : [];
@@ -406,8 +409,8 @@ export function createLegacyRetrievalPort(deps: LegacyPortDeps): RetrievalPort {
       //  3. PER-DOCUMENT interleave within a type (all-files stress run): a
       //     large PDF and a small summary are both PROJECT_FILE, and the PDF's
       //     sibling chunks consumed the whole type allotment — the "small file
-      //     loses to large distractor" failure. Documents within a type now
-      //     alternate, best-first; a type with one document is unchanged.
+      //     loses to large distractor" failure. The best chunk of every document
+      //     goes first (spreadOverFiles); a type with one document is unchanged.
       //
       // Exact duplicates (same source, same normalized text) are dropped
       // outright — they add zero information. Deliberately NOT fuzzy: the
@@ -435,31 +438,16 @@ export function createLegacyRetrievalPort(deps: LegacyPortDeps): RetrievalPort {
       for (const cls of classes) {
         if (ranked.length >= max) break;
 
-        // type -> document -> chunks, all in best-first insertion order.
-        const byType = new Map<string, Map<string, EvidenceItem[]>>();
+        // type -> chunks, in best-first insertion order.
+        const byType = new Map<string, EvidenceItem[]>();
         for (const e of cls) {
-          const docs = byType.get(e.sourceType) ?? new Map<string, EvidenceItem[]>();
-          const doc = docs.get(e.sourceId) ?? [];
-          doc.push(e);
-          docs.set(e.sourceId, doc);
-          byType.set(e.sourceType, docs);
+          const items = byType.get(e.sourceType);
+          if (items) items.push(e);
+          else byType.set(e.sourceType, [e]);
         }
 
-        // Interleave documents within each type (rule 3).
-        const perType: EvidenceItem[][] = [...byType.values()].map((docs) => {
-          const lists = [...docs.values()];
-          if (lists.length <= 1) return lists[0] ?? [];
-          const out: EvidenceItem[] = [];
-          for (let round = 0; out.length < cls.length; round++) {
-            let added = false;
-            for (const l of lists) {
-              const item = l[round];
-              if (item) { out.push(item); added = true; }
-            }
-            if (!added) break;
-          }
-          return out;
-        });
+        // Spread each type over its documents (rule 3).
+        const perType: EvidenceItem[][] = [...byType.values()].map((items) => spreadOverFiles(items, (e) => e.sourceId, max));
 
         // Round-robin across types (rule 2), inside this status class only
         // (rule 1).

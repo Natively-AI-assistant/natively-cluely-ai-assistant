@@ -58,6 +58,8 @@ export interface AssembleSummaryParams {
   vocabulary?: string[];
   /** screenShareNotes.formatSharedScreensBlock: what others shared on screen. */
   sharedScreensBlock?: string;
+  /** meetingNotesContext.formatAttachedImagesBlock: the pictures the user attached to the notes. */
+  attachedImagesBlock?: string;
   // ── Fewer calls and tokens for the same notes (2026-12-13, discussion #840). ──
   /** Ask each chunk for the lean reply (ChunkSummaryGenerator.buildChunkPrompt). */
   leanExtraction?: boolean;
@@ -72,11 +74,13 @@ export interface AssembleSummaryParams {
 }
 
 /** The NotesPromptContext for these params, or null when they carry none. */
-export function notesContextFromParams(params: Pick<AssembleSummaryParams, 'meetingContextBlock' | 'lastTimeBlock' | 'userNotes' | 'vocabulary' | 'sharedScreensBlock'>): NotesPromptContext | null {
+export function notesContextFromParams(params: Pick<AssembleSummaryParams, 'meetingContextBlock' | 'lastTimeBlock' | 'userNotes' | 'vocabulary' | 'sharedScreensBlock' | 'attachedImagesBlock'>): NotesPromptContext | null {
   const ctx: NotesPromptContext = {
     ...(params.meetingContextBlock?.trim() ? { meetingContextBlock: params.meetingContextBlock.trim() } : {}),
     ...(params.lastTimeBlock?.trim() ? { lastTimeBlock: params.lastTimeBlock.trim() } : {}),
     ...(params.sharedScreensBlock?.trim() ? { sharedScreensBlock: params.sharedScreensBlock.trim() } : {}),
+    // Left out until 2026-12-25: an attached picture was described and never reached the notes.
+    ...(params.attachedImagesBlock?.trim() ? { attachedImagesBlock: params.attachedImagesBlock.trim() } : {}),
   };
   const notes = cleanUserNotes(params.userNotes);
   if (notes) ctx.userNotes = notes;
@@ -169,13 +173,17 @@ export class MeetingContextAssembler {
       const generationWarnings: string[] = [];
       if (droppedChunks > 0) generationWarnings.push(`${droppedChunks} of ${chunks.length} chunk(s) failed extraction and were skipped.`);
 
+      // Only the parts that were answered count as covered.
+      const charsOf = (parts: typeof chunks) => parts.reduce((sum, chunk) => sum + chunk.charCount, 0);
+      const answeredShare = droppedChunks > 0 ? charsOf(chunks.filter((_c, i) => atoms[i] !== null)) / charsOf(chunks) : 1;
+
       const reduced = this.reducer.reduce({
         title: params.title,
         atoms: validAtoms,
         normalizedTranscript: normalized,
         modeTemplateType: params.modeTemplateType,
         modeNoteSections: noteSections,
-        transcriptCoverage: normalized.totalChars > 0 ? Math.min(1, chunks.reduce((sum, chunk) => sum + chunk.charCount, 0) / normalized.totalChars) : 0,
+        transcriptCoverage: normalized.totalChars > 0 ? Math.min(1, charsOf(chunks) / normalized.totalChars) * answeredShare : 0,
         mode: params.modeMeta,
         generation: {
           strategy,
@@ -184,6 +192,10 @@ export class MeetingContextAssembler {
           warnings: generationWarnings,
         },
       });
+      // The meeting page shows sourceQuality.warnings, not generation.warnings: until
+      // 2026-12-24 notes written from 1 of 23 parts looked complete. First in the
+      // list, whose end is cut off.
+      if (droppedChunks > 0) reduced.sourceQuality.warnings.unshift(`${droppedChunks} of the meeting's ${chunks.length} parts could not be summarized and ${droppedChunks === 1 ? 'is' : 'are'} missing from these notes.`);
       reduced.recipes = generateBuiltInRecipes(reduced, params.modeTemplateType);
 
       params.onStatusUpdate?.('validating');

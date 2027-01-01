@@ -4,7 +4,8 @@
 // appearance styles, GlassEffectLayer) and surface classes, so it shows the
 // Meeting Interface Style and opacity the user picked. General's opacity
 // preview floats it over the app; Settings › Overlay shows it on the page,
-// with its buttons draggable (`quickActions`).
+// with its buttons draggable (`quickActions`). Its words are drawn at the
+// user's Text size, so a pick there shows here at once.
 import React, { useMemo } from 'react';
 import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { useT } from '../../i18n';
@@ -12,6 +13,7 @@ import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import { getGlassOverlayAppearance, getOverlayAppearance, type OverlayAppearance } from '../../lib/overlayAppearance';
 import { isCssOwnedInterfaceTheme, type MeetingInterfaceTheme } from '../../lib/meetingInterfaceTheme';
 import { overlayRowOf, useOverlayButtonOrder, type OverlayButtonId } from '../../lib/overlayButtonOrder';
+import { overlayTextSizeStyle, useOverlayTextSize } from '../../lib/overlayTextSize';
 import { useOverlayCustomButtons } from '../../lib/overlayCustomButtons';
 import { overlayButtonFace } from '../overlay/overlayButtons';
 import GlassEffectLayer from '../ui/GlassEffectLayer';
@@ -70,6 +72,7 @@ export const OverlayMockup: React.FC<{
     const isGlassTheme = theme === 'liquid-glass';
     const shellRef = React.useRef<HTMLDivElement>(null);
     const appearance = useOverlayAppearance(opacity, theme);
+    const textSize = useOverlayTextSize();
 
     return (
         <div
@@ -80,8 +83,9 @@ export const OverlayMockup: React.FC<{
             // .overlay-shell-surface etc.) reads --overlay-opacity directly via
             // calc(), same as the real overlay window (see App.tsx's
             // '--overlay-opacity' inline style); it does NOT go through
-            // appearance.shellStyle.
-            style={{ ['--overlay-opacity' as '--overlay-opacity']: String(opacity) } as React.CSSProperties}
+            // appearance.shellStyle. --ov-text is the user's Text size, as the
+            // overlay's own root sets it.
+            style={{ ['--overlay-opacity' as '--overlay-opacity']: String(opacity), ...overlayTextSizeStyle(textSize) } as React.CSSProperties}
         >
             {/* TopPill Replica (Lavender draws the website hero's pill itself) */}
             {theme === 'lavender' ? (
@@ -117,7 +121,7 @@ export const OverlayMockup: React.FC<{
 
                 {/* Rolling Transcript Bar */}
                 <div className="w-full flex justify-center py-2 px-4 border-b mb-1 overlay-transcript-surface pointer-events-none" style={appearance.transcriptStyle}>
-                    <p className="text-[13px] truncate max-w-[90%] font-medium overlay-text-primary">
+                    <p className="text-ov-13 truncate max-w-[90%] font-medium overlay-text-primary">
                         <span className="overlay-text-muted mr-2 font-semibold">{t('Interviewer')}</span>
                         <span className="opacity-95">{t('So how would you optimize the current algorithm?')}</span>
                     </p>
@@ -126,7 +130,7 @@ export const OverlayMockup: React.FC<{
                 {/* Chat History Mock */}
                 <div className="flex-1 overflow-y-auto px-4 py-2 space-y-3 pointer-events-none">
                     <div className="flex justify-start">
-                        <div className="max-w-[85%] px-4 py-3 text-[14px] leading-relaxed font-normal overlay-text-primary">
+                        <div className="max-w-[85%] px-4 py-3 text-ov-14 leading-relaxed font-normal overlay-text-primary">
                             <span className="font-semibold text-emerald-500 block mb-1">{t('Suggestion')}</span>
                             {t('A good approach would be to use a hash map to cache the intermediate results, which brings the time complexity down from O(n²) to O(n).')}
                         </div>
@@ -147,8 +151,8 @@ export const OverlayMockup: React.FC<{
                 {/* Input Area */}
                 <div className="px-3 pointer-events-none">
                     <div className="relative group">
-                        <div className="w-full border rounded-xl pl-3 pr-10 py-2.5 h-[38px] flex items-center overlay-input-surface" style={appearance.inputStyle}>
-                            <span className="text-[13px] overlay-text-muted">{t('Ask anything on screen or conversation')}</span>
+                        <div className="w-full border rounded-xl pl-3 pr-10 py-2.5 h-[calc(17px+21px*var(--ov-text,1))] flex items-center overlay-input-surface" style={appearance.inputStyle}>
+                            <span className="text-ov-13 overlay-text-muted">{t('Ask anything on screen or conversation')}</span>
                         </div>
                     </div>
 

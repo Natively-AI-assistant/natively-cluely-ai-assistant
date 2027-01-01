@@ -22,6 +22,9 @@
 // Manual input wins outright. A transcript extractor that can override what the
 // user literally typed is a bug, not a feature.
 
+import { ENDS_ASKING, THAI_QUESTION, spokenWords } from '../../utils/spokenWords';
+import { nameInCapitals } from './turn-classifier';
+
 export type QuestionSource = 'manual' | 'selection' | 'transcript' | 'follow-up' | 'none';
 
 export interface TranscriptTurn {
@@ -74,7 +77,7 @@ export const COMMA_HESITATION_RE = /,\s*\b(?:um+|uh+|uhm|erm+|er+|ah+|hmm+|hm+)\
 
 export function cleanUtterance(text: string): string {
   return dedupeStutter(String(text))
-    .replace(COMMA_HESITATION_RE, ' ')
+    .replace(COMMA_HESITATION_RE, (m) => (nameInCapitals(m, text) ? m : ' '))
     .replace(FILLER, ' ')
     // Removing a filler word strips the word but leaves its punctuation behind:
     // "so um, like, why…" becomes "so ,, why…". Collapse the orphans, or the
@@ -91,7 +94,7 @@ const QUESTION_CUE = /\b(what|how|why|where|when|which|who|can you|could you|wou
 export function looksLikeQuestion(text: string): boolean {
   const t = text.trim();
   if (!t) return false;
-  return t.endsWith('?') || QUESTION_CUE.test(t);
+  return ENDS_ASKING.test(t) || QUESTION_CUE.test(t) || THAI_QUESTION.test(t);
 }
 
 /** An abandoned question trails off without ever asking anything. */
@@ -99,7 +102,7 @@ function isAbandoned(text: string): boolean {
   const t = text.trim();
   if (!t) return true;
   if (/[-—]$|\.\.\.$/.test(t)) return true;
-  return t.split(/\s+/).filter(Boolean).length < 3 && !t.endsWith('?');
+  return spokenWords(t).length < 3 && !ENDS_ASKING.test(t);
 }
 
 const PRONOUN_ONLY = /^(why|how|and|but|really|ok(ay)?|go on|what about (it|that|this))\b[\s?.!]*$/i;

@@ -6,6 +6,7 @@
  *
  * Pure: the save, a recovery and Regenerate build the same block.
  */
+import { hasOnDeviceScreenText } from '../../context-intelligence/question/on-device-screen';
 import type { SharedScreenEntry } from './ScreenShareContext';
 
 export const MAX_BLOCK_CHARS = 6_000;
@@ -50,9 +51,13 @@ function cut(text: string, max: number): string {
     return `${(space > max * 0.6 ? head.slice(0, space) : head).replace(/[\s.,;:]+$/, '')}…`;
 }
 
-/** The block for the notes prompts, or '' when nothing was shared. */
-export function formatSharedScreensBlock(raw: unknown, opts: { timeZone?: string } = {}): string {
-    const entries = sharedScreenEntries(raw);
+/**
+ * The block for the notes prompts, or '' when nothing was shared. Screens read while screenshots are
+ * kept on this device only with onDevice (nothing but this device can write the notes): until
+ * 2026-12-25 their text went to the cloud model that wrote them.
+ */
+export function formatSharedScreensBlock(raw: unknown, opts: { timeZone?: string; onDevice?: boolean } = {}): string {
+    const entries = sharedScreenEntries(raw).filter((e) => opts.onDevice || !hasOnDeviceScreenText(e.text));
     if (entries.length === 0) return '';
     const per = Math.max(120, Math.min(MAX_ENTRY_CHARS, Math.floor(MAX_BLOCK_CHARS / entries.length)));
     const lines: string[] = [];

@@ -22,8 +22,10 @@ import path from 'node:path';
 
 import {
     NODE_MODULES_LINK_TYPE,
+    detachLink,
     detachNodeModulesLink,
     removeIsolatedDistTree,
+    removeTreeWithLinks,
 } from './isolatedDistTree.mjs';
 
 /** Build a (real node_modules stand-in) + (isolated tree linking to it) pair. */
@@ -126,4 +128,82 @@ describe('isolated dist tree cleanup cannot destroy the real node_modules', () =
             fs.rmSync(dir, { recursive: true, force: true });
         }
     });
+});
+
+// 2026-12-22: the speech-model test links the person's downloaded models into a
+// temp folder and deleted them on cleanup (Windows, under Electron).
+describe('removeTreeWithLinks: a test folder holding links to folders it does not own', () => {
+    function makeLinkedModels() {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'linked-models-guard-'));
+        const models = path.join(root, 'real-models');
+        const marker = path.join(models, 'org', 'model', 'weights.onnx');
+        fs.mkdirSync(path.dirname(marker), { recursive: true });
+        fs.writeFileSync(marker, 'weights');
+        const userData = path.join(root, 'user-data');
+        fs.mkdirSync(userData);
+        fs.symlinkSync(models, path.join(userData, 'whisper-models'), NODE_MODULES_LINK_TYPE);
+        return { marker, userData, done: () => removeTreeWithLinks(root, ['user-data/whisper-models']) };
+    }
+
+    test('the folder goes, the models it linked to stay', () => {
+        const { marker, userData, done } = makeLinkedModels();
+        try {
+            removeTreeWithLinks(userData, ['whisper-models']);
+            assert.equal(fs.existsSync(userData), false);
+            assert.equal(fs.readFileSync(marker, 'utf8'), 'weights');
+        } finally { done(); }
+    });
+
+    test('the link is detached before the delete (bites on every platform)', () => {
+        const { userData, done } = makeLinkedModels();
+        try {
+            const seen = [];
+            removeTreeWithLinks(userData, ['whisper-models'], (link) => {
+                seen.push([path.basename(link), fs.existsSync(link)]);
+                return detachLink(link);
+            });
+            assert.deepEqual(seen, [['whisper-models', true]]);
+        } finally { done(); }
+    });
+
+    test('a link that will not detach stops the delete', () => {
+        const { marker, userData, done } = makeLinkedModels();
+        try {
+            assert.throws(() => removeTreeWithLinks(userData, ['whisper-models'], () => false), /could not detach/);
+            assert.ok(fs.existsSync(userData));
+            assert.ok(fs.existsSync(marker));
+        } finally { done(); }
+    });
+
+    test('a folder whose link was never made is still removed', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linked-models-nolink-'));
+        removeTreeWithLinks(dir, ['whisper-models']);
+        assert.equal(fs.existsSync(dir), false);
+    });
+});
+
+// Every test that links to the repo or to downloaded data must clean up through
+// the helper. A bare recursive delete is only visible on Windows under Electron,
+// by losing the data, so the source is checked instead.
+describe('tests that link to data they do not own use the safe cleanup', () => {
+    const REPO = path.resolve(import.meta.dirname, '..', '..', '..');
+    for (const file of [
+        'electron/audio/whisper/cohere/__tests__/lastWordsAtStop.integration.test.mjs',
+        'src/components/__tests__/ReviewContactEmail2026_12_17.test.mjs',
+        'src/components/notices/__tests__/noticeEntrance2026_12_22.test.mjs',
+        'src/components/notices/__tests__/noticeLayout2026_12_21.test.mjs',
+        'src/components/onboarding/__tests__/toasterFocus2026_12_22.test.mjs',
+    ]) {
+        test(file, () => {
+            const src = fs.readFileSync(path.join(REPO, file), 'utf8');
+            assert.match(src, /removeTreeWithLinks\(/);
+            assert.doesNotMatch(src, /rmSync\(/);
+        });
+    }
+    // These two link the whole checkout; they also delete other, link-free folders.
+    for (const file of ['scripts/__tests__/is-entry-script.test.mjs', 'scripts/__tests__/verify-packaged-local-assets.test.mjs']) {
+        test(file, () => {
+            assert.match(fs.readFileSync(path.join(REPO, file), 'utf8'), /removeTreeWithLinks\(dir, \['checkout'\]\)/);
+        });
+    }
 });

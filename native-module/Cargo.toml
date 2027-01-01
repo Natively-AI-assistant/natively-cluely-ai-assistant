@@ -102,6 +102,14 @@ windows = { version = "0.52.0", features = [
     #                                       (front_windows.rs, the active-window screenshot).
     "Win32_Graphics",
     "Win32_Graphics_Dwm",
+    #   Win32_Graphics_Gdi                — BitBlt: one monitor's picture (screen_grab.rs).
+    "Win32_Graphics_Gdi",
+    #   Debug (+ Kernel, its gate), Memory, ProcessStatus — where the main thread stands
+    #                                       while it does not answer (main_stack.rs).
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
 ] }
 tracing = "0.1.44"
 
@@ -124,3 +132,8 @@ strip = "debuginfo"
 [features]
 # Dev-only: see src/fault_injection.rs. Never enabled for shipped builds.
 fault-injection = []
+
+# cpal 0.15.3 with the macOS chosen-device stream leak fixed (the fix cpal
+# 0.16.0 shipped). See vendor/cpal/NATIVELY-PATCH.md.
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }

@@ -116,6 +116,8 @@ export interface NativelyPlanLimits {
 
 export interface NativelyUsageResponse {
   ok: boolean;
+  /** The refused "key" is a running trial's placeholder, not a saved key. */
+  placeholder_key?: boolean;
   plan?: string;
   quota?: NativelyQuota;
   /** The plan row the server enforced, so the UI needs no copy of the numbers. */

@@ -139,6 +139,53 @@ export function endedPackFromRefusal(answer, lastKnown) {
 }
 
 /**
+ * Did the server refuse the key itself in this GET /v1/usage answer?
+ *
+ * WHY (2026-12-22). A refused key stays saved, and Plans & Billing called it
+ * "Connected" from the next restart on. Only a 401 or 403 with an error the
+ * server names counts: no reply, a 429, a 5xx or a proxy's own 403 page
+ * (get-natively-usage reports that as request_failed) says nothing about the
+ * key, an ended pack has its own words (endedPackFromRefusal), and a trial's
+ * placeholder is not a key.
+ *
+ * @param {{ ok?: boolean, status?: number, error?: string, reason?: string, placeholder_key?: boolean } | null | undefined} answer
+ */
+export function keyRefusedByServer(answer) {
+  if (!answer || answer.ok || answer.placeholder_key || answer.reason === 'pack_ended') return false;
+  if (answer.status !== 401 && answer.status !== 403) return false;
+  return !!answer.error && answer.error !== 'request_failed';
+}
+
+/**
+ * What is known of the saved key after this answer (null: none came). A refusal
+ * stands until the server takes the key: being offline does not undo it.
+ *
+ * @param {'refused' | 'answered' | null} before
+ * @param {{ ok?: boolean, status?: number, error?: string, reason?: string, placeholder_key?: boolean } | null | undefined} answer
+ * @returns {'refused' | 'answered'}
+ */
+export function nextKeyCheck(before, answer) {
+  if (keyRefusedByServer(answer)) return 'refused';
+  return before === 'refused' && !answer?.ok ? 'refused' : 'answered';
+}
+
+/**
+ * The word and colour beside the saved key. `check`: nextKeyCheck, or null
+ * before the first answer.
+ *
+ * @param {{ planLabel?: string | null, packEnded: boolean, check: 'refused' | 'answered' | null }} key
+ * @returns {{ text: string, tone: 'ok' | 'warn' | 'idle' }}
+ */
+export function savedKeyBadge({ planLabel, packEnded, check }) {
+  // An ended pack is still the saved key, but nothing it unlocks works: amber
+  // and "ended", not the green of a live plan.
+  if (packEnded) return { text: `${planLabel ?? 'Pack'} ended`, tone: 'warn' };
+  if (planLabel) return { text: planLabel, tone: 'ok' };
+  if (check === 'refused') return { text: 'Not accepted', tone: 'warn' };
+  return check === null ? { text: 'Checking…', tone: 'idle' } : { text: 'Connected', tone: 'ok' };
+}
+
+/**
  * The meeting-time line for the start-up quota banner, or null.
  *
  * A pack is sold in meeting hours, so they are what runs out first; the banner

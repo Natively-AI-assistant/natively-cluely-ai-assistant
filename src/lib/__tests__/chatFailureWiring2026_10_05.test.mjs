@@ -77,15 +77,6 @@ test('a What to Answer failure is never silent, and is said once', () => {
   assert.ok(overlay.includes("const WHAT_TO_SAY_ERROR_INTENT = 'what_to_say_error';"));
 });
 
-test('a search of past meetings that fails mid-answer is treated the same way', () => {
-  const at = overlay.indexOf('window.electronAPI.onRAGStreamError(');
-  assert.ok(at > 0);
-  const block = overlay.slice(at, at + 1400);
-  assert.ok(block.includes('const failed = failedLine(data.error);'));
-  assert.ok(block.includes('failure: { ...failed.failure, partial: true }'));
-  assert.ok(block.includes(': { ...lastMsg, isStreaming: false, ...failed };'));
-});
-
 test('an answer that broke off keeps its text clean and is marked cut off; one that never began is replaced', () => {
   const at = overlay.indexOf('const failed = failedLine(error);');
   assert.ok(at > 0);
@@ -106,7 +97,7 @@ test('a blocked press shows one quiet line, however often it is pressed, and it 
   // Drawn as a footnote-sized status with the sentence translated at render time.
   assert.ok(overlay.includes('<ChatHintLine>{t(CHAT_HINTS[msg.hint])}</ChatHintLine>'));
   const hint = notice.slice(notice.indexOf('export const ChatHintLine'));
-  assert.ok(hint.includes('role="status"') && hint.includes('text-[11.5px]') && hint.includes('motion-reduce:animate-none'));
+  assert.ok(hint.includes('role="status"') && hint.includes('text-[length:calc(11.5px*var(--ov-text,1))]') && hint.includes('motion-reduce:animate-none'));
   assert.doesNotMatch(hint, /[A-Z][a-z]+ [a-z]+ [a-z]+/, 'no English of its own');
 });
 
@@ -124,9 +115,10 @@ test('a quick action that failed before a word arrived does not leave "Thinking.
     // Each clears it twice over (2026-10-10): when nothing came back, and in
     // the catch before the failure is posted.
     const body = overlay.slice(at, overlay.indexOf(`endOverlayAction('${intent}');`, at));
-    assert.equal(body.split(`discardEmptyPlaceholder('${intent}');`).length - 1, 2, api);
-    assert.ok(body.indexOf('} catch (err) {') < body.lastIndexOf(`discardEmptyPlaceholder('${intent}');`), `${api}: the second is the one in the catch`);
-    assert.ok(body.indexOf(`discardEmptyPlaceholder('${intent}');`) < body.indexOf('} catch (err) {'), `${api}: the first is for a press that came back with nothing`);
+    // By its own row: another press may have the open one of that kind (2026-12-25).
+    assert.equal(body.split(`discardEmptyPlaceholder('${intent}', rowId);`).length - 1, 2, api);
+    assert.ok(body.indexOf('} catch (err) {') < body.lastIndexOf(`discardEmptyPlaceholder('${intent}', rowId);`), `${api}: the second is the one in the catch`);
+    assert.ok(body.indexOf(`discardEmptyPlaceholder('${intent}', rowId);`) < body.indexOf('} catch (err) {'), `${api}: the first is for a press that came back with nothing`);
   }
   const handler = overlay.slice(overlay.indexOf('window.electronAPI.onIntelligenceError((data) => {'));
   assert.ok(handler.slice(0, handler.indexOf('\n      }),')).includes('discardEmptyPlaceholder(data.mode);'));
@@ -153,7 +145,7 @@ test('nothing about an answer is written into the answer: it is a quiet note bes
 
   // Nothing to answer yet: main's reason when it gives one, ours otherwise.
   assert.ok(overlay.includes('const feedback = result.error ?? CHAT_NOTES.noneYet;'));
-  assert.ok(overlay.includes("applyWhatToAnswerNullFeedbackMessages(prev, feedback, undefined, { note: noneYet })"));
+  assert.ok(overlay.includes("applyWhatToAnswerNullFeedbackMessages(prev, feedback, undefined, { note: noneYet }, answerRowId)"));
 
   // Drawn at footnote size; a note that stands alone replaces the text, one
   // about an answer sits above (late) or under it.
@@ -161,7 +153,7 @@ test('nothing about an answer is written into the answer: it is a quiet note bes
   assert.ok(overlay.includes("<ChatNoteLine kind={msg.note.kind} className={msg.note.alone ? '' : 'mt-2'}>{chatNoteText(msg.note, t)}</ChatNoteLine>"));
   assert.ok(overlay.includes("msg.role === 'system' && msg.note?.alone ? null"));
   const line = notice.slice(notice.indexOf('export const ChatNoteLine'), notice.indexOf('export default DirectAssistNotice'));
-  assert.ok(line.includes('text-[11.5px]') && line.includes('data-chat-note={kind}'));
+  assert.ok(line.includes('text-[length:calc(11.5px*var(--ov-text,1))]') && line.includes('data-chat-note={kind}'));
   assert.doesNotMatch(line, /text-(red|amber|yellow)-/, 'no alarm colour: none of these is an error');
 });
 

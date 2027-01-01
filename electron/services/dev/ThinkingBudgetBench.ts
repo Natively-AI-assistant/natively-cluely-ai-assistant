@@ -341,7 +341,7 @@ export async function runThinkingMatrix(llmHelper: LLMHelper, opts: { model?: st
   const clients: any[] = [];
   if (process.env.THINKING_BENCH_KEYS_FROM_NATIVELY === '1') {
     try {
-      const { GoogleGenAI } = require('@google/genai');
+      const { GoogleGenAI } = await import('@google/genai'); // require() put a second copy of the library into main.js
       const envPath = path.join(process.cwd(), 'natively-api/.env');
       const env = fs.readFileSync(envPath, 'utf8');
       let keys = [...env.matchAll(/^GEMINI_API_KEY(?:_\d+)?="?([^"\n]+)"?$/mg)].map(m => m[1].trim());

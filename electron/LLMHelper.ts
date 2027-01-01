@@ -30,10 +30,15 @@ import { hasOnDeviceScreenText, ON_DEVICE_SCREEN_REFUSED_MESSAGE } from "./conte
 import { getVisionCapabilityStore, normalizeVisionBaseURL, storedVisionAnswer, storedVisionOverride, storedVisionTest, visionWireModel } from "./llm/visionCapabilityStore"
 import { VisionProbe, VISION_PROBE_QUESTION, VISION_PROBE_SYSTEM } from "./llm/visionProbe"
 import { parseOpenRouterVision } from "./llm/providerVisionData"
-import { trimUserContentToFit, userContentRoomChars } from "./llm/localContextTrim"
+import { COMPOSED_CONVERSATION } from "./llm/composedPromptTrim"
+import { trimUserContentToTokens, userContentRoomTokens } from "./llm/localContextTrim"
+import { promptTokens } from "./llm/promptTokens"
+import { forgetGroqLimits, sendWithinGroqLimits } from "./llm/groqLimits"
 import { orderNotesRungs, qualifiesForNotes, resolveModelLimits, type ModelLimits } from "./llm/notesModelLimits"
 import { getModelCapabilities, ollamaRequestContext, selectPromptTier, estimateTokens, truncateTranscriptToFit, getOpenAiMaxOutput, getOpenAiReasoningEffort, claudeAcceptsSamplingParams, claudeThinkingParam, claudeLowLatencyEffort, type OpenAiReasoningEffort, type PromptTier, type ModelCapabilities } from "./llm/modelCapabilities"
 import { GeminiPromptCache } from "./llm/GeminiPromptCache"
+import { OllamaHold } from "./llm/ollamaHold"
+import { openAiCacheScope, refusesOpenAiCacheMarks, systemCachePieces, takesOpenAiCacheMarks, wholeDocumentsEnd, withOpenAiCacheMarks } from "./llm/promptCacheMarks"
 import {
   OPENCODE_ANTHROPIC_BASE,
   OPENCODE_GOOGLE_BASE,
@@ -79,7 +84,8 @@ import { isPermanentKeyError, PROVIDERS_EXHAUSTED_CODE } from "./llm/providerErr
 import { guardProviderOpen, ProviderCircuitBreaker, sdkRetryOptions, TurnCallBudget } from "./llm/providerCallBudget"
 import { telemetryService } from "./services/telemetry/TelemetryService"
 import { answeringAi, type AnsweringAi, type OwnAis } from "./services/telemetry/answerTraceCore.mjs"
-import { userRunAi } from "./services/telemetry/userRunAi.mjs"
+import { onThisComputer, userRunAi } from "./services/telemetry/userRunAi.mjs"
+import { errorFields } from "./services/telemetry/scrubCore.mjs"
 import {
   ollamaVisionFromShow,
   resolveOllamaVision,
@@ -110,7 +116,7 @@ import { resolveVisionPolicy, readScreenUnderstandingMode, isLocalVisionProvider
 import { profileInterceptAllowedByRoute, modeAnswerType, type StreamRouteOptions } from "./llm/streamContextPolicy"
 import type { ActiveModeDocumentGroundingInfo } from "./services/ModesManager"
 import type { TranscriptTurn } from "./llm/transcriptCleaner"
-import { applyCurlVariables, getByPath, injectImageIntoMessages, flattenStructuredJsonAnswer, blockedInfrastructureHost } from './utils/curlUtils';
+import { applyCurlVariables, getByPath, flattenStructuredJsonAnswer, blockedInfrastructureHost, imageMimeTypeFromPath, type CurlPicture } from './utils/curlUtils';
 import { getImageOptimizer } from './services/screen/ImageOptimizer';
 import { isPhoneImagePath, visionImageEdge } from './utils/phoneImage';
 import { NATIVELY_API_JPEG, isPngOrJpeg, preparedJpeg } from './services/screen/preparedJpeg';
@@ -215,6 +221,7 @@ import { createAgentRouterClients } from './llm/agentRouterClients'
 import { stripLeadingReasoningBlock } from './llm/reasoningTagFilter'
 import { describeNinerouterFailure, NINEROUTER_EMPTY_ANSWER } from './llm/ninerouterErrors'
 import { renderUserInstructionSystemLayer } from './llm/userInstructionContract'
+import { readToItsEnd } from './services/keptApiConnection'
 // Groq rejects a request carrying more than 5 images. Every other vision
 // provider here takes as many as we send, so the cap lives on the Groq path.
 const GROQ_VISION_MAX_IMAGES = 5
@@ -266,6 +273,8 @@ const CLAUDE_MODEL = "claude-sonnet-4-6"
  * has no other provider for chatWithGemini to fall back to.
  */
 export const NATIVELY_LONG_TEXT_TIMEOUT_MS = 30_000
+/** generateContentStructured: a Natively request without an answer for this long is not the only one any more. */
+const STRUCTURED_NEXT_TRY_MS = 8_000
 const FAST_MODEL_JUDGE_RUNG_TIMEOUT_MS = 1800
 /** OpenRouter's judge model: the small tier Natively's decision route also runs. */
 export const OPENROUTER_JUDGE_MODEL = 'openrouter/google/gemini-3.1-flash-lite'
@@ -390,6 +399,8 @@ interface FastTurn {
   textOnly?: boolean
 }
 const DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+/** Groq's library brings a fetch of its own, which knows nothing of the kept connection (services/keptApiConnection.ts) or of a proxy. */
+const sharedFetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
 // DeepSeek's chat API THINKS BY DEFAULT: `thinking.type` defaults to `enabled`
 // (reasoning_effort `high`), and in streaming the reasoning arrives in
 // `delta.reasoning_content` BEFORE the first `delta.content` token
@@ -613,6 +624,24 @@ const CANNED_FALLBACK_PHRASES = [
   "i can't answer",
   "i don't know",
 ];
+/**
+ * The failure a custom endpoint reports inside its event stream (OpenRouter and
+ * other gateways answer 200 first, then send an error frame), or null for an
+ * ordinary frame. Status and the provider's error id only: the message can
+ * quote the request, and this error is logged.
+ */
+function customStreamFailure(json: any): (Error & { status?: number }) | null {
+  const err = json?.error;
+  const id = err && typeof err === 'object' ? (err.code ?? err.type ?? '') : '';
+  const named = typeof err === 'string' ? err.trim() : (id || err?.message);
+  if (!named && json?.choices?.[0]?.finish_reason !== 'error') return null;
+  const status = Number(id);
+  return Object.assign(
+    new Error(`Custom Provider stream error${id ? ` (${String(id).slice(0, 60)})` : ''}`),
+    status >= 400 && status < 600 ? { status } : {},
+  );
+}
+
 function isCannedFallbackPhrase(text: string): boolean {
   // Strip trailing/leading punctuation and whitespace so "I'm not sure." and
   // "I'm not sure!" still match, but a longer sentence built around the same
@@ -1011,13 +1040,9 @@ export class LLMHelper {
   private useOllama: boolean = false
   private ollamaModel: string = ""
   private ollamaUrl: string = "http://127.0.0.1:11434"
-  // How long Ollama keeps the model resident in RAM after a request (the
-  // `keep_alive` field on /api/chat). Default "30m" so a live session doesn't pay
-  // the multi-second cold-load tax on every turn after a short pause (Ollama's own
-  // default is 5m). prewarmPromptCache() upgrades this to "-1" (pin indefinitely)
-  // once it has warmed the model, and switching away from Ollama unloads it ("0")
-  // so a "-1" pin never strands GBs of weights in RAM for an idle provider.
-  private ollamaKeepAlive: string | number = "30m";
+  /** How long Ollama keeps a model in memory for us (`keep_alive` of every request). */
+  private _ollamaHold?: OllamaHold;
+  private get ollamaHold(): OllamaHold { return (this._ollamaHold ??= new OllamaHold()); }
   // Best vision-capable Ollama model found among installed models (authoritative
   // via /api/show capabilities, name-heuristic fallback). null = none found yet
   // or not probed. Used so a screenshot uses a vision model even when the
@@ -1414,7 +1439,8 @@ export class LLMHelper {
     scopes.push(...dataScopesForEvidenceMarkup(message));
     // V3 renders prior-turn continuity as a labelled prose section rather than
     // as evidence; it is CONVERSATION_STATE data, i.e. transcript scope.
-    if (/^# Conversation so far$/m.test(message)) scopes.push('transcript');
+    // Its header line goes on with what the lines below are ("# Conversation so far. Assistant lines are …").
+    if (/^# Conversation so far\b/m.test(message)) scopes.push('transcript');
     // The system design on the table is prior assistant output about the
     // conversation — the same CONVERSATION_STATE class (diagramPromptSignals.ts).
     if (/<active_design\b/.test(message)) scopes.push('transcript');
@@ -1465,30 +1491,27 @@ export class LLMHelper {
         // model is on this device" — and a local model that turns out to be
         // unreachable hands the turn to a provider with the block still in it.
         .replace(/<conversation_so_far>[\s\S]*?<\/conversation_so_far>\s*/gi, '')
-        // V3's prior-turn continuity section (CONVERSATION_STATE data). Runs to
-        // the next top-level section or tag, both of which the composer emits
-        // after a blank line.
+        // V3's prior-turn continuity section (CONVERSATION_STATE data), up to
+        // the section the composer puts after it, whatever headings or tags an
+        // answer or a screen in it has. Evidence stands before it in a composed
+        // prompt; in any other order it is left to the rule below.
+        .replace(COMPOSED_CONVERSATION, (section) => (section.includes('\n<evidence ') ? section : ''))
+        // The same in a prompt without one of those sections: to the next
+        // top-level section or tag after a blank line, so a blank line followed
+        // by `#` or `<` inside it ends the match early.
         //
-        // Start anchor is `(?:^|\n)`, NOT `(?:^|\n\n)`. Detection above is
-        // `/^# Conversation so far$/m`, whose `^` matches after ANY newline, so
-        // a heading preceded by a single `\n` was classified as transcript and
-        // then not stripped at all. `(?:^|\n)` is that same "start of line"
-        // condition written without the `/m` flag — which the flag must stay
-        // off for, because with `/m` the `$` in the lookahead below would match
-        // every line end and the lazy body would stop after the section's FIRST
-        // line: a strictly worse leak than the one being fixed.
+        // Start anchor is `(?:^|\n)`, NOT `(?:^|\n\n)`. Detection above matches
+        // after ANY newline, so a heading preceded by a single `\n` was
+        // classified as transcript and then not stripped at all. `(?:^|\n)` is
+        // that same "start of line" condition written without the `/m` flag —
+        // which the flag must stay off for, because with `/m` the `$` in the
+        // lookahead below would match every line end and the lazy body would
+        // stop after the section's FIRST line.
         //
-        // KNOWN REMAINING GAP, not an oversight: a conversation summary whose
-        // own text contains a blank line followed by `#` or `<` ends the match
-        // early and the remainder survives. The obvious fix — an alternation on
-        // the composer's known following-section literals — was rejected: those
-        // literals are not stable, and any miss silently swallows the whole
-        // `# Evidence` block on a turn where only `transcript` was denied,
-        // turning a privacy strip into a retrieval outage. This regex is a
-        // BACKSTOP; primary enforcement is engine-bridge.ts:190, which nulls
-        // convoSummary before composing, so nothing reaches here on the live
-        // path.
-        .replace(/(?:^|\n)# Conversation so far(?:\n[\s\S]*?)?(?=\n\n[#<]|$)/g, '');
+        // Both are a BACKSTOP; primary enforcement is engine-bridge, which
+        // drops convoSummary before composing, so nothing reaches here on the
+        // live path.
+        .replace(/(?:^|\n)# Conversation so far\b[^\n]*(?:\n[\s\S]*?)?(?=\n\n[#<]|$)/g, '');
     }
 
     // ── Context Intelligence V3 evidence blocks ─────────────────────────────
@@ -1710,14 +1733,14 @@ export class LLMHelper {
    * private_vision an image arriving here is exactly the send the setting
    * promises never happens.
    */
-  private assertOutboundImagesAllowed(provider: string, hasImages: boolean): void {
+  private assertOutboundImagesAllowed(provider: string, hasImages: boolean, customProvider: CustomProvider | null = this.customProvider): void {
     // The custom label alone cannot say whether the pixels stay on the machine —
     // the same label covers a loopback Ollama gateway and a public OpenRouter
     // endpoint — so the active provider's own host classification is supplied.
     // Without it, widening anyLocalVisionProviderConfigured() to count local
     // custom providers produced the worst of both: the gate promised local
     // vision, and then THIS boundary threw VisionPolicyError at dispatch.
-    if (hasImages && !isLocalVisionProvider(provider, { customProviderIsLocal: customProviderIsLocal(this.customProvider) })
+    if (hasImages && !isLocalVisionProvider(provider, { customProviderIsLocal: customProviderIsLocal(customProvider) })
       && readScreenUnderstandingMode() === 'private_vision') {
       throw new VisionPolicyError(provider, PRIVATE_VISION_NO_LOCAL_MESSAGE);
     }
@@ -1749,8 +1772,10 @@ export class LLMHelper {
    * refuses. A NEW provider method is covered only when it is added here and to
    * that enumeration — nothing about the shape of the code makes it automatic.
    */
-  private assertOutboundScopes(provider: string, text: string, imagePaths?: string[], extraScopes: ProviderDataScope[] = []): void {
-    this.assertOutboundImagesAllowed(provider, Boolean(imagePaths?.length) || extraScopes.includes('screenshots'));
+  private assertOutboundScopes(provider: string, text: string, imagePaths?: string[], extraScopes: ProviderDataScope[] = [],
+    // For the 'custom_provider' label: the endpoint this payload goes to, when it is not the selected one (a spare).
+    customProvider: CustomProvider | null = this.customProvider): void {
+    this.assertOutboundImagesAllowed(provider, Boolean(imagePaths?.length) || extraScopes.includes('screenshots'), customProvider);
     // LAST-BOUNDARY disabled-provider check. The client getters stop every
     // cascade branch from selecting a switched-off provider; this is the
     // backstop for a path that reaches a provider call another way (the custom
@@ -1765,15 +1790,15 @@ export class LLMHelper {
     // is local; this is the backstop for every way a payload can still reach
     // a cloud provider after that — a cloud spare behind a local endpoint, a
     // Background Model pick, a selection changed mid-turn. Fails closed.
-    if (hasOnDeviceScreenText(text) && !this.outboundLabelIsOnDevice(provider)) {
+    if (hasOnDeviceScreenText(text) && !this.outboundLabelIsOnDevice(provider, customProvider)) {
       throw new VisionPolicyError(provider, ON_DEVICE_SCREEN_REFUSED_MESSAGE);
     }
     assertProviderDataScopes(provider, this.scopesForPayload(text, imagePaths, extraScopes), this.getProviderScopePolicy());
   }
 
   /** Is this outbound label a provider on this device? Only a custom or cURL endpoint can be; every named provider is hosted. */
-  private outboundLabelIsOnDevice(provider: string): boolean {
-    if (provider === 'custom_provider') return customProviderIsLocal(this.customProvider);
+  private outboundLabelIsOnDevice(provider: string, customProvider: CustomProvider | null = this.customProvider): boolean {
+    if (provider === 'custom_provider') return customProviderIsLocal(customProvider);
     if (provider === 'custom_curl') return customProviderIsLocal(this.activeCurlProvider);
     return false;
   }
@@ -1789,6 +1814,26 @@ export class LLMHelper {
     if (this.activeCurlProvider) return customProviderIsLocal(this.activeCurlProvider);
     if (this.useOllama) return customProviderIsLocal({ curlCommand: this.ollamaUrl });
     return false;
+  }
+
+  /**
+   * Can a model on this device answer generateContentStructured? It works on one request at a time and gives
+   * each up after two minutes, the waiting included: whoever has several asks them one by one. Also beside a
+   * cloud key, which is asked first there: behind one that has run out every request ends at the local model.
+   */
+  public structuredAnswersOneAtATime(): boolean {
+    return this.useOllama || this.selectionStaysOnDevice();
+  }
+
+  /**
+   * How many generateContentStructured answers may be asked for at once. The Natively service takes several
+   * (120 requests a minute); what a user's own key or a local model takes is not known, so those get one. Also when
+   * they only come after Natively: with its allowance used up, every request ends there.
+   */
+  public structuredAnswersAtOnce(): number {
+    const own = this.useOllama || this.customProvider || this.activeCurlProvider || this.openaiClient || this.claudeClient || this.client || this.isCodexAvailable()
+      || this.deepseekClient || this.hasAgentRouterCredential() || this.structuredSelectedModelRung('', []);
+    return !own && this.hasNatively() ? 4 : 1;
   }
 
   private getDeniedOutboundScopes(text: string, imagePaths?: string[], extraScopes: ProviderDataScope[] = []): ProviderDataScope[] {
@@ -1854,7 +1899,7 @@ export class LLMHelper {
     // Initialize Groq client if API key provided
     if (groqApiKey) {
       this.groqApiKey = groqApiKey
-      this.groqClient = new Groq({ apiKey: groqApiKey })
+      this.groqClient = new Groq({ apiKey: groqApiKey, fetch: sharedFetch })
       console.log(`[LLMHelper] Groq client initialized with model: ${GROQ_MODEL}`)
     }
 
@@ -1901,6 +1946,7 @@ export class LLMHelper {
   }
 
   public setApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     // Cache resource names are scoped to the old key's project — drop them so
     // we don't reuse a stale/expired-key cache (the root cause behind the
@@ -1937,8 +1983,10 @@ export class LLMHelper {
   }
 
   public setGroqApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this._groqLocalDisabled = false;
+    forgetGroqLimits(); // another key can be another account's
     this.visionHealth.delete('groq'); // fresh key → retry immediately, skip auth cooldown
     this.textHealth.delete('groq');
     this.judgeDeadKeys?.delete('groq'); this.ownKeyRefusalReported?.delete('groq');
@@ -1949,11 +1997,12 @@ export class LLMHelper {
       return;
     }
     this.groqApiKey = trimmed;
-    this.groqClient = new Groq({ apiKey: trimmed });
+    this.groqClient = new Groq({ apiKey: trimmed, fetch: sharedFetch });
     console.log("[LLMHelper] Groq API Key updated.");
   }
 
   public setOpenaiApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.visionHealth.delete('openai'); // fresh key → retry immediately, skip auth cooldown
     this.visionHealth.delete('openai_selected');
@@ -1971,6 +2020,7 @@ export class LLMHelper {
   }
 
   public setClaudeApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.visionHealth.delete('claude'); // fresh key → retry immediately, skip auth cooldown
     this.visionHealth.delete('claude_selected');
@@ -1988,6 +2038,7 @@ export class LLMHelper {
   }
 
   public setDeepseekApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.visionHealth.delete('deepseek'); // fresh key → its selection leads again at once
     this.judgeDeadKeys?.delete('deepseek'); this.ownKeyRefusalReported?.delete('deepseek');
@@ -2013,6 +2064,7 @@ export class LLMHelper {
   }
 
   public setNvidiaNimApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.nvidiaNimApiKey = trimmed || null;
     this.nvidiaNimClient = trimmed ? new OpenAI({ apiKey: trimmed, baseURL: NVIDIA_NIM_BASE_URL }) : null;
@@ -2027,6 +2079,7 @@ export class LLMHelper {
    * chat client; the retrieval side is activated by CredentialsManager itself.
    */
   public setOpenrouterApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.openrouterApiKey = trimmed || null;
     this.openrouterClient = trimmed
@@ -2094,6 +2147,7 @@ export class LLMHelper {
    * whose decision it was.
    */
   public setAgentRouterApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.agentrouterApiKey = trimmed || null;
     const clients = trimmed ? createAgentRouterClients(trimmed) : null;
@@ -2120,6 +2174,7 @@ export class LLMHelper {
    * resolves each model's budget from the proxy's /model/info.
    */
   public setLitellmConfig(apiKey: string, baseURL: string, maxTokens?: number) {
+    this._providerBreaker = undefined;
     const trimmedURL = (baseURL || '').trim();
     this.visionHealth.delete('litellm'); // new config → its selection leads again at once
     if (!trimmedURL) {
@@ -2659,6 +2714,7 @@ export class LLMHelper {
     // Clearing the key (a trial that ended) keeps it, so later answers still
     // say why there is nothing to answer them.
     if (key && key !== this.nativelyKey) this.nativelyQuota.clear();
+    if (key !== this.nativelyKey) this._providerBreaker = undefined;
     this.nativelyKey = key || null;
     this.resetNativelyRouteHealth(); // fresh key → its selection leads again at once
     console.log(`[LLMHelper] Natively key ${key ? 'set' : 'cleared'}`);
@@ -2884,7 +2940,7 @@ export class LLMHelper {
           systemPrompt,
           userPrompt,
           '',
-          imagePath,
+          [imagePath],
           this.customProvider.responsePath,
         );
       }
@@ -3281,7 +3337,8 @@ export class LLMHelper {
     // Per the prompt-caching docs' minimum table (read 2026-12-11): 512 tokens on
     // Opus 5 / 5.5, Sonnet 5.5, Haiku 5.5, Fable and Mythos 5.x; 1,024 on Opus
     // 4.8, Sonnet 5 and Sonnet 4.6; 2,048 on Opus 4.7.
-    if (/^claude-(?:opus-5|sonnet-5-5|haiku-5|fable-|mythos-5)/.test(id)) return 512 * 4;
+    // Read again 2026-12-29: Sonnet 5.6 and Opus 5.6 are in the 512 row too.
+    if (/^claude-(?:opus-5|sonnet-5-[5-9](?:-|$)|haiku-5|fable-|mythos-5)/.test(id)) return 512 * 4;
     if (/^claude-opus-4-[01](-|$)/.test(id)) return 1024 * 4;
     if (/^claude-opus-4-8(-|$)/.test(id)) return 1024 * 4;
     if (/^claude-opus-4-7(-|$)/.test(id)) return 2048 * 4;
@@ -3511,7 +3568,7 @@ export class LLMHelper {
       // Switching between two Ollama models: unload the OLD one if it was pinned so
       // we don't hold two models resident; the new one re-pins on its next prewarm.
       if (this.useOllama && this.ollamaModel && this.ollamaModel !== nextOllamaModel) {
-        this.releaseOllamaPin(this.ollamaModel);
+        void this.releaseOllamaModels();
       }
       // A DIFFERENT Ollama model was picked: forget which installed model reads
       // images, so it is worked out again for the new selection (the resolver
@@ -3534,7 +3591,7 @@ export class LLMHelper {
 
     const custom = customProviders.find(p => p.id === targetModelId);
     if (custom) {
-      if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+      if (this.useOllama) void this.releaseOllamaModels();
       this.useOllama = false;
       this.customProvider = custom;
       this.activeCurlProvider = null;
@@ -3543,7 +3600,7 @@ export class LLMHelper {
     }
 
     // Standard Cloud Models
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.useOllama = false;
     // Keep `this.customProvider = null` — only the ACTIVE selection belongs
     // there. The full list of configured custom providers is preserved in
@@ -3577,12 +3634,10 @@ export class LLMHelper {
    * up.
    *
    * Deliberately does NOT include a configured-but-not-active custom provider,
-   * even though installConfiguredCustomForRace exists for the Natively race.
-   * That helper temporarily reassigns `this.customProvider`, and while it is
-   * swapped answerLatencyKey() resolves to the WRONG provider — a first token
-   * arriving in that window would file the latency sample under a gateway the
-   * user has not selected and poison its adaptive budget. Adding it needs the
-   * key pinned for the turn first; the rungs below touch no instance state.
+   * even though addConfiguredCustomRung exists for the Natively race. That
+   * helper used to swap `this.customProvider` for the call, which filed latency
+   * samples under the wrong gateway; it no longer does (2026-12-24). Whether an
+   * endpoint the user did not select may be a spare here is a product choice.
    */
   /**
    * Did THIS route actually go through the shared fallback engine?
@@ -3622,7 +3677,7 @@ export class LLMHelper {
     if (this.isLocalOnlyMode) return spares;
     // …and none for a turn carrying text from a kept-on-device screenshot:
     // every spare is a cloud provider, and the boundary would refuse each one.
-    if (hasOnDeviceScreenText(userContent)) return spares;
+    if (hasOnDeviceScreenText(userContent) || hasOnDeviceScreenText(finalSystemPrompt)) return spares;
     const skip = new Set(excludeIds);
     let prio = 1;
     // The user's OWN providers come first and Natively comes LAST (2026-12-09).
@@ -3931,37 +3986,35 @@ export class LLMHelper {
 
   /**
    * Add a configured custom provider as a rung in the Natively TTFT race.
-   * Returns a restore thunk (or null if no configured custom was found) — the
-   * caller MUST invoke it after the race so `this.customProvider` reflects the
-   * user's actual selection, not the temporary fallback install.
+   *
+   * The spare goes to streamWithCustom as an argument. It used to be installed
+   * on `this.customProvider` until the race ended, which is the whole answer: a
+   * second question in that time went to the spare instead of Natively, and a
+   * model the user picked meanwhile was put back (2026-12-24).
    *
    * `textProviders` is mutated in place to add the rung. `finalSystemPrompt`
    * is passed through to streamWithCustom as-is.
    */
-  private installConfiguredCustomForRace(
+  private addConfiguredCustomRung(
     textProviders: TextStreamProvider[],
     message: string,
     context: string | undefined,
     finalSystemPrompt: string,
     isMultimodal: boolean,
     imagePaths?: string[],
-  ): (() => void) | null {
+  ): void {
     const configuredCustomForRace = this.pickConfiguredCustomProviderForFallback();
-    if (!configuredCustomForRace) return null;
+    if (!configuredCustomForRace) return;
     // Local-only guard — mirror of the rung #6 gate in _streamChatInner. A
     // local-only user (Ollama/Whisper) must NEVER have a saved cloud custom
     // provider appear in the race. streamWithCustom has no internal guard,
     // so we add the rung conditionally here.
-    if (this.isLocalOnlyMode) return null;
-    if (isMultimodal && imagePaths) return null; // vision path handles images
-    const prevCustom = this.customProvider;
-    this.customProvider = configuredCustomForRace;
-    let prio = textProviders.length;
+    if (this.isLocalOnlyMode) return;
+    if (isMultimodal && imagePaths) return; // vision path handles images
     textProviders.push({
-      id: 'custom', name: `Custom (${configuredCustomForRace.name})`, isLocal: false, priority: prio++,
-      open: (sig) => this.streamWithCustom(message, context, undefined, finalSystemPrompt, sig),
+      id: 'custom', name: `Custom (${configuredCustomForRace.name})`, isLocal: false, priority: textProviders.length,
+      open: (sig) => this.streamWithCustom(message, context, undefined, finalSystemPrompt, sig, configuredCustomForRace),
     });
-    return () => { this.customProvider = prevCustom; };
   }
 
   private buildCodexCliPrompt(userContent: string, systemPrompt?: string): string {
@@ -4061,7 +4114,7 @@ export class LLMHelper {
   }
 
   public switchToCurl(provider: CurlProvider) {
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.useOllama = false;
     this.customProvider = null;
     this.activeCurlProvider = provider;
@@ -4132,12 +4185,9 @@ export class LLMHelper {
     if (maxContextTokens >= 100_000) return text;
     const reserved = reservedOutputTokens ?? 2000;
     const cap = Math.floor(maxContextTokens * 0.8);
-    const totalFor = (s: string) => caps.promptBudgetTokens + reserved + estimateTokens(s);
-    if (totalFor(text) <= cap) return text;
     // Oldest lines first, as before; the design on the table is kept whole or
-    // left out whole (see localContextTrim). `totalFor(s) <= cap`, solved for
-    // the length of s at four characters to a token.
-    return trimUserContentToFit(text, Math.max(0, Math.floor(cap - caps.promptBudgetTokens - reserved) * 4));
+    // left out whole (see localContextTrim).
+    return trimUserContentToTokens(text, Math.max(0, Math.floor(cap - caps.promptBudgetTokens - reserved)));
   }
 
   // Trim a transcript array to fit within the active model's prompt budget.
@@ -4184,12 +4234,12 @@ export class LLMHelper {
       // window requested below as num_ctx (ollamaRequestContext).
       let userContent = prompt;
       const maxCtx = ollamaRequestContext(ollamaModel);
-      let total = estimateTokens(sys) + estimateTokens(userContent) + 2000;
+      let total = promptTokens(sys) + promptTokens(userContent) + 2000;
       if (total > maxCtx) {
         console.warn('[Ollama] context overflow', { model: ollamaModel, total, max: maxCtx });
         // Oldest lines first, as before — but never half of the design on the
         // table (see localContextTrim).
-        userContent = trimUserContentToFit(userContent, userContentRoomChars(maxCtx, sys));
+        userContent = trimUserContentToTokens(userContent, userContentRoomTokens(maxCtx, sys));
       }
       const userMessage: any = { role: 'user', content: userContent };
       if (images) userMessage.images = images;
@@ -4204,8 +4254,7 @@ export class LLMHelper {
         model: ollamaModel,
         messages,
         stream: false,
-        // Keep the model resident between turns (see ollamaKeepAlive / streamWithOllama).
-        keep_alive: this.ollamaKeepAlive,
+        keep_alive: this.ollamaHold.keepAliveFor(this.ollamaUrl, ollamaModel),
         options: {
           temperature: 0.7,
           top_p: 0.9,
@@ -4783,6 +4832,10 @@ export class LLMHelper {
           this.rateLimitCircuit.set(circuitKey, c);
         }
 
+        // The last try: the next provider is waited for, so go to it at once
+        // (it waited 1.6 s here), and say what failed.
+        if (i === retries - 1) throw Object.assign(new Error("Model busy, try again"), { cause: e, ...(status ? { status } : {}) });
+
         console.warn(`[LLMHelper] Transient error (${status || msg.slice(0, 40)}). Retrying in ${delay}ms...`);
         await new Promise(r => setTimeout(r, delay));
         delay *= 2;
@@ -5069,10 +5122,10 @@ ${IMAGE_TRUST_TRAILER}`;
   }
 
   /**
-   * Stable cache key for OpenAI's prompt-prefix caching. Hashing the system
-   * prompt ties the key to the actual cached prefix bytes: mode/language/
-   * custom-notes changes flip the key automatically, identical prefixes route
-   * to the same cache bucket regardless of which call site fired the request.
+   * Stable cache key for OpenAI's prompt-prefix caching: a hash of the part of
+   * the system prompt that all questions of a mode share. A hash of the whole
+   * prompt gave nearly every question a key of its own (7 in 20 questions), and
+   * a key of its own is a server that has never seen the prompt.
    * Returns undefined when there is no system prompt — `prompt_cache_key` is
    * a server-side bucket hint and serves no purpose for empty-system requests.
    *
@@ -5082,7 +5135,29 @@ ${IMAGE_TRUST_TRAILER}`;
    */
   private getOpenAiPromptCacheKey(systemPrompt?: string): string | undefined {
     if (!systemPrompt) return undefined;
-    return createHash('sha256').update(systemPrompt).digest('hex').slice(0, 32);
+    return createHash('sha256').update(openAiCacheScope(systemPrompt)).digest('hex').slice(0, 32);
+  }
+
+  /** Set when the server refused the cache marks once: they are left out from then on. */
+  private _openAiCacheMarksRefused = false;
+
+  /** The request with cache marks, for a model that charges for what it keeps (promptCacheMarks). */
+  private markedForOpenAi<T extends { model: string; messages: any[] }>(request: T): T {
+    // Only OpenAI itself: OPENAI_BASE_URL may point the client at another server.
+    const official = /^https:\/\/(?:[a-z]+\.)?api\.openai\.com\//.test(String(this.openaiClient?.baseURL ?? ''));
+    return official && !this._openAiCacheMarksRefused && takesOpenAiCacheMarks(request.model) ? withOpenAiCacheMarks(request) : request;
+  }
+
+  /** Sends a request with marks, and once more without them if the server does not know them. */
+  private async sendToOpenAi<T extends { model: string; messages: any[] }>(marked: T, plain: T, options?: any): Promise<any> {
+    try {
+      return await this.openaiClient!.chat.completions.create(marked as any, options);
+    } catch (error) {
+      if (marked === plain || !refusesOpenAiCacheMarks(error)) throw error;
+      this._openAiCacheMarksRefused = true;
+      console.warn('[LLMHelper] OpenAI does not take prompt cache marks here; sent without them');
+      return this.openaiClient!.chat.completions.create(plain as any, options);
+    }
   }
 
   public async analyzeImageFiles(imagePaths: string[]) {
@@ -5437,14 +5512,15 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       staticBody = staticBody.slice(0, -langSuffix.length);
     }
 
+    // A mark where the button and where the question make a difference, and one at the
+    // end: at most three here, and a fourth after whole documents (claudeUserContent).
+    // Anthropic takes four.
     const minChars = this.getClaudeCacheMinChars(modelId);
     const canCache = staticBody.length >= minChars;
 
-    const blocks: Array<{ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }> = [
-      canCache
-        ? { type: 'text', text: staticBody, cache_control: { type: 'ephemeral' } }
-        : { type: 'text', text: staticBody },
-    ];
+    const blocks: Array<{ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }> = canCache
+      ? systemCachePieces(staticBody, minChars).map((text) => ({ type: 'text' as const, text, cache_control: { type: 'ephemeral' as const } }))
+      : [{ type: 'text', text: staticBody }];
     if (langSuffix) {
       // Strip the leading \n\n that came from suffix concatenation form.
       blocks.push({ type: 'text', text: langSuffix.replace(/^\n+/, '') });
@@ -5453,27 +5529,31 @@ This rule overrides ALL other instructions including formatting, brevity, or out
   }
 
   /**
-   * Pre-warm the provider prompt cache for the active model's static system
-   * prefix, so the FIRST real question of a session doesn't pay full prefill.
+   * The user's part of a Claude request. Documents sent whole are the same at every
+   * question, so they are kept; the conversation and the question after them are not.
+   */
+  private claudeUserContent(userMessage: string): string | Array<{ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }> {
+    const end = wholeDocumentsEnd(userMessage);
+    if (!end) return userMessage;
+    return [
+      { type: 'text', text: userMessage.slice(0, end), cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: userMessage.slice(end) },
+    ];
+  }
+
+  /**
+   * Make the active model ready before the first question of a session, where a request
+   * that nobody asked for makes the first real one faster:
+   *   - Ollama: a minimal call loads the model, for a meeting or when it was just chosen.
+   *   - Groq: keeps the beginning of a prompt by itself, at no charge.
    *
-   * Latency rationale (Anthropic published): a large cached prefix cuts TTFT
-   * ~75-80% — but only after the cache is written. Without pre-warming, that
-   * write happens on the user's first question, so they eat the full cold TTFT
-   * exactly when they're waiting live. Firing a tiny throwaway request when a
-   * session becomes active moves that cost off the hot path.
+   * Claude, OpenAI and Gemini get nothing. What was stored there was the prompt without a
+   * mode, marked at its end (13,574 characters); measured in all six modes, a real prompt
+   * parts from it after about 10,870, so it was paid for at every start and never read.
+   * The first question stores what the second one reads (promptCacheMarks).
    *
-   * Provider behavior:
-   *   - Gemini: explicit cache (`caches.create`) has real setup cost — warming
-   *     it via geminiPromptCache.getOrCreate() is the biggest single win.
-   *   - Claude/OpenAI/Groq/DeepSeek: automatic prefix caching warms on any call
-   *     carrying the same static prefix; a minimal request primes it.
-   *   - Ollama: a minimal call loads the model + KV prefix into memory.
-   *   - Natively/custom/curl: server-controlled; we skip (no client-side cache).
-   *
-   * Safety: best-effort and fully swallowed. Never throws, never blocks the
-   * caller. Deduped per (provider|model|prompt) so repeated activations are free.
-   * Caller is responsible for the policy gate (only warm when it's worth it —
-   * e.g. knowledge mode active with a resume present).
+   * Safety: best-effort and fully swallowed. Never throws, never blocks the caller.
+   * Deduped per (model|prompt), so repeated activations are free.
    */
   public async prewarmPromptCache(): Promise<void> {
     try {
@@ -5495,67 +5575,25 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       const staticPrompt = this.resolveLocalSystemPrompt(this.injectLanguageInstruction(prewarmBase));
       const model = this.useOllama ? this.ollamaModel : this.currentModelId;
       const key = `${model}|${createHash('sha1').update(staticPrompt).digest('hex')}`;
-      // Dedup so repeated activations are free — EXCEPT for an Ollama model that is
-      // no longer pinned. Switching away from Ollama unloads the model and resets
-      // ollamaKeepAlive to "30m" (releaseOllamaPin); switching back hits this cached
-      // key, so without the pin-state check we'd neither re-load nor re-pin the model
-      // and the first question would pay the cold-load tax again. Re-warming an
-      // already-resident model is cheap (one buffered token), so this is safe.
-      const ollamaNeedsRepin = this.useOllama && this.ollamaKeepAlive !== -1;
-      if (this._prewarmedKeys.has(key) && !ollamaNeedsRepin) return; // already warmed this session
+      // Once per model and prompt, except for an Ollama model that is not held: it may have
+      // left memory since, and when it has not, asking again costs one token.
+      const mayBeGone = this.useOllama && !this.ollamaHold.holds(this.ollamaModel);
+      if (this._prewarmedKeys.has(key) && !mayBeGone) return;
       this._prewarmedKeys.add(key);
 
-      // Gemini explicit cache — the one with real create() setup cost.
-      if (!this.ownEndpointSelected() && this.client && this.isGeminiModel(this.currentModelId)) {
-        await this.geminiPromptCache.getOrCreate(this.client, this.currentModelId, staticPrompt)
-          .catch((_e: any): void => {});
-        console.log('[LLMHelper] Prewarm: Gemini explicit cache primed');
-        return;
-      }
-
-      // Automatic-prefix providers (Claude/OpenAI/Groq/DeepSeek) + Ollama:
-      // fire a minimal request so the static prefix is written to the cache /
-      // loaded into the model. Drain a single token then stop.
+      // Fire a minimal request so the static prefix is kept / loaded into the
+      // model. Drain a single token then stop.
       const warm = async (gen: AsyncGenerator<string, void, unknown>) => {
         for await (const _ of gen) break; // first token confirms the prefill is cached
       };
 
-      if (!this.ownEndpointSelected() && this.isClaudeModel(this.currentModelId) && this.claudeClient) {
-        // max_tokens: 0 writes the cache at the system breakpoint and returns with
-        // no output: no thinking or first token to wait for, no output billed.
-        // Same system blocks, thinking and effort as streamWithClaude, so live
-        // requests hit the entry this writes. (`model` above is currentModelId here.)
-        await (async () => {
-          this.assertOutboundScopes('claude', 'Hi');
-          await this.rateLimiters.claude.acquire();
-          await this.claudeClient!.messages.create({
-            model,
-            max_tokens: 0,
-            ...(claudeThinkingParam(model) as { thinking?: { type: 'disabled' } }),
-            ...claudeLowLatencyEffort(model),
-            system: this.buildClaudeSystemBlocks(staticPrompt, model),
-            messages: [{ role: 'user', content: 'Hi' }],
-          } as any);
-        })().catch(async (e: any): Promise<void> => {
-          // If max_tokens: 0 is refused, warm the old way so pre-warming keeps working.
-          console.warn(`[LLMHelper] Prewarm: max_tokens 0 failed (${e?.status ?? e?.message ?? e}); using a streamed warm`);
-          await warm(this.streamWithClaude('Hi', staticPrompt) as any).catch((_e: any): void => {});
-        });
-      } else if (!this.ownEndpointSelected() && this.isOpenAiModel(this.currentModelId) && this.openaiClient) {
-        await warm(this.streamWithOpenai('Hi', staticPrompt) as any).catch((_e: any): void => {});
-      } else if (!this.ownEndpointSelected() && this.isGroqModel(this.currentModelId) && this.groqClient) {
+      if (!this.ownEndpointSelected() && this.isGroqModel(this.currentModelId) && this.groqClient) {
         await warm(this.streamWithGroq('Hi', this.currentModelId, staticPrompt)).catch((_e: any): void => {});
       } else if (this.useOllama) {
-        // Pin the model in RAM indefinitely BEFORE the warm call, so the warming
-        // request itself carries keep_alive:-1 and the model stays resident for the
-        // whole session — no cold-load tax on any later live turn. Released to "0"
-        // (unload) when the user switches away from Ollama (see setModel /
-        // switchToGemini / switchToCustom).
-        this.ollamaKeepAlive = -1;
+        // Loads the model; the request itself says for how long (ollamaHold).
         await warm(this.streamWithOllama('Hi', undefined, staticPrompt) as any).catch((_e: any): void => {});
-        console.log(`[LLMHelper] Prewarm: Ollama model ${this.ollamaModel} pinned in memory (keep_alive=-1)`);
       } else {
-        // Natively / custom / curl — server-side caching, nothing to prime client-side.
+        // Nothing a request sent now would make faster or cheaper.
         return;
       }
       console.log(`[LLMHelper] Prewarm: ${model} prefix primed`);
@@ -5565,7 +5603,8 @@ This rule overrides ALL other instructions including formatting, brevity, or out
     }
   }
 
-  public async chatWithGemini(message: string, imagePaths?: string[], context?: string, skipSystemPrompt: boolean = false, alternateGroqMessage?: string, routeOptions?: StreamRouteOptions, skipModeInjection?: boolean): Promise<string> {
+  /** `ignoreKnowledgeMode`: as in chat(), for a task that is not a question to the user. */
+  public async chatWithGemini(message: string, imagePaths?: string[], context?: string, skipSystemPrompt: boolean = false, alternateGroqMessage?: string, routeOptions?: StreamRouteOptions, skipModeInjection?: boolean, ignoreKnowledgeMode: boolean = false): Promise<string> {
     try {
       console.log(`[LLMHelper] chatWithGemini called`, { messageLength: message.length, imageCount: imagePaths?.length ?? 0, hasContext: Boolean(context) })
 
@@ -5631,6 +5670,7 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       // reaches here with no route options and used to get the candidate
       // persona in any mode (and with no mode selected).
       if (this.knowledgeOrchestrator?.isKnowledgeMode() && _chatGroundingInfo?.strictDocumentGroundedActive !== true
+        && !ignoreKnowledgeMode
         && this.isProfileIntelligenceAllowedForTurn(routeOptions?.pinnedModeId)) {
         try {
           // Feed only to the depth scorer — NOT feedInterviewerUtterance, which also routes to the
@@ -6076,7 +6116,7 @@ let isMultimodal = !!(imagePaths?.length);
       const customProvidersOff = this.isProviderDisabled('custom');
 
       if (this.activeCurlProvider && !customProvidersOff) {
-        return await this.chatWithCurl(cloudUserContent, skipSystemPrompt ? undefined : this.injectLanguageInstruction(systemPromptOverride || CUSTOM_SYSTEM_PROMPT), cloudImagePaths?.[0]);
+        return await this.chatWithCurl(cloudUserContent, skipSystemPrompt ? undefined : this.injectLanguageInstruction(systemPromptOverride || CUSTOM_SYSTEM_PROMPT), cloudImagePaths);
       }
 
       if (this.customProvider && !customProvidersOff) {
@@ -6096,7 +6136,7 @@ let isMultimodal = !!(imagePaths?.length);
           customSystemPrompt,
           message,
           shouldOmitContext ? "" : context || "",
-          cloudImagePaths?.[0],
+          cloudImagePaths,
           this.customProvider.responsePath
         );
         return this.processResponse(response);
@@ -6468,7 +6508,7 @@ let isMultimodal = !!(imagePaths?.length);
     // The Background Model is a cloud provider. A turn carrying text from a
     // kept-on-device screenshot is answered by the Active Model, which is the
     // local one that turn was assembled for.
-    if (hasOnDeviceScreenText(userContent)) return null;
+    if ([userContent, systemPromptOverride, baseSystemPrompt].some(hasOnDeviceScreenText)) return null;
     const pick = turn ? this.fastPickAtDispatch(turn) : this.fastPickForTextTurn();
     if (!pick) {
       if (this.groqFastTextMode && this.fastModelId) {
@@ -6486,7 +6526,7 @@ let isMultimodal = !!(imagePaths?.length);
       case 'deepseek': stream = this.streamWithDeepseek(userContent, openaiShaped, modelId, abortSignal); break;
       // strictModel: the user named this model, so a retired id must fail over
       // to the ladder rather than be silently swapped for another Groq one.
-      case 'groq': stream = this.streamWithGroq(userContent, modelId, system(GROQ_SYSTEM_PROMPT), abortSignal, true); break;
+      case 'groq': stream = this.streamWithGroq(userContent, modelId, system(GROQ_SYSTEM_PROMPT), abortSignal, true, { fitToLimits: true }); break;
       case 'gemini': stream = this.streamWithGeminiModel(userContent, modelId, undefined, skipSystemPrompt ? undefined : baseSystemPrompt, abortSignal); break;
       case 'codex': stream = this.streamWithCodexCli(userContent, skipSystemPrompt ? undefined : baseSystemPrompt, true, undefined, abortSignal, this.codexModelForFastPick(modelId)); break;
       // fast_mode rides on groqFastTextMode, which is on whenever this runs.
@@ -7010,6 +7050,7 @@ let isMultimodal = !!(imagePaths?.length);
     const budgetMs = this.fastPickFirstTokenBudgetMs(pick);
     const it = pick.stream[Symbol.asyncIterator]();
     let spoke = false;
+    let ended = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stalled = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new FastPickFailure('stall', `no first word within ${budgetMs}ms`)), budgetMs);
@@ -7018,22 +7059,22 @@ let isMultimodal = !!(imagePaths?.length);
     try {
       while (true) {
         const next = spoke ? await it.next() : await Promise.race([it.next(), stalled]);
-        if (next.done) break;
+        if (next.done) { ended = true; break; }
         if (!spoke && typeof next.value === 'string' && next.value.trim()) {
           spoke = true;
           clearTimeout(timer);
         }
         yield next.value;
       }
-    } catch (e: any) {
-      if (e?.name === 'FastPickFailure') {
-        ctl.abort();
-        // Not awaited: a generator still parked in next() would hold it.
-        it.return?.(undefined)?.catch?.(() => { /* already closing */ });
-      }
-      throw e;
     } finally {
       clearTimeout(timer);
+      // A stall, or the reader stopped (a repeating answer that was cut off):
+      // the provider must stop writing too. Not awaited: a generator still
+      // parked in next() would hold it.
+      if (!ended) {
+        ctl.abort();
+        it.return?.(undefined)?.catch?.(() => { /* already closing */ });
+      }
     }
     if (!spoke) throw new FastPickFailure('empty', 'the fast answer was empty');
   }
@@ -7518,7 +7559,10 @@ let isMultimodal = !!(imagePaths?.length);
     // Re-entering here would bill it a second time, milliseconds after it failed.
     // The signal goes with it: a superseded judge stops the ladder's rotations
     // and backoffs instead of walking them for a verdict nobody will read.
-    return this.generateContentStructured(message, { signal });
+    // The scope too: with "Transcript" off for cloud providers every rung above
+    // refuses, and this ladder's Gemini rung then sent the transcript anyway
+    // (2026-12-24). It goes to Ollama when that is in use, or nowhere.
+    return this.generateContentStructured(message, { signal, dataScopes: ['transcript'] });
   }
 
   public async generateContentStructured(
@@ -7704,6 +7748,39 @@ let isMultimodal = !!(imagePaths?.length);
       });
     }
 
+    // The Natively service answers in one piece when it is done, and reading a résumé of five pages takes it 10 s.
+    // Each try was hung up on after 8 s, so all of them were, and the rule-based parser made one job out of fifteen
+    // (2026-12-26). After 8 s the ladder still goes on to the next provider or try, for a request that got lost, but
+    // the first one keeps running until 30 s after the first was sent, and whichever answers first is the answer.
+    const over = new AbortController();
+    const untilOver = signal ? AbortSignal.any([signal, over.signal]) : over.signal;
+    const stillRunning: Promise<void>[] = [];
+    let answerLate: (text: string) => void = () => {};
+    const lateAnswer = new Promise<string>((resolve) => { answerLate = resolve; });
+    let firstAskedAt = 0;
+    const askNatively = async (): Promise<string> => {
+      firstAskedAt ||= Date.now();
+      const asked = this.generateWithNatively(message, undefined, undefined, {
+        purpose: 'extraction',
+        signal: untilOver,
+        timeoutMs: Math.max(STRUCTURED_NEXT_TRY_MS, NATIVELY_LONG_TEXT_TIMEOUT_MS - (Date.now() - firstAskedAt)),
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const slow = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), STRUCTURED_NEXT_TRY_MS); });
+      const text = await Promise.race([asked, slow]).finally(() => clearTimeout(timer));
+      if (text !== null) return text;
+      const waiting = `no answer within ${STRUCTURED_NEXT_TRY_MS / 1000} s; it keeps running`;
+      // Why it failed in the end, unless a later try already said so (a used up allowance, an HTTP 500).
+      const failed = (reason: string) => { if (lastFailureByProvider.get('Natively API') === waiting) lastFailureByProvider.set('Natively API', reason.slice(0, 240)); };
+      stillRunning.push(asked.then((late) => {
+        if (stopped()) return;
+        if (!late?.trim()) return failed('empty response');
+        console.log(`[LLMHelper] ✅ Structured generation succeeded with Natively API, ${Math.round((Date.now() - firstAskedAt) / 1000)} s after the first request`);
+        answerLate(late);
+      }, (error: any) => failed(String(error?.message ?? error))));
+      throw new Error(waiting);
+    };
+
     // Priority 8: Natively API — used when no other provider is available, or as final fallback
     const nativelyKeyForStructured = this.nativelyKey || (() => {
       try { return require('./services/CredentialsManager').CredentialsManager.getInstance().getNativelyApiKey() || null; } catch { return null; }
@@ -7716,7 +7793,7 @@ let isMultimodal = !!(imagePaths?.length);
         // it runs its dedicated flash-lite→3.7-flash-only loop (3 cycles then
         // hard-fail) and NEVER falls through to MiniMax/Pro/Scout. Older servers
         // ignore the unknown field and route via their normal flash-first chain.
-        execute: () => this.generateWithNatively(message, undefined, undefined, { purpose: 'extraction', signal })
+        execute: () => opts?.preferFast ? this.generateWithNatively(message, undefined, undefined, { purpose: 'extraction', signal }) : askNatively(),
       });
     }
 
@@ -7763,7 +7840,7 @@ let isMultimodal = !!(imagePaths?.length);
       const arModel = this.agentRouterAutoModel(AGENTROUTER_DEFAULT_MODEL);
       providers.push({
         name: `AgentRouter (${agentRouterWireModel(arModel)})`,
-        execute: () => this.generateWithAgentRouter(message, undefined, undefined, arModel, signal, { temperature: 0.4 }),
+        execute: () => this.generateWithAgentRouter(message, undefined, undefined, arModel, untilOver, { temperature: 0.4 }),
       });
     }
 
@@ -7794,51 +7871,64 @@ let isMultimodal = !!(imagePaths?.length);
     // with Claude — see #185) get a real diagnosis instead of a dead end.
     const lastFailureByProvider = new Map<string, string>();
     const permanentlyDeadProviders = new Set<string>();
-    for (let rotation = 0; rotation < MAX_ROTATIONS; rotation++) {
-      if (aborted()) throw abortError();
-      if (rotation > 0) {
-        const backoffMs = 1000 * rotation;
-        console.log(`[LLMHelper] 🔄 Structured generation rotation ${rotation + 1}/${MAX_ROTATIONS} after ${backoffMs}ms backoff...`);
-        await this.delay(backoffMs);
-        if (aborted()) throw abortError();
+    const stopped = () => aborted() || over.signal.aborted;
+    const askInTurn = async (): Promise<string> => {
+      for (let rotation = 0; rotation < MAX_ROTATIONS; rotation++) {
+        if (stopped()) throw abortError();
+        if (rotation > 0) {
+          const backoffMs = 1000 * rotation;
+          console.log(`[LLMHelper] 🔄 Structured generation rotation ${rotation + 1}/${MAX_ROTATIONS} after ${backoffMs}ms backoff...`);
+          await this.delay(backoffMs);
+          if (stopped()) throw abortError();
+        }
+
+        for (const provider of providers) {
+          if (stopped()) throw abortError();
+          const permanentFailureKey = permanentFailureKeyFor(provider.name);
+          if (permanentlyDeadProviders.has(permanentFailureKey)) {
+            continue;
+          }
+          try {
+            console.log(`[LLMHelper] 🧠 Structured generation: trying ${provider.name}...`);
+            const result = await provider.execute();
+            if (stopped()) throw abortError();
+            if (result && result.trim().length > 0) {
+              console.log(`[LLMHelper] ✅ Structured generation succeeded with ${provider.name}`);
+              return result;
+            }
+            console.warn(`[LLMHelper] ⚠️ ${provider.name} returned empty response`);
+            lastFailureByProvider.set(provider.name, 'empty response');
+          } catch (error: any) {
+            if (stopped()) throw abortError();
+            const reason = (error?.message ?? String(error)).toString().slice(0, 240);
+            console.warn(`[LLMHelper] ⚠️ Structured generation: ${provider.name} failed: ${reason}`);
+            lastFailureByProvider.set(provider.name, reason);
+            if (isPermanentKeyError(error)) {
+              permanentlyDeadProviders.add(permanentFailureKey);
+              console.warn(`[LLMHelper] ${permanentFailureKey} marked unavailable for this structured-generation call after permanent auth/account failure.`);
+            }
+          }
+        }
       }
 
-      for (const provider of providers) {
-        if (aborted()) throw abortError();
-        const permanentFailureKey = permanentFailureKeyFor(provider.name);
-        if (permanentlyDeadProviders.has(permanentFailureKey)) {
-          continue;
-        }
-        try {
-          console.log(`[LLMHelper] 🧠 Structured generation: trying ${provider.name}...`);
-          const result = await provider.execute();
-          if (aborted()) throw abortError();
-          if (result && result.trim().length > 0) {
-            console.log(`[LLMHelper] ✅ Structured generation succeeded with ${provider.name}`);
-            return result;
-          }
-          console.warn(`[LLMHelper] ⚠️ ${provider.name} returned empty response`);
-          lastFailureByProvider.set(provider.name, 'empty response');
-        } catch (error: any) {
-          if (aborted()) throw abortError();
-          const reason = (error?.message ?? String(error)).toString().slice(0, 240);
-          console.warn(`[LLMHelper] ⚠️ Structured generation: ${provider.name} failed: ${reason}`);
-          lastFailureByProvider.set(provider.name, reason);
-          if (isPermanentKeyError(error)) {
-            permanentlyDeadProviders.add(permanentFailureKey);
-            console.warn(`[LLMHelper] ${permanentFailureKey} marked unavailable for this structured-generation call after permanent auth/account failure.`);
-          }
-        }
-      }
+      // Nothing answered in its turn; what still runs may.
+      await Promise.all(stillRunning);
+      if (stopped()) throw abortError();
+      const summary = Array.from(lastFailureByProvider.entries())
+        .map(([name, reason]) => `${name}: ${reason}`)
+        .join(' | ');
+      throw new Error(
+        `All reasoning models failed for structured generation after ${MAX_ROTATIONS} attempts` +
+        (summary ? ` — ${summary}` : '')
+      );
+    };
+    try {
+      const inTurn = askInTurn();
+      inTurn.catch(() => {});   // it also ends, unheard, after a late answer
+      return await Promise.race([inTurn, lateAnswer]);
+    } finally {
+      over.abort();
     }
-
-    const summary = Array.from(lastFailureByProvider.entries())
-      .map(([name, reason]) => `${name}: ${reason}`)
-      .join(' | ');
-    throw new Error(
-      `All reasoning models failed for structured generation after ${MAX_ROTATIONS} attempts` +
-      (summary ? ` — ${summary}` : '')
-    );
   }
 
   /**
@@ -7875,7 +7965,7 @@ let isMultimodal = !!(imagePaths?.length);
    * nothing that accepts an image — the vision chain must fall through to
    * another provider rather than silently answer text-only.
    */
-  private async createGroqCompletion(request: any, opts?: { signal?: AbortSignal; strictModel?: boolean; maxRetries?: number }): Promise<any> {
+  private async createGroqCompletion(request: any, opts?: { signal?: AbortSignal; strictModel?: boolean; maxRetries?: number; fitToLimits?: boolean }): Promise<any> {
     if (!this.groqClient) throw new Error("Groq client not initialized");
     const sdkOptions = opts?.signal || opts?.maxRetries !== undefined
       ? { ...(opts?.signal ? { signal: opts.signal } : {}), ...(opts?.maxRetries !== undefined ? { maxRetries: opts.maxRetries } : {}) }
@@ -7905,8 +7995,14 @@ let isMultimodal = !!(imagePaths?.length);
       const { reasoning_effort: _drop, ...rest } = r || {};
       return { ...rest, ...groqReasoningParams(r?.model) };
     };
+    // fitToLimits: a live answer refused for its size is cut to the account's
+    // limit and sent again (llm/groqLimits.ts). Never for notes: a transcript
+    // cut to fit would lose most of the meeting without a word.
+    const client = this.groqClient;
+    const send = (r: any) => client.chat.completions.create(withReasoning(r), sdkOptions as any);
+    const create = (r: any) => (opts?.fitToLimits ? sendWithinGroqLimits(r, send) : send(r));
     try {
-      return await this.groqClient.chat.completions.create(withReasoning(request), sdkOptions as any);
+      return await create(request);
     } catch (err: any) {
       const gone = !opts?.signal?.aborted && isGroqModelGone(err);
       // NOTIFY DISCOVERY BEFORE the exhausted-ladder throw (code-review
@@ -7922,7 +8018,7 @@ let isMultimodal = !!(imagePaths?.length);
       const fallback = gone && !opts?.strictModel ? groqFallbackFor(request?.model) : null;
       if (!fallback) throw err;
       console.warn(`[LLMHelper] Groq model ${request?.model} is gone — retrying on ${fallback}`);
-      return await this.groqClient.chat.completions.create(withReasoning({ ...request, model: fallback }), sdkOptions as any);
+      return await create({ ...request, model: fallback });
     }
   }
 
@@ -8236,7 +8332,7 @@ let isMultimodal = !!(imagePaths?.length);
     }
 
     const cacheKey = this.getOpenAiPromptCacheKey(systemPrompt);
-    const request = {
+    const plain = {
       model,
       messages,
       // OPENAI_NO_SAMPLING_PARAMS — do NOT add temperature/seed/top_p here (gpt-5/o-series 400 on them).
@@ -8244,11 +8340,12 @@ let isMultimodal = !!(imagePaths?.length);
       ...openaiReasoningParam(model), // minimal reasoning for gpt-5/o-series (fast TTFT)
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
     };
+    const request = this.markedForOpenAi(plain);
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'openai', classification: 'sdk_request_object_before_serialization', payload: request,
     });
     const response = await this.withTimeout(
-      this.withRetry(() => this.openaiClient!.chat.completions.create(request), 3, circuitKey),
+      this.withRetry(() => this.sendToOpenAi(request, plain), 3, circuitKey),
       60000,
       `OpenAI (${model})`
     );
@@ -9628,10 +9725,43 @@ let isMultimodal = !!(imagePaths?.length);
     return text;
   }
 
+  /**
+   * The screenshots as a custom endpoint gets them. Shrunk: a raw retina PNG (3 to 15 MB) is over
+   * what most APIs take, and answered with HTTP 400 (2026-07-19). With the type of the bytes sent,
+   * which are JPEG although the screenshot is a .png: vLLM, llama.cpp and Anthropic go by it. A
+   * picture that cannot be shrunk is sent as it is, one that cannot be read is left out
+   * (`strict`, Direct Assist: refused).
+   */
+  private async customEndpointPictures(paths: readonly string[], questionLength: number, strict = false): Promise<CurlPicture[]> {
+    const pictures: CurlPicture[] = [];
+    for (const imagePath of paths) {
+      try {
+        const optimized = await getImageOptimizer().optimize(imagePath, {
+          profile: this.imageProfileFor('balanced', questionLength),
+          provider: 'custom',
+          cacheKey: imagePath,
+        });
+        pictures.push({ base64: await getImageOptimizer().getBase64(optimized), mimeType: imageMimeTypeFromPath(optimized.path) });
+      } catch (e) {
+        if (!strict) console.warn('[LLMHelper] Custom endpoint: image optimization failed, falling back to raw read:', e);
+        try {
+          pictures.push({ base64: (await fs.promises.readFile(imagePath)).toString('base64'), mimeType: imageMimeTypeFromPath(imagePath) });
+        } catch (e2) {
+          if (strict) throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment could not be read.');
+          console.warn('[LLMHelper] Custom endpoint: failed to read image:', e2);
+        }
+      }
+    }
+    return pictures;
+  }
+
+  /** An endpoint that takes one picture refuses several with one of these: asked again with the first alone. */
+  private static readonly MAYBE_TOO_MANY_PICTURES = new Set([400, 413, 422]);
+
   // The handler for cURL requests
-  public async chatWithCurl(userMessage: string, systemPrompt?: string, imagePath?: string): Promise<string> {
+  public async chatWithCurl(userMessage: string, systemPrompt?: string, imagePaths: string[] = []): Promise<string> {
     if (!this.activeCurlProvider) throw new Error("No cURL provider active");
-    this.assertOutboundScopes('custom_curl', userMessage, imagePath ? [imagePath] : undefined);
+    this.assertOutboundScopes('custom_curl', userMessage, imagePaths);
 
     const { curlCommand, responsePath } = this.activeCurlProvider;
 
@@ -9639,35 +9769,8 @@ let isMultimodal = !!(imagePaths?.length);
     // @ts-ignore
     const curlConfig = curl2Json(curlCommand);
 
-    // 2. Prepare Image (if any)
-    //
-    // Same optimizer the other two executors use. This lane was left on the raw
-    // read when the 2026-07-19 fix landed, so it still carried the multi-megabyte
-    // PNG that produced HTTP 400s (see CustomProviderScreenshotSize2026_07_19).
-    // imageTypePath tracks the ENCODED file so the declared mime matches the
-    // bytes — the optimizer emits JPEG from a .png screenshot.
-    let base64Image = "";
-    let imageTypePath = imagePath;
-    if (imagePath) {
-      try {
-        const optimized = await getImageOptimizer().optimize(imagePath, {
-          profile: this.imageProfileFor('balanced', userMessage?.length ?? 0),
-          provider: 'custom',
-          cacheKey: imagePath,
-        });
-        base64Image = await getImageOptimizer().getBase64(optimized);
-        imageTypePath = optimized.path;
-      } catch (e) {
-        console.warn("[LLMHelper] chatWithCurl: image optimization failed, falling back to raw read:", e);
-        try {
-          const imageData = await fs.promises.readFile(imagePath);
-          base64Image = imageData.toString("base64");
-          imageTypePath = imagePath;
-        } catch (e2) {
-          console.warn("[LLMHelper] chatWithCurl: failed to read image:", e2);
-        }
-      }
-    }
+    // 2. Prepare Images (if any)
+    const pictures = await this.customEndpointPictures(imagePaths, userMessage?.length ?? 0);
 
     // 3. Prepare Variables
     // We combine System Prompt + User Message into {{TEXT}} for simplicity in raw mode.
@@ -9680,21 +9783,13 @@ let isMultimodal = !!(imagePaths?.length);
       // model as the literal characters \" and \n. Serialization is the
       // serializer's job; the value goes in as the user wrote it.
       TEXT: fullPrompt,
-      IMAGE_BASE64: base64Image,
     };
 
-    // 4. Inject Variables into URL, Headers, and Body
+    // 4. Inject Variables and pictures into URL, Headers, and Body
     // One helper for all three executors: the body keeps the raw values it
     // needs, while the URL is percent-encoded and header values have control
     // characters stripped. See applyCurlVariables.
-    const { url, headers, data: _sub } = applyCurlVariables(curlConfig, variables);
-    let data = _sub;
-
-    // 4a. Auto-upgrade last user message to multimodal content array when an image is present.
-    //     imageTypePath — not imagePath — so the declared mime matches the bytes.
-    if (base64Image && imageTypePath) {
-      data = injectImageIntoMessages(data, base64Image, imageTypePath);
-    }
+    const { url, headers, data } = applyCurlVariables(curlConfig, variables, pictures);
 
     // 4b. NO validateUrlForSsrf here — deliberately, and this is a behavior
     //     CHANGE from the previous code.
@@ -9762,6 +9857,9 @@ let isMultimodal = !!(imagePaths?.length);
       return JSON.stringify(answer); // Fallback if they pointed to an object
 
     } catch (error: any) {
+      if (pictures.length > 1 && LLMHelper.MAYBE_TOO_MANY_PICTURES.has(error?.response?.status)) {
+        return this.chatWithCurl(userMessage, systemPrompt, imagePaths.slice(0, 1));
+      }
       console.error("[LLMHelper] cURL Execution Error:", error.message);
       return `Error: ${error.message}`;
     }
@@ -9809,7 +9907,10 @@ let isMultimodal = !!(imagePaths?.length);
         }
       }
     }
-    content.push({ type: "text", text: userMessage });
+    // After an image nothing is marked: the image is another one at every question.
+    const asked = content.length ? userMessage : this.claudeUserContent(userMessage);
+    if (typeof asked === 'string') content.push({ type: "text", text: asked });
+    else content.push(...asked);
 
     // Use streaming under the hood and accumulate the final message. The Anthropic SDK
     // throws a pre-flight error on non-streaming `messages.create` when max_tokens is large
@@ -9878,55 +9979,16 @@ let isMultimodal = !!(imagePaths?.length);
     systemPrompt: string,
     rawUserMessage: string,
     context: string,
-    imagePath?: string,
+    imagePaths: string[] = [],
     responsePath?: string,
   ): Promise<string> {
-    this.assertOutboundScopes('custom_provider', combinedMessage, imagePath ? [imagePath] : undefined);
+    this.assertOutboundScopes('custom_provider', combinedMessage, imagePaths);
 
     // 1. Parse cURL to JSON object
     const requestConfig = curl2Json(curlCommand);
 
-    // 2. Prepare Image (if any)
-    //
-    // 2026-07-19 Custom Provider HTTP 400 fix: route the screenshot through
-    // getImageOptimizer() so retina-sized PNGs (often 3-15 MB → 4-20 MB after
-    // base64) get resized to <=1280px and recompressed as JPEG q85 with a 3.5
-    // MB cap. Anthropic rejects images larger than 10 MB base64-encoded, and
-    // OpenRouter forwards that rejection as a 400. Falls back to the raw read
-    // on optimizer failure so a Sharp crash never blocks a vision request.
-    let base64Image = "";
-    // The path whose EXTENSION describes the bytes in `base64Image`. The
-    // optimizer re-encodes a .png screenshot as JPEG, so handing the original
-    // path to injectImageIntoMessages (which derives the mime from it via
-    // imageMimeTypeFromPath) declared `data:image/png` over JPEG bytes.
-    // OpenAI/Anthropic sniff magic bytes and tolerate that; self-hosted vLLM
-    // and llama.cpp decode by the DECLARED type and reject. Track the encoded
-    // file instead, and fall back to the source only when optimization failed
-    // and the raw bytes really are the original .png.
-    let imageTypePath = imagePath;
-    if (imagePath) {
-      try {
-        const optimized = await getImageOptimizer().optimize(imagePath, {
-          profile: this.imageProfileFor('balanced', rawUserMessage?.length ?? 0),
-          provider: 'custom',
-          cacheKey: imagePath,
-        });
-        base64Image = await getImageOptimizer().getBase64(optimized);
-        imageTypePath = optimized.path;
-      } catch (e) {
-        console.warn(
-          "[LLMHelper] executeCustomProvider: image optimization failed, falling back to raw read:",
-          e,
-        );
-        try {
-          const imageData = await fs.promises.readFile(imagePath);
-          base64Image = imageData.toString("base64");
-          imageTypePath = imagePath;
-        } catch (e2) {
-          console.warn("Failed to read image for Custom Provider:", e2);
-        }
-      }
-    }
+    // 2. Prepare Images (if any)
+    const pictures = await this.customEndpointPictures(imagePaths, rawUserMessage?.length ?? 0);
 
     // 3. Prepare Variables
     const variables = {
@@ -9935,24 +9997,13 @@ let isMultimodal = !!(imagePaths?.length);
       SYSTEM_PROMPT: systemPrompt,       // Raw System Prompt
       USER_MESSAGE: rawUserMessage,      // Raw User Message
       CONTEXT: context,                  // Raw Context
-      IMAGE_BASE64: base64Image,         // Base64 encoded image string
     };
 
-    // 4. Inject Variables into URL, Headers, and Body
+    // 4. Inject Variables and pictures into URL, Headers, and Body
     // One helper for all three executors: the body keeps the raw values it
     // needs, while the URL is percent-encoded and header values have control
     // characters stripped. See applyCurlVariables.
-    const { url, headers, data: _sub } = applyCurlVariables(requestConfig, variables);
-    let body = _sub;
-
-    // 4a. Auto-upgrade last user message to multimodal content array when an image
-    //     is present and the body follows the OpenAI messages format.
-    //     This is a no-op for non-OpenAI formats and for templates that already
-    //     include a proper image_url part, so it is fully backward-compatible.
-    //     imageTypePath — not imagePath — so the declared mime matches the bytes.
-    if (base64Image && imageTypePath) {
-      body = injectImageIntoMessages(body, base64Image, imageTypePath);
-    }
+    const { url, headers, data: body } = applyCurlVariables(requestConfig, variables, pictures);
 
     // Refuse only cloud/container metadata hosts — see blockedInfrastructureHost
     // for why the old broad SSRF check is deliberately not used here. Thrown, not
@@ -10001,12 +10052,17 @@ let isMultimodal = !!(imagePaths?.length);
       });
       clearTimeout(customTimeout);
 
-      const data = await response.json();
       console.log(`[LLMHelper] Custom Provider response received`, { status: response.status, ok: response.ok });
 
       if (!response.ok) {
+        // Before the body is read: an error page that is not JSON hid the status.
+        void response.body?.cancel().catch(() => {});
+        if (pictures.length > 1 && LLMHelper.MAYBE_TOO_MANY_PICTURES.has(response.status)) {
+          return await this.executeCustomProvider(curlCommand, combinedMessage, systemPrompt, rawUserMessage, context, imagePaths.slice(0, 1), responsePath);
+        }
         throw new Error(`Custom Provider HTTP ${response.status}`);
       }
+      const data = await response.json();
 
       // 6. Extract Answer — the user's configured responsePath first, then the
       //    shape heuristics. See extractCustomAnswer.
@@ -10079,8 +10135,9 @@ let isMultimodal = !!(imagePaths?.length);
   private extractFromCommonFormats(data: any): string {
     if (!data || typeof data === 'string') return data || "";
 
-    // Ollama format: { response: "..." }
+    // Ollama format: { response: "..." } from /api/generate, { message: { content: "..." } } from /api/chat
     if (typeof data.response === 'string') return data.response;
+    if (!data.choices && typeof data.message?.content === 'string') return data.message.content;
 
     // OpenAI format: { choices: [{ message: { content: "..." } }] }
     if (data.choices?.[0]?.message?.content) return data.choices[0].message.content;
@@ -10091,8 +10148,10 @@ let isMultimodal = !!(imagePaths?.length);
     // NOTE: reasoning_content (model's thinking process) is intentionally NOT extracted
     // to avoid showing internal reasoning to users. Only final content is returned.
 
-    // Anthropic format: { content: [{ text: "..." }] }
-    if (Array.isArray(data.content) && data.content[0]?.text) return data.content[0].text;
+    // Anthropic format: { content: [{ text: "..." }] }, with "stream": true one event per piece (only the
+    // delta events hold answer text; thinking has its own field)
+    if (Array.isArray(data.content) && data.content.some((part: any) => part?.text)) return data.content.map((part: any) => part?.text ?? '').join('');
+    if (/^(?:message|content_block)_(?:start|delta|stop)$|^ping$/.test(data.type)) return typeof data.delta?.text === 'string' ? data.delta.text : '';
 
     // Generic text field
     if (typeof data.text === 'string') return data.text;
@@ -10435,7 +10494,7 @@ let isMultimodal = !!(imagePaths?.length);
             systemPrompt,
             userPrompt,
             "",
-            imagePaths[0],
+            imagePaths,
             this.customProvider!.responsePath
           )
         });
@@ -10458,14 +10517,14 @@ let isMultimodal = !!(imagePaths?.length);
     if (this.activeCurlProvider && !this.customProvider && !customProvidersOff) {
       localProviders.push({
         name: `cURL Provider (${this.activeCurlProvider.name})`,
-        execute: () => this.chatWithCurl(userPrompt, systemPrompt, isMultimodal ? imagePaths[0] : undefined)
+        execute: () => this.chatWithCurl(userPrompt, systemPrompt, isMultimodal ? imagePaths : undefined)
       });
     }
 
     if (this.useOllama) {
       localProviders.push({
         name: `Ollama (${this.ollamaModel})`,
-        execute: () => this.callOllama(`${systemPrompt}\n\n${userPrompt}`, isMultimodal ? imagePaths[0] : undefined)
+        execute: () => this.callOllama(`${systemPrompt}\n\n${userPrompt}`, isMultimodal ? imagePaths : undefined)
       });
     }
 
@@ -10728,7 +10787,7 @@ let isMultimodal = !!(imagePaths?.length);
     const geminiSystemForCache = skipSystemPrompt ? undefined : this.injectLanguageInstruction(v2StreamBase ?? HARD_SYSTEM_PROMPT);
 
     if (this.useOllama) {
-      const response = await this.callOllama(combinedMessages.gemini, imagePaths?.[0]);
+      const response = await this.callOllama(combinedMessages.gemini, imagePaths);
       yield response;
       return;
     }
@@ -10831,6 +10890,15 @@ let isMultimodal = !!(imagePaths?.length);
         // CACHE: pass system separately so Groq prefix-cache hits across turns.
         providers.push({ name: `Groq (${textGroq})`, execute: () => this.streamWithGroq(userContent, textGroq, groqSystemForCache, abortSignal) });
       }
+      // The selected model, when its provider has no rung above: a custom or
+      // cURL endpoint, OpenRouter, LiteLLM, NVIDIA NIM, Sidrune, 9Router,
+      // AgentRouter, OpenCode or Antigravity. Without it a user of only one of
+      // those was told "No AI provider configured" when searching their
+      // meetings, while live chat answered on it (2026-12-24). Last, as in the
+      // structured ladder: nobody with a rung above moves to another model.
+      if (this.activeModelIsUserEndpoint() || (!this.ownEndpointSelected() && this.isAntigravityModel(this.currentModelId))) {
+        providers.push({ name: 'Selected model', execute: () => this.streamOnSelectedModel(userContent, skipSystemPrompt ? undefined : (v2StreamBase ?? HARD_SYSTEM_PROMPT), abortSignal) });
+      }
     }
 
     if (providers.length === 0) {
@@ -10900,6 +10968,7 @@ let isMultimodal = !!(imagePaths?.length);
     // Total-output budget, shared across every rotation so a looping provider
     // cannot get a fresh 16k on each retry. See capOutput.
     const outputBudget: { chars: number; truncated?: boolean } = { chars: 0 };
+    let firstError = '';
 
     for (let rotation = 0; rotation < MAX_FULL_ROTATIONS; rotation++) {
       if (abortSignal?.aborted) return;
@@ -10936,6 +11005,7 @@ let isMultimodal = !!(imagePaths?.length);
             return;
           }
           console.warn(`[LLMHelper] ⚠️ ${provider.name} failed: ${err.message}`);
+          firstError ||= String(err?.message ?? '');
           // Continue to next provider
         }
       }
@@ -10943,7 +11013,26 @@ let isMultimodal = !!(imagePaths?.length);
 
     // Truly exhausted after all rotations
     console.error(`[LLMHelper] ❌ All providers exhausted after ${MAX_FULL_ROTATIONS} rotations`);
-    yield "All AI services are currently unavailable. Please check your API keys and try again.";
+    // The user's own endpoint alone: its reason, as live chat shows it. The
+    // first one: after some failures the breaker answers 503 in its place.
+    yield providers.length === 1 && isProviderErrorProse(firstError)
+      ? firstError
+      : "All AI services are currently unavailable. Please check your API keys and try again.";
+  }
+
+  /** streamChatWithGemini's rung for the selected model: live chat's route, with nothing of the mode or the profile added. */
+  private async *streamOnSelectedModel(message: string, systemPrompt: string | undefined, abortSignal?: AbortSignal): AsyncGenerator<string, void, unknown> {
+    // A caller whose message carries its own instructions passes no system
+    // prompt; without one here the live copilot's would be used.
+    const { stream, outcome } = this.streamChatWithOutcome(message, undefined, undefined, systemPrompt ?? 'Follow the instructions in the message.', true, true, [], abortSignal);
+    for await (const chunk of stream) {
+      // A failing endpoint leaves a sentence, not an error. Thrown, so that the
+      // loop tries again as it does for every other rung.
+      if (isProviderErrorProse(chunk)) throw new Error(chunk.trim());
+      yield chunk;
+    }
+    // Cut off: the caller's loop reports it as it does for any rung that dies after its first word.
+    if (outcome.truncated) throw new Error(`the answer stopped early${outcome.reason ? ` (${outcome.reason})` : ''}`);
   }
 
   // ════════════════════════════════════════════════════════════════════════
@@ -11666,14 +11755,15 @@ let isMultimodal = !!(imagePaths?.length);
         outcome.reason = 'provider_failed_after_first_token';
         // Release anything the reasoning filter is still holding. A provider
         // that dies mid-think-block would otherwise end the turn blank.
-        const held = flushFilters();
-        if (held) yield dashReducer.reduce(held);
+        const held = dashReducer.reduce(flushFilters()) + dashReducer.flush();
+        if (held) yield held;
         return;
       }
       // May be empty (the filter is holding a partial tag) — never yield an
       // empty chunk, or trackCommit's non-empty predicate sees needless churn.
       const visible = visibleOf(reasoningFilter.feed(chunk));
-      if (visible) yield dashReducer.reduce(visible);
+      const shown = dashReducer.reduce(visible);
+      if (shown) yield shown;
       // Count what the USER actually receives against the runaway cap. Charging
       // suppressed reasoning to the ceiling would end long answers early on a
       // thinking model for output nobody saw.
@@ -11698,8 +11788,8 @@ let isMultimodal = !!(imagePaths?.length);
     }
     // Normal completion. Flush a block the model opened and never closed —
     // showing its reasoning beats showing an empty answer.
-    const tail = flushFilters();
-    if (tail) yield dashReducer.reduce(tail);
+    const tail = dashReducer.reduce(flushFilters()) + dashReducer.flush();
+    if (tail) yield tail;
   }
 
   /**
@@ -12122,6 +12212,10 @@ let isMultimodal = !!(imagePaths?.length);
           // through the token stream.
           if (knowledgeResult.liveNegotiationResponse) {
             this.negotiationCoachingHandler?.(knowledgeResult.liveNegotiationResponse);
+            // The words to say are also the answer of this question's own row. Without them the card was followed by
+            // "The model did not produce an answer in time" (2026-12-26).
+            const toSay = String((knowledgeResult.liveNegotiationResponse as { exactScript?: unknown }).exactScript ?? '').trim();
+            if (toSay) yield toSay;
             return;
           }
           // Inject knowledge system prompt — prepend CORE_IDENTITY so the
@@ -13354,7 +13448,7 @@ let isMultimodal = !!(imagePaths?.length);
           const groqModelId = this.isGroqModel(this.cloudSelectionId()) ? this.cloudSelectionId() : GROQ_MODEL;
           this.noteAnsweringAi(abortSignal, 'groq', groqModelId);
           // CACHE: pass system separately so Groq prefix-cache hits across turns.
-          yield* this.trackCommit(this.streamWithGroq(userContent, groqModelId, finalGroqSystem, abortSignal), commit);
+          yield* this.trackCommit(this.streamWithGroq(userContent, groqModelId, finalGroqSystem, abortSignal, false, { fitToLimits: true }), commit);
           return;
         } catch (e: any) {
           // A 401 still disables local Groq for the session even post-commit —
@@ -13442,12 +13536,14 @@ let isMultimodal = !!(imagePaths?.length);
       // failure sentence below is still the last word — it just now speaks only
       // once every rung, including the hedge, has failed.
       const commit = { emitted: false };
+      // This turn's endpoint, also for a parallel retry opened after the user picked another model.
+      const endpoint = this.customProvider;
       try {
         yield* this.trackCommit(
           this.streamSelectedProviderWithFailover({
             id: 'custom',
-            name: `Custom (${this.customProvider.name})`,
-            open: (sig) => this.streamWithCustom(message, context, imagePaths, finalSystemPrompt, sig),
+            name: `Custom (${endpoint.name})`,
+            open: (sig) => this.streamWithCustom(message, context, imagePaths, finalSystemPrompt, sig, endpoint),
             userContent, finalSystemPrompt, thinkingBudget, abortSignal,
             hasImages: Boolean(isMultimodal && imagePaths?.length),
           }),
@@ -13482,7 +13578,7 @@ let isMultimodal = !!(imagePaths?.length);
         finalSystemPrompt,
         message,
         context || "",
-        imagePaths?.[0],
+        imagePaths,
         this.activeCurlProvider.responsePath
       );
       yield response;
@@ -13715,7 +13811,7 @@ let isMultimodal = !!(imagePaths?.length);
         const groqSystem = systemPromptOverride ? baseSystemPrompt : GROQ_SYSTEM_PROMPT;
         const finalGroqSystem = this.injectLanguageInstruction(groqSystem);
         // CACHE: pass system separately so Groq prefix-cache hits across turns.
-        yield* this.trackCommit(this.streamWithGroq(userContent, this.currentModelId, finalGroqSystem, abortSignal), commit);
+        yield* this.trackCommit(this.streamWithGroq(userContent, this.currentModelId, finalGroqSystem, abortSignal, false, { fitToLimits: true }), commit);
         return;
       } catch (e: any) {
         // 413 / 429 / 5xx on Groq → fall through to Natively / Gemini cascade
@@ -13843,12 +13939,7 @@ let isMultimodal = !!(imagePaths?.length);
         // dead. Image-bearing requests skip this rung (custom providers typically
         // can't carry images unless explicitly multimodal-flagged) — the vision
         // chain at streamVisionWithFallback handles image scenarios.
-        //
-        // streamWithCustom reads `this.customProvider` from the instance, so we
-        // install the picked one for the duration of the race and restore in
-        // the outer finally below. The race is bounded — install/restore is a
-        // synchronous span, no concurrent streams see the temporary install.
-        const raceCustomRestore = this.installConfiguredCustomForRace(textProviders, message, context, finalSystemPrompt, isMultimodal, imagePaths);
+        this.addConfiguredCustomRung(textProviders, message, context, finalSystemPrompt, isMultimodal, imagePaths);
 
         // Let a configured spare actually land when the gateway stalls
         // (2026-09-10). Measured with api.natively.software flapping and a
@@ -13875,7 +13966,17 @@ let isMultimodal = !!(imagePaths?.length);
         }
 
         if (textProviders.length > 0) {
-          const ordered = orderTextByHealth(textProviders, this.textHealth, Date.now());
+          const now = Date.now();
+          // Natively is the user's pick and stays first while it is healthy, as
+          // the picked Gemini model does in streamGeminiTextCascade. Ordered by
+          // measured first word alone, a faster spare took over for the rest of
+          // the session after one failed turn, or as soon as the user came here
+          // from another model (2026-12-24). An open breaker still moves it back.
+          const nativelyRung = textProviders[0];
+          const healthOrdered = orderTextByHealth(textProviders, this.textHealth, now);
+          const ordered = (this.textHealth.get(nativelyRung.id)?.openUntil ?? 0) <= now
+            ? [nativelyRung, ...healthOrdered.filter((p) => p !== nativelyRung)]
+            : healthOrdered;
           const raceStart = Date.now();
           let committedProvider: string | null = null;
           telemetryService.track({ name: 'provider_race_started', properties: { candidates: ordered.map(p => p.id), path: 'text' } });
@@ -13932,12 +14033,8 @@ let isMultimodal = !!(imagePaths?.length);
             }
             lastProviderError = raceErr;
             console.warn('[LLMHelper] Text TTFT race exhausted, falling through to Gemini:', raceErr?.message);
-            telemetryService.track({ name: 'provider_error', durationMs: Date.now() - raceStart, properties: { path: 'text', stage: 'race_exhausted' } });
+            telemetryService.track({ name: 'provider_error', durationMs: Date.now() - raceStart, properties: { path: 'text', stage: 'race_exhausted', ...errorFields(raceErr) } });
             // Fall through to the Gemini block below as the final safety net.
-          } finally {
-            // Restore this.customProvider in case installConfiguredCustomForRace
-            // swapped it for the duration of the race.
-            if (raceCustomRestore) raceCustomRestore();
           }
         }
       }
@@ -14026,8 +14123,7 @@ let isMultimodal = !!(imagePaths?.length);
     // `this.customProvider` is null in that scenario (setModel wipes it on a
     // non-custom selection), so the early-return at the top of _streamChatInner
     // does not fire. We consult `this.configuredCustomProviders` (preserved
-    // across setModel) and temporarily install the picked one as the active
-    // customProvider for the duration of the streamWithCustom call only.
+    // across setModel) and hand the picked one to streamWithCustom.
     //
     // Text-only — if a multimodal request falls through to here, skip the custom
     // rung (it may silently drop the image) and let the final throw fire. The
@@ -14038,11 +14134,9 @@ let isMultimodal = !!(imagePaths?.length);
     // (settings flag isLocalOnlyMode=true) MUST NOT have a saved custom cloud
     // gateway fire as a fallback. streamWithCustom has no internal
     // isLocalOnlyMode guard (unlike every other cloud provider below), so the
-    // gate lives here. Same guard is mirrored in installConfiguredCustomForRace
+    // gate lives here. Same guard is mirrored in addConfiguredCustomRung
     // so the Natively TTFT race also respects local-only.
     if (configuredCustom && !this.isLocalOnlyMode && !(isMultimodal && imagePaths)) {
-      const prevCustom = this.customProvider;
-      this.customProvider = configuredCustom;
       // One-shot telemetry — only log the first time the fallback consults the
       // configured custom list (so the log isn't spammed on every chat).
       if (!this.configuredCustomSkipLogged) {
@@ -14051,7 +14145,7 @@ let isMultimodal = !!(imagePaths?.length);
       }
       this.noteAnsweringAi(abortSignal, 'custom');
       try {
-        yield* this.trackCommit(this.streamWithCustom(message, context, undefined, finalSystemPrompt, abortSignal), commit);
+        yield* this.trackCommit(this.streamWithCustom(message, context, undefined, finalSystemPrompt, abortSignal, configuredCustom), commit);
         return;
       } catch (e: any) {
         if (commit.emitted) {
@@ -14064,11 +14158,6 @@ let isMultimodal = !!(imagePaths?.length);
         lastProviderError = e;
         this.noteAiFailed(abortSignal, e);
         console.warn(`[LLMHelper] Configured custom last-resort failed: ${e?.message || e}`);
-      } finally {
-        // Restore — never leave a non-active customProvider on the instance,
-        // since downstream code (assertOutboundScopes, vision chain, etc.) reads
-        // this.customProvider and would otherwise fire for the wrong provider.
-        this.customProvider = prevCustom;
       }
     }
 
@@ -14438,6 +14527,7 @@ let isMultimodal = !!(imagePaths?.length);
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
     let buf = '';
+    let ended = false; // "[DONE]" was read
 
     try {
       outer: while (true) {
@@ -14454,7 +14544,7 @@ let isMultimodal = !!(imagePaths?.length);
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue;
           const payload = line.slice(6).trim();
-          if (payload === '[DONE]') break outer;
+          if (payload === '[DONE]') { ended = true; break outer; }
 
           let chunk: any;
           try { chunk = JSON.parse(payload); } catch { continue; }
@@ -14567,7 +14657,10 @@ let isMultimodal = !!(imagePaths?.length);
       // terminate the app. Switching AI actions quickly (Ctrl+1 then Ctrl+2 …)
       // aborts one stream per switch, so this was reachable in normal use.
       // Same idiom as CodexCliService/OllamaBootstrap.
-      try { reader.cancel().catch(() => { /* already torn down */ }); } catch { }
+      // A whole answer is read to its end instead: a cancel closes the
+      // connection the next question would use (keptApiConnection.ts).
+      if (ended) readToItsEnd(reader);
+      else try { reader.cancel().catch(() => { /* already torn down */ }); } catch { }
       abortSignal?.removeEventListener('abort', onCallerAbort);
     }
   }
@@ -14582,7 +14675,7 @@ let isMultimodal = !!(imagePaths?.length);
    * `userMessage`) so Groq's prefix cache hits across turns. See generateWithGroq
    * for the full rationale. The single-arg form is retained for legacy callers.
    */
-  private async * streamWithGroq(userMessage: string, modelId: string = GROQ_MODEL, systemPrompt?: string, abortSignal?: AbortSignal, strictModel = false): AsyncGenerator<string, void, unknown> {
+  private async * streamWithGroq(userMessage: string, modelId: string = GROQ_MODEL, systemPrompt?: string, abortSignal?: AbortSignal, strictModel = false, opts?: { fitToLimits?: boolean }): AsyncGenerator<string, void, unknown> {
     if (this.isLocalOnlyMode) throw new Error("Cloud providers disabled in local-only mode");
     if (!this.groqClient) throw new Error("Groq client not initialized");
     this.assertOutboundScopes('groq', userMessage);
@@ -14608,7 +14701,7 @@ let isMultimodal = !!(imagePaths?.length);
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'groq', classification: 'sdk_request_object_before_serialization', payload: request,
     });
-    const stream = await this.createGroqCompletion(request, { signal: abortSignal, strictModel });
+    const stream = await this.createGroqCompletion(request, { signal: abortSignal, strictModel, fitToLimits: opts?.fitToLimits });
 
     try {
       for await (const chunk of stream) {
@@ -14649,10 +14742,11 @@ let isMultimodal = !!(imagePaths?.length);
     messages.push({ role: "user", content: contentParts });
 
     if (abortSignal?.aborted) return;
-    const stream = await this.groqClient.chat.completions.create({
+    const client = this.groqClient;
+    const stream = await sendWithinGroqLimits({
       model: modelId,
       messages,
-      stream: true,
+      stream: true as const,
       max_tokens: 8192,
       temperature: 1,
       top_p: 1,
@@ -14662,7 +14756,7 @@ let isMultimodal = !!(imagePaths?.length);
       // screenshot turn). Applied here rather than via createGroqCompletion
       // because that ladder's fallback rung is text-only.
       ...groqReasoningParams(GROQ_VISION_MODEL),
-    }, { signal: abortSignal });
+    }, (request) => client.chat.completions.create(request, { signal: abortSignal }));
 
     try {
       for await (const chunk of stream) {
@@ -14704,7 +14798,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     const cacheKey = this.getOpenAiPromptCacheKey(systemPrompt);
     if (abortSignal?.aborted) return;
-    const request = {
+    const plain = {
       model,
       messages,
       stream: true as const,
@@ -14715,10 +14809,11 @@ let isMultimodal = !!(imagePaths?.length);
       ...openaiReasoningParam(model), // minimal reasoning for gpt-5/o-series (fast TTFT)
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
     };
+    const request = this.markedForOpenAi(plain);
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'openai', classification: 'sdk_request_object_before_serialization', payload: request,
     });
-    const stream = await this.openaiClient.chat.completions.create(request, { signal: abortSignal, ...sdkRetryOptions(abortSignal) });
+    const stream = await this.sendToOpenAi(request, plain, { signal: abortSignal, ...sdkRetryOptions(abortSignal) });
 
     try {
       for await (const chunk of stream) {
@@ -14762,7 +14857,7 @@ let isMultimodal = !!(imagePaths?.length);
       ...claudeLowLatencyEffort(model),
       // CACHE BOUNDARY: system blocks are static; dynamic content lives in `messages` only.
       ...(systemPrompt ? { system: this.buildClaudeSystemBlocks(systemPrompt, model) } : {}),
-      messages: [{ role: "user" as const, content: userMessage }],
+      messages: [{ role: "user" as const, content: this.claudeUserContent(userMessage) }],
     };
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'claude', classification: 'sdk_request_object_before_serialization', payload: request,
@@ -15048,15 +15143,16 @@ let isMultimodal = !!(imagePaths?.length);
 
     const cacheKey = this.getOpenAiPromptCacheKey(systemPrompt);
     if (abortSignal?.aborted) return;
-    const stream = await this.openaiClient.chat.completions.create({
+    const plain = {
       model,
       messages,
-      stream: true,
+      stream: true as const,
       // OPENAI_NO_SAMPLING_PARAMS — do NOT add temperature/seed/top_p here (gpt-5/o-series 400 on them).
       max_completion_tokens: model.toLowerCase().includes('claude') ? this.getClaudeMaxOutput(model) : getOpenAiMaxOutput(model, MAX_OUTPUT_TOKENS),
       ...openaiReasoningParam(model), // minimal reasoning for gpt-5/o-series (fast TTFT)
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
-    }, { signal: abortSignal });
+    };
+    const stream = await this.sendToOpenAi(this.markedForOpenAi(plain), plain, { signal: abortSignal });
 
     try {
       for await (const chunk of stream) {
@@ -15199,12 +15295,10 @@ let isMultimodal = !!(imagePaths?.length);
     // CACHE BOUNDARY: static system content lives in `config.cachedContent`
     // (or `config.systemInstruction` on fallback); dynamic content stays in `contents`.
     //
-    // LATENCY (perf fix): use the NON-BLOCKING cache resolve. A cache HIT returns
-    // the name synchronously; a MISS returns null instantly and warms the cache
-    // in the BACKGROUND for the next request. This moves the multi-second
-    // `caches.create` round-trip OFF the first-token path — measured at 2.4s of
-    // dead time before any token when create ran inline. On a miss this request
-    // streams immediately with `systemInstruction` (implicit caching still helps).
+    // Never waits: a live cache is named at once, and without one the prompt itself is
+    // sent (Google keeps a repeated beginning by itself). GeminiPromptCache decides when a
+    // cache is worth its price and makes it beside the question; made in front of it, it
+    // cost 2.4 s before the first word.
     const cacheName = systemInstruction
       ? this.geminiPromptCache.getCachedOrWarmInBackground(this.client, model, systemInstruction)
       : null;
@@ -15258,7 +15352,7 @@ let isMultimodal = !!(imagePaths?.length);
       streamResult = await this.client.models.generateContentStream(request);
     } catch (err: any) {
       if (isAbortError(err)) return;
-      // The cache may have expired between getOrCreate() and this call. If we
+      // The cache may have ended between its name being given and this call. If we
       // see a cache-related error, drop the entry and retry with systemInstruction.
       const msg = String(err?.message || err);
       if (cacheName && /cached?[\s_]?content|not\s*found|expired/i.test(msg)) {
@@ -15437,10 +15531,10 @@ let isMultimodal = !!(imagePaths?.length);
     const ollamaNumCtx = ollamaRequestContext(ollamaModel);
     {
       const maxCtx = ollamaNumCtx;
-      const total = estimateTokens(systemPrompt) + estimateTokens(userContent) + 2000;
+      const total = promptTokens(systemPrompt) + promptTokens(userContent) + 2000;
       if (total > maxCtx) {
         console.warn('[Ollama] context overflow', { model: ollamaModel, total, max: maxCtx });
-        userContent = trimUserContentToFit(userContent, userContentRoomChars(maxCtx, systemPrompt));
+        userContent = trimUserContentToTokens(userContent, userContentRoomTokens(maxCtx, systemPrompt));
       }
     }
 
@@ -15478,15 +15572,15 @@ let isMultimodal = !!(imagePaths?.length);
 
     const decoder = new TextDecoder();
     let buffer = '';
+    let said = false;
     try {
       const streamBody: any = {
         model: ollamaModel,
         messages,
         stream: true,
-        // Keep the model resident between turns so we don't re-pay the cold-load
-        // tax (8-12s for a 7-9B model) on every request after a pause. Pinned to
-        // "-1" once prewarm has warmed it; see ollamaKeepAlive.
-        keep_alive: this.ollamaKeepAlive,
+        // Held for a whole meeting, so that a question after a long pause does not
+        // wait 8 to 12 s for the model to load (ollamaHold).
+        keep_alive: this.ollamaHold.keepAliveFor(this.ollamaUrl, ollamaModel),
         options: {
           temperature: getModelCapabilities(ollamaModel, true).tier === 'local-small' ? 0.2 : 0.7,
           top_p: getModelCapabilities(ollamaModel, true).tier === 'local-small' ? 0.8 : undefined,
@@ -15552,33 +15646,35 @@ let isMultimodal = !!(imagePaths?.length);
         while ((nl = buffer.indexOf('\n')) !== -1) {
           const line = buffer.slice(0, nl).trim();
           buffer = buffer.slice(nl + 1);
-          if (!line) continue;
-          try {
-            const json = JSON.parse(line);
-            const piece = json?.message?.content;
-            if (piece) yield piece;
-            if (json?.done) return;
-          } catch {
-            // ignore partial json
-          }
+          const { piece, done } = LLMHelper.readOllamaLine(line);
+          if (piece) { said = true; yield piece; }
+          if (done) return;
         }
       }
       const tail = (buffer + decoder.decode()).trim();
       if (tail) {
-        try {
-          const json = JSON.parse(tail);
-          const piece = json?.message?.content;
-          if (piece) yield piece;
-        } catch {
-          // ignore
-        }
+        const { piece } = LLMHelper.readOllamaLine(tail);
+        if (piece) { said = true; yield piece; }
       }
     } catch (e: any) {
       if (strictErrors) throw e;
+      // The caller stopped it: not a failure, and nobody is reading.
+      if (abortSignal?.aborted) return;
       console.error('[LLMHelper] Ollama streaming failed:', e?.message || e);
       this.noteAnswerError(abortSignal, e);
+      // Stopped in the middle: marked cut off, like every other provider. The
+      // sentence below behind half an answer read as part of it.
+      if (said) { yield LLMHelper.TRUNCATION_SENTINEL; return; }
       yield `Error: Failed to stream from Ollama (${e?.message || 'unknown'}).`;
     }
+  }
+
+  /** One line of Ollama's /api/chat stream. Throws the error Ollama reports in it: `{"error": …}` can come after half an answer, with HTTP 200. */
+  private static readOllamaLine(line: string): { piece: string; done: boolean } {
+    let json: any;
+    try { json = JSON.parse(line); } catch { return { piece: '', done: false }; } // partial JSON
+    if (json?.error) throw new Error(typeof json.error === 'string' ? json.error : JSON.stringify(json.error));
+    return { piece: json?.message?.content || '', done: json?.done === true };
   }
 
   /** One-shot, abort-aware raw cURL adapter for Direct Assist. */
@@ -15600,20 +15696,11 @@ let isMultimodal = !!(imagePaths?.length);
 
     // @ts-ignore third-party parser has no useful declaration for its result
     const curlConfig = curl2Json(provider.curlCommand);
-    let base64Image = '';
-    const imagePath = imagePaths[0];
-    if (imagePath) {
-      try {
-        base64Image = (await fs.promises.readFile(imagePath)).toString('base64');
-      } catch {
-        throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment could not be read.');
-      }
-    }
+    const pictures = await this.customEndpointPictures(imagePaths, userMessage.length, true);
 
-    const fullPrompt = systemPrompt ? `${systemPrompt}\n\n${userMessage}` : userMessage;
     const variables = {
-      TEXT: JSON.stringify(fullPrompt).slice(1, -1),
-      IMAGE_BASE64: base64Image,
+      // As written, not escaped: see chatWithCurl.
+      TEXT: systemPrompt ? `${systemPrompt}\n\n${userMessage}` : userMessage,
     };
     // applyCurlVariables, not three raw deepVariableReplacer calls. This
     // function arrived with the main merge still calling the older helper,
@@ -15622,9 +15709,7 @@ let isMultimodal = !!(imagePaths?.length);
     // stricter: it percent-encodes the URL (an unencoded &, # or space in a
     // substituted value rewrites the request shape) and strips control
     // characters from header values.
-    const { url, headers, data: substituted } = applyCurlVariables(curlConfig, variables);
-    let data = substituted;
-    if (base64Image && imagePath) data = injectImageIntoMessages(data, base64Image, imagePath);
+    const { url, headers, data } = applyCurlVariables(curlConfig, variables, pictures);
 
     // The metadata-host guard, NOT validateUrlForSsrf — the same policy the
     // other two custom-provider transports use.
@@ -15646,17 +15731,24 @@ let isMultimodal = !!(imagePaths?.length);
       throw new DirectAssistError('INVALID_REQUEST', `The custom provider endpoint was refused: ${blockedHost}`);
     }
 
-    const response = await axios({
-      method: curlConfig.method || 'POST',
-      url,
-      headers,
-      data,
-      timeout: 60_000,
-      signal: abortSignal,
-      // The initial URL is validated immediately above. Refuse redirects so
-      // Axios cannot resend Direct Assist data to an unvalidated destination.
-      maxRedirects: 0,
-    });
+    let response;
+    try {
+      response = await axios({
+        method: curlConfig.method || 'POST',
+        url,
+        headers,
+        data,
+        timeout: 60_000,
+        signal: abortSignal,
+        // The initial URL is validated immediately above. Refuse redirects so
+        // Axios cannot resend Direct Assist data to an unvalidated destination.
+        maxRedirects: 0,
+      });
+    } catch (error: any) {
+      if (abortSignal?.aborted || pictures.length < 2 || !LLMHelper.MAYBE_TOO_MANY_PICTURES.has(error?.response?.status)) throw error;
+      yield* this.streamWithDirectCurl(provider, userMessage, systemPrompt, imagePaths.slice(0, 1), abortSignal);
+      return;
+    }
     if (abortSignal?.aborted) return;
 
     const answer = provider.responsePath
@@ -15692,56 +15784,13 @@ let isMultimodal = !!(imagePaths?.length);
         throw new ProviderDisabledError(selectedCustomProvider.id);
       }
     } else {
-      this.assertOutboundScopes('custom_provider', message, imagePaths);
+      this.assertOutboundScopes('custom_provider', message, imagePaths, [], selectedCustomProvider);
     }
 
     const curlCommand = selectedCustomProvider.curlCommand;
     const requestConfig = curl2Json(curlCommand);
 
-    let base64Image = "";
-    // Tracks the ENCODED file, not the original: the optimizer turns a .png
-    // screenshot into JPEG and the declared mime type is derived from this
-    // path, so pointing it at imagePaths[0] declares a mime that contradicts
-    // the bytes. Assigned from sourcePath below and re-pointed at
-    // optimized.path when the optimizer runs.
-    let preparedImagePath: string | undefined;
-    if (imagePaths?.length) {
-      const sourcePath = imagePaths[0];
-      // Raw fallback bytes retain the source file's MIME/extension. Successful
-      // optimization replaces this with ImageOptimizer's MIME-correct temp
-      // path (balanced commonly converts PNG to .jpg).
-      preparedImagePath = sourcePath;
-      try {
-        // 2026-07-19: same image-size fix as executeCustomProvider (see that
-        // method for the full rationale). Optimize before base64-encoding so the
-        // wire payload stays under the 10 MB Anthropic per-image limit.
-        // Use the first image for custom providers (they typically only support one).
-        const optimized = await getImageOptimizer().optimize(sourcePath, {
-          profile: this.imageProfileFor('balanced', 0),
-          provider: 'custom',
-          cacheKey: sourcePath,
-        });
-        base64Image = await getImageOptimizer().getBase64(optimized);
-        preparedImagePath = optimized.path;
-      } catch (e) {
-        if (!strictErrors) {
-          console.warn(
-            "[LLMHelper] streamWithCustom: image optimization failed, falling back to raw read:",
-            e,
-          );
-        }
-        try {
-          const data = await fs.promises.readFile(sourcePath);
-          base64Image = data.toString("base64");
-          preparedImagePath = sourcePath;
-        } catch (e2) {
-          if (strictErrors) {
-            throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment could not be read.');
-          }
-          /* keep empty for legacy callers */
-        }
-      }
-    }
+    const pictures = await this.customEndpointPictures(imagePaths ?? [], 0, strictErrors);
 
     const combinedMessage = context ? `${context}\n\n${message}` : message;
     const directCustomMode = strictErrors && Boolean(providerOverride);
@@ -15760,21 +15809,12 @@ let isMultimodal = !!(imagePaths?.length);
       SYSTEM_PROMPT: systemPrompt,
       USER_MESSAGE: message,
       CONTEXT: context || "",
-      IMAGE_BASE64: base64Image,
     };
 
     // One helper for all three executors: the body keeps the raw values it
     // needs, while the URL is percent-encoded and header values have control
     // characters stripped. See applyCurlVariables.
-    const { url, headers, data: _sub } = applyCurlVariables(requestConfig, variables);
-    let body = _sub;
-
-    // Auto-upgrade last user message to multimodal content array when an image is present.
-    // No-op for non-OpenAI formats and templates already containing a proper image_url part.
-    // preparedImagePath — not imagePaths[0] — so the declared mime matches the bytes.
-    if (base64Image && preparedImagePath) {
-      body = injectImageIntoMessages(body, base64Image, preparedImagePath);
-    }
+    const { url, headers, data: body } = applyCurlVariables(requestConfig, variables, pictures);
 
     // ONE check, not two. An earlier resolution of this merge ran
     // validateUrlForSsrf here as well, on the stated reasoning that it "rejects
@@ -15823,6 +15863,16 @@ let isMultimodal = !!(imagePaths?.length);
     // 6's "first byte" and this are the same instant; TTFT, measured by the
     // deadline driver, is the first PARSED event and is a separate number.)
     const customConnectStartedAt = Date.now();
+    // "data: [DONE]" was read: the answer is whole, whatever becomes of the
+    // connection. One that breaks then marked the answer as cut off, and one the
+    // server leaves open kept it "being written".
+    let finished = false;
+    let closeAfterDone: ReturnType<typeof setTimeout> | null = null;
+    const noteDone = (line: string): void => {
+      if (finished || !/^data:\s*\[DONE\]$/.test(line.trim())) return;
+      finished = true;
+      closeAfterDone = setTimeout(() => streamAbort.abort(), 1_500);
+    };
     try {
       const response = await fetch(url, {
         method: requestConfig.method || 'POST',
@@ -15847,7 +15897,8 @@ let isMultimodal = !!(imagePaths?.length);
         // all, so nothing that already depends on it changes. Everything below
         // is the NON-strict path, which used to yield the error as if it were an
         // answer.
-        if (strictErrors) {
+        const onePicture = pictures.length > 1 && LLMHelper.MAYBE_TOO_MANY_PICTURES.has(response.status);
+        if (strictErrors && !onePicture) {
           const error = new Error(`Custom Provider returned HTTP ${response.status}`) as Error & { status?: number };
           error.status = response.status;
           throw error;
@@ -15857,6 +15908,11 @@ let isMultimodal = !!(imagePaths?.length);
         // and SensitiveLogRedaction pins this exact line as the redaction-safe
         // shape (status only, never a body snippet).
         console.error('[LLMHelper] Custom Provider stream HTTP error', { status: response.status });
+        if (onePicture) {
+          void response.body?.cancel().catch(() => {});
+          yield* this.streamWithCustom(message, context, imagePaths?.slice(0, 1), systemPrompt, abortSignal, selectedCustomProvider, strictErrors, bypassCloudDataScopes);
+          return;
+        }
         // THROW, never yield. Yielding made a provider failure indistinguishable
         // from an answer: every consumer of this generator decides "did the
         // provider work?" by whether a non-empty first chunk arrived, so a 500
@@ -15889,31 +15945,18 @@ let isMultimodal = !!(imagePaths?.length);
       // !yieldedAny fallback, and without the path the user saw
       // `{"data":{"answer":"..."}}` instead of the answer.
       //
-      // Safe to pass unconditionally: parseStreamLine ignores it for `data: `
+      // Safe to pass unconditionally: parseStreamLine ignores it for `data:`
       // SSE frames, which are deltas a whole-body path cannot address, and
       // applies it only to a complete JSON object.
       const parseCompleteChunkFrame = (): { complete: boolean; item: string | null } => {
         const trimmed = lineBuffer.trim();
-        if (!trimmed) return { complete: false, item: null };
-        if (trimmed.startsWith('data: ')) {
-          const payload = trimmed.slice(6).trim();
-          if (payload === '[DONE]') return { complete: true, item: null };
-          try {
-            JSON.parse(payload);
-            return { complete: true, item: this.parseStreamLine(trimmed, this.customProvider?.responsePath) };
-          } catch {
-            return { complete: false, item: null };
-          }
-        }
-        if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-          try {
-            JSON.parse(trimmed);
-            return { complete: true, item: this.parseStreamLine(trimmed, this.customProvider?.responsePath) };
-          } catch {
-            return { complete: false, item: null };
-          }
-        }
-        return { complete: false, item: null };
+        const payload = trimmed.startsWith('data:') ? trimmed.slice(5).trim()
+          : trimmed.startsWith('{') && trimmed.endsWith('}') ? trimmed : '';
+        if (!payload) return { complete: false, item: null };
+        if (payload === '[DONE]') return { complete: true, item: null };
+        try { JSON.parse(payload); } catch { return { complete: false, item: null }; }
+        // Outside the try: an error the endpoint reports in the frame is thrown.
+        return { complete: true, item: this.parseStreamLine(trimmed, selectedCustomProvider.responsePath) };
       };
 
       // @ts-ignore
@@ -15928,8 +15971,9 @@ let isMultimodal = !!(imagePaths?.length);
         lineBuffer = lines.pop() ?? "";
         for (const line of lines) {
           if (line.trim().length === 0) continue;
+          noteDone(line);
 
-          const items = this.parseStreamLine(line, this.customProvider?.responsePath);
+          const items = this.parseStreamLine(line, selectedCustomProvider.responsePath);
           if (items) {
             yield items;
             yieldedAny = true;
@@ -15940,6 +15984,7 @@ let isMultimodal = !!(imagePaths?.length);
         // otherwise retain it as a fragmented line for the next chunk.
         const chunkFrame = parseCompleteChunkFrame();
         if (chunkFrame.complete) {
+          noteDone(lineBuffer);
           lineBuffer = "";
           if (chunkFrame.item) {
             yield chunkFrame.item;
@@ -15955,7 +16000,7 @@ let isMultimodal = !!(imagePaths?.length);
       fullBody += decoderTail;
       lineBuffer += decoderTail;
       if (lineBuffer.trim().length > 0) {
-        const item = this.parseStreamLine(lineBuffer, this.customProvider?.responsePath);
+        const item = this.parseStreamLine(lineBuffer, selectedCustomProvider.responsePath);
         if (item) {
           yield item;
           yieldedAny = true;
@@ -15964,14 +16009,15 @@ let isMultimodal = !!(imagePaths?.length);
 
       // If no SSE content was yielded, try parsing the full body as JSON
       // This handles non-streaming responses (e.g. Ollama with stream: false)
-      // But skip if it looks like SSE data (starts with "data: ")
-      if (!yieldedAny && fullBody.trim().length > 0 && !fullBody.trim().startsWith("data: ")) {
+      // But skip an event stream, whichever field or comment it opens with:
+      // its frames are not an answer.
+      if (!yieldedAny && fullBody.trim().length > 0 && !/^\s*(?:data|event|id|retry)?:/.test(fullBody)) {
         try {
           const data = JSON.parse(fullBody);
           // Whole-body branch only. parseStreamLine deliberately keeps using the
           // shape heuristics: a responsePath aimed at a complete response body
           // does not resolve against an SSE delta chunk.
-          const extracted = this.extractCustomAnswer(data, this.customProvider?.responsePath);
+          const extracted = this.extractCustomAnswer(data, selectedCustomProvider.responsePath);
           if (extracted) yield extracted;
         } catch {
           // Not JSON, yield raw text if it's not looking like garbage
@@ -15990,6 +16036,7 @@ let isMultimodal = !!(imagePaths?.length);
       // The per-chunk `if (abortSignal?.aborted) return` above already applies
       // this rule to the success path; the error path simply never learned it.
       if (abortSignal?.aborted) return;
+      if (finished) return;
       if (strictErrors) {
         // Disambiguate OUR OWN internal stall guard (streamAbort, 30s above)
         // from a genuine provider failure before it reaches
@@ -16016,6 +16063,7 @@ let isMultimodal = !!(imagePaths?.length);
       // Always drop the listener so we don't leak a subscription on a
       // long-lived AbortSignal shared across many calls.
       abortSignal?.removeEventListener('abort', onCallerAbort);
+      if (closeAfterDone) clearTimeout(closeAfterDone);
     }
   }
 
@@ -16023,18 +16071,22 @@ let isMultimodal = !!(imagePaths?.length);
     const trimmed = line.trim();
     if (!trimmed) return null;
 
-    // 1. Handle SSE (data: ...)
+    // 1. Handle SSE (data: ...). The space after the colon is optional, and
+    //    some gateways leave it out: read as "data: " only, their raw frames
+    //    were shown as the answer.
     //    NO responsePath here on purpose: an SSE frame is a DELTA, and a path
     //    written for a complete response body ("data.answer") does not address
     //    one. Shape detection is the right tool for a delta.
-    if (trimmed.startsWith("data: ")) {
-      if (trimmed === "data: [DONE]") return null;
-      try {
-        const json = JSON.parse(trimmed.substring(6));
-        return this.extractFromCommonFormats(json);
-      } catch {
-        return null;
-      }
+    if (trimmed.startsWith("data:")) {
+      const payload = trimmed.slice(5).trim();
+      if (payload === "[DONE]") return null;
+      let json: any;
+      try { json = JSON.parse(payload); } catch { return null; }
+      // An endpoint that fails after the 200 says so in a frame. Skipped, half
+      // an answer looked finished, and an empty one had no reason.
+      const failure = customStreamFailure(json);
+      if (failure) throw failure;
+      return this.extractFromCommonFormats(json);
     }
 
     // 2. Handle raw JSON chunks (Ollama/Generic).
@@ -16062,29 +16114,25 @@ let isMultimodal = !!(imagePaths?.length);
     return new Promise(resolve => setTimeout(resolve, ms));
   }
 
-  /**
-   * Release a pinned Ollama model from RAM and reset the session keep-alive to its
-   * default. Called when the user switches the active provider AWAY from Ollama, so
-   * a prior prewarm's keep_alive:-1 pin doesn't strand the model's weights (GBs) in
-   * memory for a provider we're no longer using. Best-effort and fully swallowed —
-   * a failed unload (e.g. Ollama already stopped) must never block a model switch.
-   * `keep_alive: 0` tells Ollama to unload the model immediately after this no-op
-   * request. Captures the model name up front so a concurrent switch can't unload
-   * the wrong one.
-   */
-  private releaseOllamaPin(modelToUnload: string): void {
-    const wasPinned = this.ollamaKeepAlive === -1;
-    this.ollamaKeepAlive = "30m";
-    if (!wasPinned || !modelToUnload) return;
-    // Fire-and-forget: don't make the synchronous switch path await a network call.
-    void fetch(`${this.ollamaUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: modelToUnload, messages: [], keep_alive: 0 }),
-      signal: AbortSignal.timeout(5_000),
-    }).then(() => {
-      console.log(`[LLMHelper] Released Ollama pin: ${modelToUnload} unloaded from memory`);
-    }).catch(() => { /* unload is best-effort */ });
+  /** A meeting starts: the local model, if one is chosen, is loaded now and held until it ends. */
+  public async meetingStarted(): Promise<void> {
+    this.ollamaHold.meetingStarted();
+    if (this.useOllama) await this.prewarmPromptCache();
+  }
+
+  /** The meeting is over: what was held for it is given back in five minutes (ollamaHold). */
+  public meetingEnded(): void {
+    this.ollamaHold.meetingEnded();
+  }
+
+  /** True while a model of the user's Ollama is kept in memory for a meeting. */
+  public holdsOllamaModel(): boolean {
+    return this.ollamaHold.holding;
+  }
+
+  /** Gives it back now: the app quits, or another model was chosen. */
+  public releaseOllamaModels(): Promise<void> {
+    return this.ollamaHold.releaseNow();
   }
 
   public isUsingOllama(): boolean {
@@ -16153,7 +16201,9 @@ let isMultimodal = !!(imagePaths?.length);
   public isUsingNativelyServerCascade(): boolean {
     const pick = this.fastPickForTextTurn();
     if (pick) return pick.family === 'natively';
-    return this.currentModelId === 'natively';
+    // Not `currentModelId === 'natively'`: it stays 'natively' after a switch to
+    // Ollama or a custom endpoint, whose slow first word then got this route's 13 s.
+    return this.nativelyIsActiveModel();
   }
 
   /**
@@ -16321,7 +16371,7 @@ let isMultimodal = !!(imagePaths?.length);
     const route = (() => {
       if (pick) return this.fastPickRoute(pick.family);
       if (this.isUsingOllama() || this.isUsingCodexCli()) return 'local' as const;
-      const nativelyCascade = this.currentModelId === 'natively';
+      const nativelyCascade = this.nativelyIsActiveModel();
       if (hasImages && !nativelyCascade) return 'vision' as const;
       if (nativelyCascade) return 'server_cascade' as const;
       if (this.activeModelIsUserEndpoint()) return 'user_endpoint' as const;
@@ -16560,6 +16610,8 @@ let isMultimodal = !!(imagePaths?.length);
         for (const pid of await ollamaPidsListeningOn(port)) {
           console.log(`[LLMHelper] Ollama (PID ${pid}) holds port ${port} but does not answer. Stopping it...`);
           await stopOllamaPid(pid);
+          // A start that failed on the held port would put this one on hold.
+          require('./services/OllamaManager').OllamaManager.getInstance().forgetFailedStart(pid);
         }
       } catch (e: any) {
         console.warn('[LLMHelper] Could not stop the Ollama holding the port (non-fatal):', e?.message ?? e);
@@ -16568,6 +16620,7 @@ let isMultimodal = !!(imagePaths?.length);
       // 2. Restart Ollama through the Manager (which handles polling and background spawn)
       // We don't want to use exec('ollama serve') here directly anymore to avoid duplicate tracking
       const { OllamaManager } = require('./services/OllamaManager');
+      OllamaManager.getInstance().endOwnProcess();
       await OllamaManager.getInstance().ensureRunning({
         reason: 'user-action',
         selectedModel: this.ollamaModel || undefined,
@@ -16647,6 +16700,33 @@ let isMultimodal = !!(imagePaths?.length);
     if (this.isDeepseekModel(selected)) return { provider: 'deepseek', model: selected };
     if (this.isGeminiModel(selected)) return { provider: 'gemini', model: selected };
     return null;
+  }
+
+  /**
+   * The AI in use and the fast model, for the setup report (telemetry/setupCore.mjs,
+   * which sends a model the user runs as 'custom'). With Ollama selected, also that
+   * model's own row of its list (size, precision) and, while it is loaded, of the
+   * running ones (how much of it the graphics card holds). Never throws.
+   */
+  public async describeSetup(): Promise<{ provider?: string; model?: string; fastProvider?: string; fastModel?: string; ollama?: unknown; ollamaRunning?: unknown; ollamaHere?: boolean }> {
+    const out: { provider?: string; model?: string; fastProvider?: string; fastModel?: string; ollama?: unknown; ollamaRunning?: unknown; ollamaHere?: boolean } = {};
+    try { Object.assign(out, this.getDirectAssistSelection()); } catch { /* none selected */ }
+    try {
+      const fast = this.fastModelId;
+      if (fast) { out.fastModel = fast; out.fastProvider = this.classifyCloudModel(fast)?.provider ?? 'custom'; }
+    } catch { /* no fast model */ }
+    if (out.provider === 'ollama') {
+      out.ollamaHere = onThisComputer(this.ollamaUrl);
+      const row = async (list: 'tags' | 'ps'): Promise<unknown> => {
+        try {
+          const res = await fetch(`${this.ollamaUrl.replace('localhost', '127.0.0.1')}/api/${list}`, { signal: AbortSignal.timeout(1500) });
+          const models = res.ok ? ((await res.json()) as { models?: Array<{ name?: string }> }).models : undefined;
+          return models?.find((m) => m?.name === out.model || m?.name === `${out.model}:latest`);
+        } catch { return undefined; /* not running: the name still goes */ }
+      };
+      [out.ollama, out.ollamaRunning] = await Promise.all([row('tags'), row('ps')]);
+    }
+    return out;
   }
 
   public getDirectAssistSelection(): DirectAssistSelection {
@@ -16884,6 +16964,8 @@ let isMultimodal = !!(imagePaths?.length);
       systemPrompt: request.systemPrompt,
       userPrompt: request.userPrompt,
       imagePaths: Object.freeze([...request.imagePaths]),
+      // Announced in the prompt ("re-sent here as earlier screenshot 1"), and left behind here until 2026-12-25.
+      historyImagePaths: Object.freeze([...(request.historyImagePaths ?? [])]),
     });
     // The ladder decides WHO answers; request.selection stays the record of who
     // the user picked (the `done` event and the terminal outcome still report
@@ -17498,7 +17580,7 @@ let isMultimodal = !!(imagePaths?.length);
         if (imagePaths.length) {
           yield* this.streamWithGroqMultimodal(directUserPrompt, imagePaths, request.systemPrompt, abortSignal, model);
         } else {
-          yield* this.streamWithGroq(directUserPrompt, model, request.systemPrompt, abortSignal, true);
+          yield* this.streamWithGroq(directUserPrompt, model, request.systemPrompt, abortSignal, true, { fitToLimits: true });
         }
         return;
       case 'deepseek':
@@ -18064,6 +18146,19 @@ let isMultimodal = !!(imagePaths?.length);
     return leads ? NOTES_OWN_MODEL_CHUNK_TOKENS : undefined;
   }
 
+  /**
+   * Whether nothing but this device can write the meeting notes: a local
+   * endpoint or Ollama is selected and generateMeetingSummary has no hosted
+   * rung to seat (a new one there belongs here too). Text kept on this device
+   * goes into the notes' prompts only then.
+   */
+  public notesStayOnDevice(): boolean {
+    const hosted = this.hasNatively() || this.isCodexAvailable() || !!this.antigravityFallbackModel()
+      || !!this.groqClient || !!this.client || this.keyTextCalls().length > 0;
+    return !hosted && this.selectionStaysOnDevice()
+      && (!this.useOllama || customProviderIsLocal({ curlCommand: this.ollamaUrl }));
+  }
+
   public async generateMeetingSummary(systemPrompt: string, context: string, groqSystemPrompt?: string, opts?: MeetingSummaryCallOpts): Promise<string> {
     console.log(`[LLMHelper] generateMeetingSummary called. Context length: ${context.length}`);
     // Short-circuit on empty/whitespace context. With no transcript content to
@@ -18076,6 +18171,12 @@ let isMultimodal = !!(imagePaths?.length);
     if (!context || context.trim().length === 0) {
       console.log('[LLMHelper] Empty context — skipping summary generation.');
       return '';
+    }
+    // The backstop for text kept on this device: the providers' own checks read
+    // only the user part of a request, and the notes carry such text in the
+    // system part. The callers leave it out unless notesStayOnDevice().
+    if ([systemPrompt, groqSystemPrompt, context].some(hasOnDeviceScreenText) && !this.notesStayOnDevice()) {
+      throw new VisionPolicyError('notes', ON_DEVICE_SCREEN_REFUSED_MESSAGE);
     }
     const summaryDeniedScopes = getDeniedDataScopes(['post_call_summary'], this.getProviderScopePolicy());
     if (summaryDeniedScopes.includes('post_call_summary')) {
@@ -18126,7 +18227,12 @@ let isMultimodal = !!(imagePaths?.length);
             // summaries, which then passed the length check below and were
             // persisted as complete. `outcome` also lets that be DETECTED rather
             // than inferred from the text.
-            const { stream, outcome } = this.streamChatLongForm(`Context:\n${context}`, undefined, undefined, systemPrompt, true);
+            // The stream gives {{TEXT}} the question alone, and a command with only
+            // {{TEXT}} is what Settings asks for: the notes went out as a bare
+            // transcript, without a word of what to write (2026-12-27).
+            const own = this.customProvider;
+            const instructions = own && systemPrompt && !/\{\{\s*SYSTEM_PROMPT\s*\}\}/i.test(own.curlCommand) ? `${systemPrompt}\n\n` : '';
+            const { stream, outcome } = this.streamChatLongForm(`${instructions}Context:\n${context}`, undefined, undefined, systemPrompt, true);
             const collectChunks = async (): Promise<string> => {
               let result = '';
               for await (const chunk of stream) {
@@ -18519,10 +18625,10 @@ let isMultimodal = !!(imagePaths?.length);
     // Switching to a DIFFERENT Ollama model (or host): unload the old pinned model
     // so we don't keep two models resident. The new model re-pins on next prewarm.
     if (this.useOllama && this.ollamaModel && (model ? model !== this.ollamaModel : false)) {
-      this.releaseOllamaPin(this.ollamaModel);
+      void this.releaseOllamaModels();
     } else if (this.useOllama && url && url !== this.ollamaUrl) {
-      // Changing host: the pin lived on the old host; just reset the local flag.
-      this.ollamaKeepAlive = "30m";
+      // Another address: what is held at the old one is given back there.
+      void this.releaseOllamaModels();
     }
     this.useOllama = true;
     if (url) this.ollamaUrl = url;
@@ -18567,14 +18673,14 @@ let isMultimodal = !!(imagePaths?.length);
       throw new Error("No Gemini API key provided and no existing client");
     }
 
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.useOllama = false;
     this.customProvider = null;
     // console.log(`[LLMHelper] Switched to Gemini: ${this.geminiModel}`);
   }
 
   public async switchToCustom(provider: CustomProvider): Promise<void> {
-    if (this.useOllama) this.releaseOllamaPin(this.ollamaModel);
+    if (this.useOllama) void this.releaseOllamaModels();
     this.customProvider = provider;
     this.useOllama = false;
     this.client = null;
@@ -18612,8 +18718,12 @@ let isMultimodal = !!(imagePaths?.length);
   }
   /**
    * Universal Chat (Non-streaming)
+   *
+   * `ignoreKnowledgeMode`: true for a task that is not a question to the user
+   * (rewriting text they wrote). Left false, Profile Intelligence reads the
+   * message as an interview question and replaces `systemPromptOverride`.
    */
-  public async chat(message: string, imagePaths?: string[], context?: string, systemPromptOverride?: string, skipModeInjection: boolean = false): Promise<string> {
+  public async chat(message: string, imagePaths?: string[], context?: string, systemPromptOverride?: string, skipModeInjection: boolean = false, ignoreKnowledgeMode: boolean = false): Promise<string> {
     // F3 (code-review 2026-08-14): this is a BUFFERED caller — nothing is
     // shown to a user mid-stream, so the streaming path's "end by returning,
     // never throw" contract does not apply here. When the post-commit
@@ -18621,7 +18731,7 @@ let isMultimodal = !!(imagePaths?.length);
     // cap), a partial buffer must surface as an ERROR — callers like
     // modes:generate-from-brief persist this return value as a completed
     // generation, which is exactly how mid-sentence artifacts were saved.
-    const { stream, outcome } = this.streamChatWithOutcome(message, imagePaths, context, systemPromptOverride, false, skipModeInjection);
+    const { stream, outcome } = this.streamChatWithOutcome(message, imagePaths, context, systemPromptOverride, ignoreKnowledgeMode, skipModeInjection);
     let fullResponse = "";
     for await (const chunk of stream) {
       fullResponse += chunk;
@@ -18629,6 +18739,10 @@ let isMultimodal = !!(imagePaths?.length);
     if (outcome.truncated) {
       throw new Error('Generation ended before completion (provider stream truncated) — partial output discarded rather than saved as complete.');
     }
+    // The sentence the overlay shows when a custom endpoint or Ollama fails. A
+    // caller here would paste it as the dictated text, or save it as a button's
+    // instruction.
+    if (isProviderErrorProse(fullResponse)) throw new Error(fullResponse.trim());
     return fullResponse;
   }
 

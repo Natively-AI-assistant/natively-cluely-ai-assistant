@@ -1,9 +1,5 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import { TaskItem, TaskList } from '@tiptap/extension-list';
-import { Placeholder } from '@tiptap/extensions';
-import { Markdown } from '@tiptap/markdown';
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
 import type { Node as PMNode } from '@tiptap/pm/model';
@@ -12,6 +8,7 @@ import { FileText, Heading1, LayoutGrid, List, ListChecks, ListOrdered, Heading2
 import { SLASH_ITEMS, findMatchRanges, slashEntries, slashQuery, stepMatch, type SlashCommand, type SlashEntry } from './notesEditorModel';
 import { NOTE_TEMPLATES, quickNoteTemplates } from '../../../electron/services/meeting/noteTemplates';
 import { isWordDelete } from '../../lib/stealthEdit.mjs';
+import { notesExtensions } from './notesMarkdown';
 
 /**
  * The notepad's page (2026-10-20), on Granola's editor: Tiptap with headings,
@@ -21,8 +18,8 @@ import { isWordDelete } from '../../lib/stealthEdit.mjs';
  * No toolbar on a selection: Granola's live page has none (⌘B / ⌘I / ⌘U work).
  *
  * The text stays markdown (getMarkdown / setContent with contentType
- * markdown), so main, the notes prompt and the meeting page read what they
- * always read: "#" headings and "- " points.
+ * markdown, written and read in notesMarkdown.ts), so main, the notes prompt
+ * and the meeting page read what they always read: "#" headings and "- " points.
  *
  * Typed into without focus (NotesWindow.tsx's keyboard hook): `typeKey` puts
  * each key at the selection, through the same input rules and Enter /
@@ -168,26 +165,14 @@ export const NotesEditor = forwardRef<NotesEditorHandle, {
     };
 
     const slashItems = slash ? entriesFor(slash.query) : [];
+    const [extensions] = useState(() => [...notesExtensions(), NotesMarks]);
 
     const editor = useEditor({
         immediatelyRender: true,
         editable,
         content: value,
         contentType: 'markdown',
-        extensions: [
-            StarterKit.configure({
-                heading: { levels: [1, 2, 3] },
-                code: false,
-                codeBlock: false,
-                blockquote: false,
-                link: { openOnClick: false, autolink: true, linkOnPaste: true },
-            }),
-            TaskList,
-            TaskItem.configure({ nested: false }),
-            Placeholder.configure({ placeholder: 'Write notes' }),
-            Markdown,
-            NotesMarks,
-        ],
+        extensions,
         editorProps: {
             attributes: { class: 'notes-editor outline-none', 'aria-label': 'Meeting notes', spellcheck: 'true' },
             handleKeyDown: (_view, event) => {

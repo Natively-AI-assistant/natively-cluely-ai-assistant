@@ -1,6 +1,7 @@
 import { describeProbeError } from './probeError';
 import { IEmbeddingProvider } from './IEmbeddingProvider';
 import { embeddingSpaceKey } from '../embeddingSpace';
+import { refusesInput } from './inputTooLong';
 
 /**
  * A user-hosted, OpenAI-compatible embedding endpoint.
@@ -140,6 +141,7 @@ export class CustomEmbeddingProvider implements IEmbeddingProvider {
         + (res.status === 404 ? ' — check the endpoint URL and that the model is loaded.' : '')
       );
       err.status = res.status;
+      err.inputRefused = refusesInput(res.status, await res.text().catch(() => ''));
       err.provider = this.name;
       err.permanentAuthFailure = res.status === 401 || res.status === 403;
       const retryAfter = res.headers.get('retry-after');

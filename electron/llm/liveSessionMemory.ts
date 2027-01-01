@@ -109,10 +109,13 @@ export function resolveLiveFollowup(input: LiveResolveInput): SessionFollowupRes
   // `comp` inside SessionMemory.add (value-level guard), so a mislabeled salary
   // cannot leak across modes.
   let kindCount = 0;
+  let asked: string | undefined;
   for (const turn of turns) {
+    const askedBefore = asked;
+    if (turn.role === 'interviewer') asked = turn.text;
     if ((turn.text || '').trim().toLowerCase() === latestLc) continue;
     const correction = isCorrectionTurn(turn.text);
-    for (const e of extractTranscriptEntities(turn.text, turn.role)) {
+    for (const e of extractTranscriptEntities(turn.text, turn.role, askedBefore)) {
       mem.note(e.kind, e.value, turn.t, input.mode, correction ? { corrects: true } : undefined);
       kindCount++;
     }

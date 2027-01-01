@@ -19,6 +19,7 @@ const WATCH = process.argv.includes('--watch');
 const CORE_SMOKE = process.env.NATIVELY_CORE_SMOKE === '1';
 const path = require('path');
 const fs = require('fs');
+const { execFileSync } = require('child_process');
 
 const rootDir = path.resolve(__dirname, '..');
 const outDir = path.resolve(rootDir, 'dist-electron');
@@ -152,6 +153,9 @@ const buildOptions = {
     'pdfjs-dist',
     'pdf-parse',
     'mammoth',
+    // The drawing library of pdfjs-dist, a native binding: the main process opens
+    // it too on Windows (services/documentTextReader.ts, holdDrawingLibrary).
+    '@napi-rs/canvas',
     // sharp 0.35 requires its prebuilt binding through STATIC paths
     // (`require('./lib/sharp-darwin-arm64-<version>.node')` inside each
     // @img/sharp-<platform> package) so that bundlers can follow them. esbuild
@@ -162,6 +166,13 @@ const buildOptions = {
     // keeps the same runtime lookup: sharp and @img/** are shipped in
     // node_modules and listed in build.asarUnpack.
     'sharp',
+    // Loaded from node_modules the first time they are used, so their text is
+    // not part of main.js (2026-12-24). @google-cloud/speech with google-gax and
+    // grpc is only for the Google speech provider (GoogleSTT.ts requires it when
+    // it is constructed). @tavily/core is only for web search with the user's own
+    // Tavily key, and brings js-tiktoken's 5.6 MB of token tables.
+    '@google-cloud/speech',
+    '@tavily/core',
   ],
   sourcemap: true,
   jsx: 'automatic',
@@ -218,6 +229,45 @@ const recordBuildInfo = async () => {
   recordCoreOnlyBuild(outDir, CORE_ONLY);
 };
 
+// main.js compiled ahead of time for this computer's platform and CPU
+// (electron/utils/mainCodeCache.ts), so each release gets it by being built on
+// its own platform. The one for another CPU (the Intel Mac app, built on Apple
+// silicon) is made while packaging, by scripts/code-cache-for-target.cjs. Never a
+// reason to fail the build.
+const mainFile = path.resolve(outDir, 'electron/main.js');
+const writeMainCodeCache = () => {
+  for (const name of fs.readdirSync(path.dirname(mainFile))) {
+    if (name.endsWith('.v8cache')) fs.rmSync(path.join(path.dirname(mainFile), name));
+  }
+  try {
+    const { ELECTRON_RUN_AS_NODE, NODE_OPTIONS, ...env } = process.env;
+    execFileSync(require('electron'), [path.join(__dirname, 'make-main-code-cache.cjs'), mainFile], {
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: ['ignore', 'inherit', 'inherit'],
+      timeout: 60000,
+      windowsHide: true,
+    });
+  } catch (err) {
+    console.warn(`[build-electron] No code cache for main.js, so the app compiles it at launch: ${err.message}`);
+  }
+};
+
+// The main process keeps the text of main.js as long as it runs, at two bytes per
+// character because of a few thousand dashes in comments: 20 MB, and 2 MB for the
+// comments themselves (ascii-source.cjs). Every window does so with preload.js.
+// Before the code cache, which is made for exactly this text. Lines stay the
+// same, and columns up to the first character on a line that is written out (\uXXXX),
+// so the source map still fits: the right line always. Never a reason to fail the build; the test is.
+const writeSmallerText = (file) => {
+  try {
+    const { asciiSourceIfSmaller, withoutComments } = require('./ascii-source.cjs');
+    const text = withoutComments(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, asciiSourceIfSmaller(text) ?? text);
+  } catch (err) {
+    console.warn(`[build-electron] ${path.basename(file)} keeps its comments and its characters beyond ASCII, up to twice the memory: ${err.message}`);
+  }
+};
+
 if (CORE_SMOKE) {
   console.log('[build-electron] Core smoke mode: private premium imports are external');
 } else if (!PREMIUM_PRESENT) {
@@ -236,6 +286,9 @@ if (WATCH) {
   }).catch(onFailure);
 } else {
   build(buildOptions).then(async () => {
+    writeSmallerText(mainFile);
+    writeSmallerText(path.resolve(outDir, 'electron/preload.js'));
+    writeMainCodeCache();
     copyAssets();
     await recordBuildInfo();
     console.log(`[build-electron] Done in ${Date.now() - start}ms`);

@@ -147,17 +147,17 @@ test('Antigravity filters and orders only quota-bearing public models', async ()
   assert.equal(mod.resolveAntigravityWireModel('gemini-3.1-pro-high'), 'gemini-pro-agent');
 });
 
-test('Antigravity User-Agent matches the IDE format on macOS and Windows', async () => {
+test('Antigravity User-Agent requests the Hub catalogue on macOS and Windows', async () => {
   const mod = await loadService();
   const v = mod.ANTIGRAVITY_CLIENT_VERSION;
   // Google withholds newer models (3.7/3.8 Flash) from the old 1.23.2 identity.
   assert.notEqual(v, '1.23.2');
-  assert.equal(mod.buildAntigravityUserAgent('darwin', 'arm64'), `antigravity/${v} darwin/arm64`);
-  assert.equal(mod.buildAntigravityUserAgent('darwin', 'x64'), `antigravity/${v} darwin/amd64`);
+  assert.equal(mod.buildAntigravityUserAgent('darwin', 'arm64'), `antigravity/hub/${v} darwin/arm64`);
+  assert.equal(mod.buildAntigravityUserAgent('darwin', 'x64'), `antigravity/hub/${v} darwin/amd64`);
   // The IDE sends Go-style names; Node's win32/x64/ia32 are never on its wire.
-  assert.equal(mod.buildAntigravityUserAgent('win32', 'x64'), `antigravity/${v} windows/amd64`);
-  assert.equal(mod.buildAntigravityUserAgent('win32', 'ia32'), `antigravity/${v} windows/386`);
-  assert.equal(mod.buildAntigravityUserAgent('win32', 'arm64'), `antigravity/${v} windows/arm64`);
+  assert.equal(mod.buildAntigravityUserAgent('win32', 'x64'), `antigravity/hub/${v} windows/amd64`);
+  assert.equal(mod.buildAntigravityUserAgent('win32', 'ia32'), `antigravity/hub/${v} windows/386`);
+  assert.equal(mod.buildAntigravityUserAgent('win32', 'arm64'), `antigravity/hub/${v} windows/arm64`);
 });
 
 test('Antigravity keeps the labelled 3.7/3.8 Flash tiers and drops their unlabelled -tiered twins', async () => {
@@ -204,13 +204,15 @@ test('Antigravity request payload and SSE parser match the Code Assist wire shap
     temperature: 0.45,
     thinkingConfig: { thinkingLevel: 'low' },
   });
-  // Google 400s 3.8 on MINIMAL; 3.6 still takes it.
+  // Bare models keep their compatible defaults. Explicit selections carry
+  // their level through even if the wire model ID has no effort suffix.
   const thinking = (model) => mod.buildAntigravityRequestPayload({ projectId: 'p', model, userPrompt: 'q' })
     .request.generationConfig.thinkingConfig;
-  assert.deepEqual(thinking('gemini-3.8-flash-high'), { thinkingLevel: 'low' });
-  assert.deepEqual(thinking('gemini-3.6-flash-low'), { thinkingLevel: 'minimal' });
-  assert.deepEqual(thinking('gemini-4-hydrogen-high'), { thinkingLevel: 'low' });
-  assert.deepEqual(thinking('gemini-3.1-pro-high'), { thinkingLevel: 'low' });
+  assert.deepEqual(thinking('gemini-3.8-flash-high'), { thinkingLevel: 'high' });
+  assert.deepEqual(thinking('gemini-3.6-flash-low'), { thinkingLevel: 'low' });
+  assert.deepEqual(thinking('gemini-3.6-flash-tiered'), { thinkingLevel: 'minimal' });
+  assert.deepEqual(thinking('gemini-4-hydrogen-high'), { thinkingLevel: 'high' });
+  assert.deepEqual(thinking('gemini-3.1-pro-high'), { thinkingLevel: 'high' });
   assert.deepEqual(mod.parseAntigravityEvent(JSON.stringify({ response: {
     candidates: [{ content: { parts: [
       { text: 'Hello ' }, { thought: true, text: 'hidden' }, { text: 'world' },
@@ -322,7 +324,8 @@ test('Antigravity parses the real 2026-12-13 catalogue shape: enum `model` field
   } };
   // gemini-2.5-flash is labelled "Flash Lite" and was already dropped for that.
   // The unnamed 3.8 Flash (named by tieredModelIds.flash) and Gemini 4 entries
-  // are listed under generated names; disabled Claude is not.
+  // are the only rows for those models here, so they are listed under generated
+  // names; disabled Claude is not.
   assert.deepEqual(mod.parseAntigravityModels(catalog), [
     { id: 'gemini-3-flash', label: 'Gemini 3 Flash' },
     { id: 'gemini-3.8-flash-tiered', label: 'Gemini 3.8 Flash' },
@@ -330,9 +333,11 @@ test('Antigravity parses the real 2026-12-13 catalogue shape: enum `model` field
   ]);
   // Nano Banana is an image generator: hidden even when the catalogue does not list it as one.
   assert.deepEqual(mod.parseAntigravityModels({ models: { 'gemini-nano-banana-4': { displayName: 'Nano Banana 4', ...q } } }), []);
-  // Unnamed entries nothing points at, older than Gemini 4, stay hidden.
+  // An unnamed effort ID, and an older entry nothing points at, stay hidden.
   assert.deepEqual(mod.parseAntigravityModels({ models: {
-    'gemini-3.8-flash-tiered': { ...q }, 'tab_flash_lite_preview': { ...q },
+    'gemini-3.8-flash-tiered': { ...q },
+    'gemini-4-helium-high': { ...q },
+    'tab_flash_lite_preview': { ...q },
   } }), []);
   // An exhausted or disabled unnamed entry is not listed either.
   assert.deepEqual(mod.parseAntigravityModels({ models: {
@@ -340,13 +345,192 @@ test('Antigravity parses the real 2026-12-13 catalogue shape: enum `model` field
   } }), []);
   const wireMap = mod.parseAntigravityWireModelMap(catalog);
   assert.equal(wireMap.size, 0);
-  // Picking a listed entry sends it with a thinking level it accepts.
+  // A saved legacy ID still routes with its compatible thinking level.
   const sent = (model) => mod.buildAntigravityRequestPayload({ projectId: 'p', model, userPrompt: 'q', wireAliases: wireMap });
   assert.equal(sent('gemini-3.8-flash-tiered').model, 'gemini-3.8-flash-tiered');
   assert.deepEqual(sent('gemini-3.8-flash-tiered').request.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
   assert.deepEqual(sent('gemini-4-hydrogen-sonar').request.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
   for (const id of ['gemini-3-flash', 'gemini-2.5-flash', 'gemini-4-hydrogen-sonar']) {
     assert.equal(mod.buildAntigravityRequestPayload({ projectId: 'p', model: id, userPrompt: 'q', wireAliases: wireMap }).model, id);
+  }
+});
+
+test('Antigravity lists and sends the advertised Helium and Hydrogen efforts', async () => {
+  const mod = await loadService();
+  const catalog = {
+    defaultAgentModelId: 'gemini-helium-tiered-high',
+    agentModelSorts: [{ groups: [{ modelIds: [
+      'gemini-helium-high', 'gemini-helium-low', 'gemini-4-hydrogen-medium',
+    ] }] }],
+    groupedModels: {
+      'gemini-helium': {
+        displayName: 'Gemini Helium',
+        supportedThinkingLevels: [
+          { thinkingSuffix: 'low' }, { thinkingSuffix: 'medium' },
+          { thinkingSuffix: 'high' }, { thinkingSuffix: 'xhigh', thinkingDisplayName: 'Extra High' },
+          { thinkingSuffix: 'max' },
+        ],
+      },
+      'gemini-4-hydrogen': {
+        displayName: 'Gemini Hydrogen',
+        supportedThinkingLevels: [{ thinkingSuffix: 'medium' }, { thinkingSuffix: 'high' }],
+      },
+      'gemini-3.8-flash': { displayName: 'Gemini 3.8 Flash', supportedThinkingLevels: [{ thinkingSuffix: 'high' }] },
+    },
+    models: {
+      'gemini-helium-low': { quotaInfo: { remainingFraction: 0 } },
+      'gemini-helium-medium': { disabled: true },
+      'gemini-helium-high': { model: 'MODEL_PLACEHOLDER_M556' },
+      'gemini-helium-xhigh': {},
+      'gemini-helium-tiered-high': { displayName: 'Gemini Helium (High)' },
+      'gemini-helium-tiered-xhigh': { displayName: 'Gemini Helium (XHigh)' },
+      'gemini-4-hydrogen-high': { isInternal: true },
+      'gemini-4-hydrogen-tiered-high': { displayName: 'Gemini Hydrogen (High)' },
+      'gemini-4-hydrogen-sonar': {},
+      'gemini-3.8-flash-high': {},
+    },
+  };
+  assert.deepEqual(mod.parseAntigravityModels({ models: {
+    'gemini-4-helium-high': { displayName: 'Gemini 4 Helium (High)' },
+  } }), [
+    { id: 'gemini-4-helium-high', label: 'Gemini 4 Helium (High)' },
+  ]);
+  const stored = storageWith(validTokens());
+  const { service, oldGetter } = prepareService(mod, stored);
+  let pickerAliases;
+  const readPickerAliases = (_models, aliases) => { pickerAliases = aliases; };
+  service.on('models-changed', readPickerAliases);
+  const oldFetch = globalThis.fetch;
+  const sent = [];
+  let catalogueFetches = 0;
+  globalThis.fetch = async (url, init) => {
+    assert.match(new Headers(init.headers).get('user-agent'), /^antigravity\/hub\//);
+    if (url.endsWith(':fetchAvailableModels')) {
+      catalogueFetches++;
+      return jsonResponse(catalog);
+    }
+    const { model, request } = JSON.parse(init.body);
+    sent.push([model, request.generationConfig.thinkingConfig.thinkingLevel]);
+    return jsonResponse(JSON.parse(answer));
+  };
+  try {
+    // The first saved pick after restart needs the modern catalogue before routing.
+    assert.equal(await collect(service.stream({ model: 'gemini-3.8-flash-high', userPrompt: 'Hi' })), 'answer');
+    const models = await service.getModels();
+    assert.deepEqual(models, [
+      { id: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash (High)' },
+      { id: 'gemini-4-hydrogen-medium', label: 'Gemini Hydrogen (Medium)' },
+      { id: 'gemini-helium-high', label: 'Gemini Helium (High)' },
+      { id: 'gemini-helium-xhigh', label: 'Gemini Helium (Extra High)' },
+    ]);
+    for (const { id } of [...models.slice(1), { id: 'gemini-4-hydrogen-sonar' }]) {
+      assert.equal(await collect(service.stream({ model: id, userPrompt: 'Hi' })), 'answer');
+    }
+    assert.equal(catalogueFetches, 1);
+    assert.deepEqual(pickerAliases, new Map([
+      ['gemini-helium-tiered-high', 'gemini-helium-high'],
+      ['gemini-helium-tiered-xhigh', 'gemini-helium-xhigh'],
+    ]));
+    assert.deepEqual(sent, [
+      ['gemini-3.8-flash-high', 'high'],
+      ['gemini-4-hydrogen-medium', 'medium'],
+      ['gemini-helium-high', 'high'],
+      ['gemini-helium-xhigh', 'xhigh'],
+      ['gemini-4-hydrogen-sonar', 'low'],
+    ]);
+    catalog.models['gemini-4-hydrogen-high'] = {};
+    assert.equal((await service.getModels(true)).find(({ id }) => id === 'gemini-4-hydrogen-high')?.label, 'Gemini Hydrogen (High)');
+    assert.equal(pickerAliases.get('gemini-4-hydrogen-tiered-high'), 'gemini-4-hydrogen-high');
+    assert.equal(catalogueFetches, 2);
+  } finally {
+    service.off('models-changed', readPickerAliases);
+    cleanupService(service, oldGetter);
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('Antigravity moves picks saved by 3.3.3 to the Low row once Google groups the family', async () => {
+  const mod = await loadService();
+  const levels = ['low', 'high'].map(thinkingSuffix => ({ thinkingSuffix }));
+  const catalog = {
+    tieredModelIds: { flash: ['gemini-3.8-flash-tiered'] },
+    groupedModels: {
+      'gemini-4-hydrogen': { displayName: 'Gemini Hydrogen', supportedThinkingLevels: levels },
+      'gemini-4-hydrogen-mini': { displayName: 'Gemini Hydrogen Mini', supportedThinkingLevels: levels },
+    },
+    models: {
+      'gemini-4-hydrogen-low': {}, 'gemini-4-hydrogen-high': {}, 'gemini-4-hydrogen-sonar': {},
+      'gemini-4-hydrogen-mini-low': {}, 'gemini-4-hydrogen-mini-high': {}, 'gemini-3.8-flash-tiered': {},
+    },
+  };
+  const { service, oldGetter } = prepareService(mod, storageWith(validTokens()));
+  let pickerAliases;
+  const read = (_models, aliases) => { pickerAliases = aliases; };
+  service.on('models-changed', read);
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => jsonResponse(catalog);
+  try {
+    // 3.8 Flash has no group, so its own row stays; every group keeps its rows.
+    assert.deepEqual((await service.getModels(true)).map(({ label }) => label), [
+      'Gemini 3.8 Flash', 'Gemini Hydrogen (Low)', 'Gemini Hydrogen (High)',
+      'Gemini Hydrogen Mini (Low)', 'Gemini Hydrogen Mini (High)',
+    ]);
+    assert.deepEqual(pickerAliases, new Map([['gemini-4-hydrogen-sonar', 'gemini-4-hydrogen-low']]));
+    catalog.groupedModels['gemini-3.8-flash'] = { displayName: 'Gemini 3.8 Flash', supportedThinkingLevels: levels };
+    Object.assign(catalog.models, { 'gemini-3.8-flash-low': {}, 'gemini-3.8-flash-high': {} });
+    assert.ok(!(await service.getModels(true)).some(({ id }) => id === 'gemini-3.8-flash-tiered'));
+    assert.equal(pickerAliases.get('gemini-3.8-flash-tiered'), 'gemini-3.8-flash-low');
+  } finally {
+    service.off('models-changed', read);
+    cleanupService(service, oldGetter);
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('Antigravity leaves room for the answer when a higher effort is picked', async () => {
+  const mod = await loadService();
+  const cap = (model, maxOutputTokens = 4000) => mod.buildAntigravityRequestPayload({ projectId: 'p', model, userPrompt: 'q', maxOutputTokens })
+    .request.generationConfig.maxOutputTokens;
+  for (const model of ['gemini-3-flash', 'gemini-helium-low', 'gemini-helium-minimal', 'claude-opus-5-5-high']) assert.equal(cap(model), 4000, model);
+  for (const effort of ['medium', 'high', 'xhigh']) assert.equal(cap(`gemini-helium-${effort}`), 32_768, effort);
+  assert.equal(cap('gemini-helium-high', 60_000), 60_000);
+});
+
+test('Antigravity uses provider display metadata for unrecognized IDs', async () => {
+  const mod = await loadService();
+  const catalog = {
+    agentModelSorts: [{ groups: [{ modelIds: ['gemini-test-model', 'gemini-test-unnamed'] }] }],
+    groupedModels: {
+      'gemini-test-model': {
+        displayName: 'Fixture Group',
+        supportedThinkingLevels: [
+          { thinkingSuffix: 'medium' },
+          { thinkingSuffix: 'xhigh', thinkingDisplayName: 'Extra' },
+        ],
+      },
+    },
+    models: {
+      'gemini-test-model': { displayName: 'Fixture Model' },
+      'gemini-test-unnamed': {},
+      'gemini-3.8-flash-fixture-high': { displayName: 'Fixture Prefix Model' },
+    },
+  };
+  const models = mod.parseAntigravityModels(catalog);
+  assert.deepEqual(models, [
+    { id: 'gemini-3.8-flash-fixture-high', label: 'Fixture Prefix Model' },
+    { id: 'gemini-test-model', label: 'Fixture Model' },
+    { id: 'gemini-test-model-medium', label: 'Fixture Group (Medium)' },
+    { id: 'gemini-test-model-xhigh', label: 'Fixture Group (Extra)' },
+  ]);
+  const wireAliases = mod.parseAntigravityWireModelMap(catalog);
+  for (const [model, level] of [
+    ['gemini-3.8-flash-fixture-high', 'high'],
+    ['gemini-test-model-medium', 'medium'],
+    ['gemini-test-model-xhigh', 'xhigh'],
+  ]) {
+    const payload = mod.buildAntigravityRequestPayload({ projectId: 'p', model, userPrompt: 'Hi', wireAliases });
+    assert.equal(payload.model, model);
+    assert.deepEqual(payload.request.generationConfig.thinkingConfig, { thinkingLevel: level });
   }
 });
 
@@ -876,3 +1060,38 @@ test('Antigravity verify step is wired: IPC channel, preload, types and the Sett
   assert.match(card, /window\.electronAPI\.antigravityOpenVerification\?\.\(\)/);
   assert.match(card, /t\('Verify account'\)/);
 });
+
+// The limit counts from the last piece: 60 s in all cut every answer that was still being written then (2026-12-26).
+for (const [name, seconds, silentAfter, expected] of [
+  ['an answer that is written for 75 s arrives whole', 75, Infinity, 75],
+  ['an answer that falls silent is given up after 60 s', 75, 20, /timed out/],
+]) {
+  test(name, async (t) => {
+    const mod = await loadService();
+    const { service, oldGetter } = prepareService(mod, storageWith({ accessToken: 'a', refreshToken: 'r', expiresAt: Date.now() + 3_600_000, projectId: 'p' }));
+    const oldFetch = globalThis.fetch;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let body;
+    globalThis.fetch = async (_url, init) => new Response(new ReadableStream({
+      start(controller) { body = controller; init.signal.addEventListener('abort', () => { try { controller.error(new DOMException('Aborted', 'AbortError')); } catch { /* closed */ } }, { once: true }); },
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    try {
+      const got = []; let failed = null;
+      const reading = (async () => { for await (const piece of service.stream({ model: 'gemini-3-flash', userPrompt: 'Q' })) got.push(piece); })().catch((error) => { failed = error; });
+      const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise(setImmediate); };
+      await settle();
+      let second = 0;
+      for (; second < 200 && !failed && got.length < seconds; second += 1) {
+        t.mock.timers.tick(1000);
+        await settle();
+        if (second < silentAfter && !failed) body.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ response: { candidates: [{ content: { parts: [{ text: 'x' }] } }] } })}\n\n`));
+        await settle();
+      }
+      if (typeof expected === 'number') { body.close(); await reading; assert.equal(failed, null); assert.equal(got.length, expected); }
+      else { await reading; assert.match(String(failed?.message), expected); assert.equal(second, silentAfter + 60); }
+    } finally {
+      globalThis.fetch = oldFetch;
+      cleanupService(service, oldGetter);
+    }
+  });
+}

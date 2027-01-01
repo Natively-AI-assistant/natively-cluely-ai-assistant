@@ -5,6 +5,67 @@
 // (CLAUDE.md, "Testing requirements": a suite that only runs the current
 // platform's branch is insufficient for shared code).
 
+import path from 'node:path';
+
+/**
+ * How to start agent-browser without a shell, or null when it is not installed.
+ *
+ * On Windows npm puts a .cmd shim on the PATH, and spawn() cannot run one
+ * without a shell, so the launcher called an installed agent-browser missing.
+ * The shim's own package holds a Node entry script: run that with this Node.
+ * Everywhere else the name on the PATH is an executable and is used as it is.
+ *
+ * @param {{ platform: NodeJS.Platform|string, env: Record<string, string|undefined>, exists: (file: string) => boolean, execPath: string }} on
+ * @returns {{ command: string, args: string[] } | null}
+ */
+export function agentBrowserCommand({ platform, env, exists, execPath }) {
+  if (platform !== 'win32') return { command: 'agent-browser', args: [] };
+  const win = path.win32;
+  // The variable is usually spelled Path there.
+  const name = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
+  const dirs = String((name && env[name]) || '').split(win.delimiter).map((dir) => dir.trim().replace(/^"|"$/g, '')).filter(Boolean);
+  for (const dir of dirs) {
+    const exe = win.join(dir, 'agent-browser.exe');
+    if (exists(exe)) return { command: exe, args: [] };
+    // Beside a global install's shims, or above a project's node_modules\.bin.
+    for (const modules of [win.join(dir, 'node_modules'), win.join(dir, '..')]) {
+      const script = win.join(modules, 'agent-browser', 'bin', 'agent-browser.js');
+      if (exists(script)) return { command: execPath, args: [script] };
+    }
+  }
+  return null;
+}
+
+/**
+ * The id `agent-browser session id --prefix natively` printed, or null.
+ *
+ * @param {number|null} status
+ * @param {string|null|undefined} stdout
+ */
+export function agentBrowserSessionId(status, stdout) {
+  if (status !== 0) return null;
+  return String(stdout || '').split(/\r?\n/).map((line) => line.trim()).find((line) => /^natively-[\w-]+$/.test(line)) ?? null;
+}
+
+/**
+ * Whether the launcher window has loaded its page, from DevTools' /json list.
+ *
+ * A client that attaches while the window is still at about:blank costs the
+ * page its preload: it comes up without window.electronAPI and the app has to
+ * reload it (electron/preloadBridgeGuard.ts). The list is plain HTTP and
+ * attaches to nothing. A page not parsed yet has its address for a title.
+ *
+ * @param {unknown} targets
+ */
+export function launcherPageLoaded(targets) {
+  if (!Array.isArray(targets)) return false;
+  return targets.some((target) => {
+    if (target?.type !== 'page' || !/[?&]window=launcher(&|$)/.test(String(target.url || ''))) return false;
+    const title = String(target.title || '');
+    return title !== '' && !title.includes('window=launcher');
+  });
+}
+
 /**
  * Ports we must never hand to an agent instance. 9222 is Chrome's own default
  * remote-debugging port and 9229 is Node's inspector; attaching to either means

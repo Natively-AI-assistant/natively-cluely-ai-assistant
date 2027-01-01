@@ -65,7 +65,8 @@ const STATE = '(?:'
   + PLAIN
   + '|embargoed|under embargo|embargo(?= (?:until|till)\\b)'
   + '|off the record'
-  + '|not (?:yet )?(?:announced|official|public|out|released)(?: yet)?|unannounced'
+  // "The mobile app (not released yet)" says how things stand; the note lost it (2026-12-25).
+  + '|not (?:yet )?(?:announced|public)(?: yet)?|unannounced'
   + '|under (?:an? |the )?nda'
   + '|(?:for )?(?:my |your |our )?eyes only'
   + '|not for (?:the |a |any )?(?:customers?|clients?|candidates?|prospects?|press|public|callers?|sharing|them|external(?: use)?|call|other side|distribution|circulation|publication|release|outside)'

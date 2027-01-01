@@ -18,6 +18,7 @@ import * as http from 'http';
 import * as crypto from 'crypto';
 import { buildNotesDocument, formatOffset, notesToMarkdown, plainTitle, type MeetingLike } from './notesDocument';
 import { CONNECTORS_PRO_HTTP, checkAllowed } from './connectorAccess';
+import { wordsToFind } from '../../utils/spokenWords';
 
 export const MCP_HOST = '127.0.0.1';
 export const MCP_PATH = '/mcp';
@@ -121,17 +122,19 @@ function int(v: unknown, name: string, def: number, max: number): number {
     return Math.max(1, Math.min(max, Math.floor(n)));
 }
 
-/** A date bound in ms; a date with no time covers its whole day at `to`. */
+/**
+ * A date bound in ms; a date with no time covers its whole day at `to`. That day
+ * is the user's: Date.parse reads a bare date as UTC, so until 2026-12-24 "the
+ * meetings of the 23rd" missed an evening one in America.
+ */
 export function parseDateBound(v: string | undefined, end: boolean): number | undefined {
     if (!v) return undefined;
-    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
     const ms = Date.parse(v);
     if (Number.isNaN(ms)) throw new ToolInputError(`"${v}" is not a date. Use ISO 8601, like 2026-10-01.`);
-    return dateOnly && end ? ms + 24 * 3600 * 1000 - 1 : ms;
-}
-
-function terms(query: string): string[] {
-    return query.toLowerCase().split(/\s+/).map((t) => t.trim()).filter((t) => t.length > 1).slice(0, 8);
+    const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+    if (!day) return ms;
+    const midnight = (plusDays: number) => new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + plusDays).getTime();
+    return end ? midnight(1) - 1 : midnight(0);
 }
 
 function excerpt(text: string, term: string, width = 160): string {
@@ -192,7 +195,7 @@ export function runTool(source: MeetingSource, name: string, args: Record<string
     if (name === 'search_meetings') {
         const query = str(args.query, 'query', true)!;
         const limit = int(args.limit, 'limit', 10, 50);
-        const ts = terms(query);
+        const ts = wordsToFind(query).slice(0, 8);
         if (!ts.length) throw new ToolInputError('"query" needs at least one word of two or more letters.');
         const all = source.listMeetings(MCP_SCAN_MEETINGS);
         const byId = new Map(all.map((m) => [m.id, m]));

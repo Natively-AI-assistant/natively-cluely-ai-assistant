@@ -22,6 +22,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { asReviewIdentityKind } from '../../lib/reviewContactEmail.mjs';
+import { removeTreeWithLinks } from '../../../electron/services/__tests__/isolatedDistTree.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -52,7 +53,7 @@ before(async () => {
   fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules'));
   render = require(file).html;
 });
-after(() => fs.rmSync(dir, { recursive: true, force: true }));
+after(() => removeTreeWithLinks(dir, ['node_modules']));
 
 describe('the field is shown only to a person with neither a key nor a licence', () => {
   test("'none' shows it, with the label as the placeholder and the accessible name", () => {

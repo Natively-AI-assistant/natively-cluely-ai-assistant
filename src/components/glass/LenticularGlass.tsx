@@ -1,37 +1,15 @@
 // Ported from natively-website src/components/glass/LenticularGlass.tsx
 // (2026-11-07) for the in-app Unlock Pro page, so its backdrop is the
 // website's own reeded glass. Changes from the website: no prerender check
-// (Electron has none), hardwareContext inlined below, Tailwind classes as
-// inline styles. lenticular.ts is copied unchanged.
+// (Electron has none), the context and the shader in glassProgram.ts, Tailwind
+// classes as inline styles. lenticular.ts is copied unchanged.
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { CONCEPTS, FRAGMENT_SHADER, VERTEX_SHADER, conceptById, fallbackStyle, hexToRgb, ribComb, type ConceptId, type GlassParams, type Palette } from "./lenticular";
+import { buildGlass, hardwareContext } from "./glassProgram";
+import { CONCEPTS, conceptById, fallbackStyle, hexToRgb, ribComb, type ConceptId, type GlassParams, type Palette } from "./lenticular";
 
 
-/**
- * A WebGL context, only where a GPU draws it (natively-website
- * src/lib/hardwareWebgl.ts). In software (SwiftShader, llvmpipe: no GPU, or a
- * blocklisted one) the shader would take the renderer's main thread, so null
- * there and the CSS stand-in shows instead.
- */
 /** Contexts waiting to be released after an effect cleanup, per canvas. */
 const pendingRelease = new WeakMap<HTMLCanvasElement, ReturnType<typeof setTimeout>>();
-
-function hardwareContext(canvas: HTMLCanvasElement, type: "webgl", attributes: WebGLContextAttributes = {}): WebGLRenderingContext | null {
-  let gl: WebGLRenderingContext | null = null;
-  try {
-    gl = canvas.getContext(type, { ...attributes, failIfMajorPerformanceCaveat: true }) as WebGLRenderingContext | null;
-  } catch {
-    return null;
-  }
-  if (!gl) return null;
-  const info = gl.getExtension("WEBGL_debug_renderer_info");
-  const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
-  if (/swiftshader|llvmpipe|softpipe|software/i.test(gpu)) {
-    gl.getExtension("WEBGL_lose_context")?.loseContext();
-    return null;
-  }
-  return gl;
-}
 
 /**
  * A lenticular glass backdrop: one of the eight concepts in `lenticular.ts`,
@@ -90,11 +68,12 @@ const LenticularGlass = forwardRef<LenticularGlassHandle, Props>(function Lentic
   const def = conceptById(concept);
   const colors: Palette = palette ?? def.palettes[0].colors;
   const p: GlassParams = { ...def.params, ...params };
+  const hasPicture = Boolean(image);
 
   // Everything the shader is given, kept where the render closure can read the
   // latest values without being rebuilt for each change.
-  const latest = useRef({ def, colors, p, parallax, drift, pointerTarget, image });
-  latest.current = { def, colors, p, parallax, drift, pointerTarget, image };
+  const latest = useRef({ colors, p, parallax, drift, pointerTarget, image });
+  latest.current = { colors, p, parallax, drift, pointerTarget, image };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -106,49 +85,17 @@ const LenticularGlass = forwardRef<LenticularGlassHandle, Props>(function Lentic
       clearTimeout(pending);
       pendingRelease.delete(canvas);
     }
-    const gl = hardwareContext(canvas, "webgl", { alpha: false, antialias: false, preserveDrawingBuffer: true });
-    if (!gl) {
+    const gl = hardwareContext(canvas);
+    const prog = gl && buildGlass(gl, def.index, hasPicture);
+    if (!gl || !prog) {
       setFallback(true);
       return;
     }
-    const compile = (type: number, src: string) => {
-      const s = gl.createShader(type);
-      if (!s) return null;
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-        console.error(gl.getShaderInfoLog(s));
-        return null;
-      }
-      return s;
-    };
-    const vs = compile(gl.VERTEX_SHADER, VERTEX_SHADER);
-    const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
-    const prog = gl.createProgram();
-    if (!vs || !fs || !prog) {
-      setFallback(true);
-      return;
-    }
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      console.error(gl.getProgramInfoLog(prog));
-      setFallback(true);
-      return;
-    }
-    gl.useProgram(prog);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const a = gl.getAttribLocation(prog, "a");
-    gl.enableVertexAttribArray(a);
-    gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     const u = (name: string) => gl.getUniformLocation(prog, name);
     const U = {
       res: u("uRes"), dpr: u("uDpr"), time: u("uTime"), mouse: u("uMouse"), rib: u("uRib"), dist: u("uDist"), blur: u("uBlur"),
-      light: u("uLight"), disp: u("uDisp"), concept: u("uConcept"), c: [u("uC0"), u("uC1"), u("uC2"), u("uC3"), u("uC4")],
-      img: u("uImg"), hasImg: u("uHasImg"), imgSize: u("uImgSize"),
+      light: u("uLight"), disp: u("uDisp"), c: [u("uC0"), u("uC1"), u("uC2"), u("uC3"), u("uC4")],
+      img: u("uImg"), imgSize: u("uImgSize"),
     };
     // The picture, once loaded: a texture any size (clamped, no mipmaps, as WebGL 1 needs).
     const pic = { tex: null as WebGLTexture | null, w: 0, h: 0 };
@@ -166,7 +113,7 @@ const LenticularGlass = forwardRef<LenticularGlassHandle, Props>(function Lentic
       // the CSS stand-in (which already shows the picture) and the real glass
       // render. The canvas stays hidden until drawn, so the stand-in shows instead.
       if (latest.current.image && !pic.tex) return;
-      const { def, colors, p } = latest.current;
+      const { colors, p } = latest.current;
       // Drawn every frame while drifting, so a lower cap on the pixel ratio then.
       const dpr = Math.min(window.devicePixelRatio || 1, latest.current.drift ? DRIFT_DPR_CAP : DPR_CAP) * scale;
       const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
@@ -185,12 +132,10 @@ const LenticularGlass = forwardRef<LenticularGlassHandle, Props>(function Lentic
       gl.uniform1f(U.blur, p.blur);
       gl.uniform1f(U.light, p.lighting);
       gl.uniform1f(U.disp, p.dispersion);
-      gl.uniform1i(U.concept, def.index);
       colors.forEach((hex, i) => {
         const [r, g, b] = hexToRgb(hex);
         gl.uniform3f(U.c[i], r, g, b);
       });
-      gl.uniform1f(U.hasImg, pic.tex ? 1 : 0);
       if (pic.tex) {
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, pic.tex);
@@ -285,7 +230,8 @@ const LenticularGlass = forwardRef<LenticularGlassHandle, Props>(function Lentic
         gl.getExtension("WEBGL_lose_context")?.loseContext();
       }, 0));
     };
-  }, []);
+    // The shader holds one scene (glassProgram.ts): another one is another shader.
+  }, [def.index, hasPicture]);
 
   // A change of concept, params, palette or drift redraws (or restarts the clock).
   const paletteKey = colors.join();

@@ -50,6 +50,11 @@ export declare function genieTrack(
   from: number, to: number, ease: (t: number) => number, durationMs: number,
   geom: GenieGeometry, rows: [number, number][], hz?: number,
 ): GenieTrack;
+/** genieTrack one sample at a time: the track is the generator's return value. */
+export declare function genieTrackSteps(
+  from: number, to: number, ease: (t: number) => number, durationMs: number,
+  geom: GenieGeometry, rows: [number, number][], hz?: number,
+): Generator<undefined, GenieTrack, unknown>;
 
 /** Handle length of each funnel side's cubic Bezier, as a share of its height (1/3 would be smoothstep). */
 export declare const SIDE_HANDLE: number;

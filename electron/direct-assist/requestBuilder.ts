@@ -1,6 +1,9 @@
 import { DirectAssistError } from './errors';
 import { DIRECT_ASSIST_PROVIDERS } from './types';
 import { getModelCapabilities, hasAssumedContextWindow, ollamaRequestContext } from '../llm/modelCapabilities';
+import { maxMinShares } from '../llm/fairShares';
+import { promptTokens } from '../llm/promptTokens';
+import { capScreenText } from '../services/screen/screenDescription';
 // The shared diagram modules are required at the point of use (see
 // diagramModules below): LLMHelper imports this file statically, and the
 // per-file tsc trees two test suites build do not emit `.mjs` modules that
@@ -106,6 +109,7 @@ const truncationMarker = (fileName: string, totalChars: number): string =>
   + `request. Do not infer or extrapolate anything from the missing part.]`;
 /** Bare marker kept for the unstructured legacy path, which has no file name. */
 const REFERENCE_CONTEXT_TRUNCATION_MARKER = '\n[TRUNCATED: the rest of this reference material is NOT available in this request. Do not infer or extrapolate anything from the missing part.]';
+const MESSAGE_TRUNCATION_MARKER = '\n[TRUNCATED: the rest of this message is NOT available in this request. Do not infer or extrapolate anything from the missing part.]';
 const REFERENCE_SECTION_SEPARATOR = '\n\n---\n\n';
 /** A section carrying less than this is a stub, not evidence — the file is
  *  reported as omitted instead of being shown as a name plus two sentences. */
@@ -118,6 +122,9 @@ const MIN_REFERENCE_BODY_CHARS = 200;
  *  captures and the history window is already capped, so a third independent
  *  limit would only add a way for the three to disagree. */
 export const DIRECT_ASSIST_MAX_DISPATCH_IMAGES = 5;
+/** A custom endpoint is sent one (streamDirectAssistFrozen). Counted here too, so the prompt announces the picture that goes along: the latest. */
+const maxDispatchImages = (request: DirectAssistRequest): number =>
+  request.selection.provider === 'custom' || request.selection.provider === 'curl' ? 1 : DIRECT_ASSIST_MAX_DISPATCH_IMAGES;
 
 const referenceSectionHeader = (fileName: string): string => `# ${fileName}\n\n`;
 
@@ -143,27 +150,6 @@ function normalizeReferenceFiles(
     }));
   }
   return normalized;
-}
-
-/**
- * Max-min ("water filling") share of `budget` across `wants`: visiting the
- * smallest want first, each claimant takes at most an equal share of what is
- * left, so whatever a small claimant does not need flows to the larger ones. A
- * small claimant can never be starved by a large one, and nothing is wasted.
- */
-function maxMinShares(wants: readonly number[], budget: number): number[] {
-  const shares = new Array<number>(wants.length).fill(0);
-  let remaining = Math.max(0, budget);
-  let unallocated = wants.length;
-  const smallestFirst = wants.map((_, index) => index).sort((a, b) => wants[a] - wants[b]);
-  for (const index of smallestFirst) {
-    const share = Math.floor(remaining / unallocated);
-    const taken = Math.min(Math.max(0, wants[index]), share);
-    shares[index] = taken;
-    remaining -= taken;
-    unallocated -= 1;
-  }
-  return shares;
 }
 
 export interface DirectAssistReferenceAllocation {
@@ -303,12 +289,12 @@ export function tailTranscriptToFit(transcript: string, maxChars: number): strin
 
 /** Last resort for a pre-rendered reference string with no file structure to
  *  share out — truncation from the front is all that is available. */
-function truncateToFit(text: string, maxChars: number): string {
+function truncateToFit(text: string, maxChars: number, marker = REFERENCE_CONTEXT_TRUNCATION_MARKER): string {
   if (!text) return '';
   if (text.length <= maxChars) return text;
-  const room = maxChars - REFERENCE_CONTEXT_TRUNCATION_MARKER.length;
+  const room = maxChars - marker.length;
   return room > MIN_REFERENCE_BODY_CHARS
-    ? `${text.slice(0, room)}${REFERENCE_CONTEXT_TRUNCATION_MARKER}`
+    ? `${text.slice(0, room)}${marker}`
     : '';
 }
 
@@ -381,7 +367,7 @@ function freezeHistory(
         content: turn.content,
         imagePaths,
         imageCount: Math.max(declared, imagePaths.length),
-        // One transcription for the whole set — see DirectAssistHistoryTurn.
+        // One text for all of them, see DirectAssistHistoryTurn.
         imageDescription: typeof turn.imageDescription === 'string' ? turn.imageDescription.trim() : '',
       });
     }));
@@ -390,7 +376,7 @@ function freezeHistory(
 /** Which earlier screenshots this request will actually carry, and where each
  *  one lands in the payload so the history block can name it.
  *
- *  PURE in (history, currentImageCount) by design: it is called once per
+ *  PURE in (history, room) by design: it is called once per
  *  renderUserPrompt so the breadcrumbs always describe the CURRENT surviving
  *  history, and once more after the drop loop to produce the dispatch list.
  *  Recomputing instead of caching is what stops the two from disagreeing —
@@ -407,9 +393,8 @@ interface CarriedHistoryImages {
 
 function selectCarriedHistoryImages(
   history: readonly DirectAssistNormalizedHistoryTurn[],
-  currentImageCount: number,
+  room: number,
 ): CarriedHistoryImages {
-  const room = DIRECT_ASSIST_MAX_DISPATCH_IMAGES - currentImageCount;
   if (room <= 0) return { paths: [], positionsByTurn: new Map() };
   // Newest first so the most recent screen wins the last free slot; the result
   // is reversed back to history order because that is the order the model reads
@@ -445,6 +430,29 @@ function freezePageContext(page: DirectAssistPageContext | null | undefined): Di
     dom: typeof page.dom === 'string' ? page.dom : undefined,
     ocr: typeof page.ocr === 'string' ? page.ocr : undefined,
   });
+}
+
+/**
+ * How many characters of what the user sends make a token: four, the app's usual figure, unless it is
+ * written in a script with more tokens to a character. Only for a model on this computer, whose window
+ * is small: a Japanese file sized at four was twice the window, and Ollama dropped the start (promptTokens).
+ * Read from the part of each text that has room: a table of numbers of 2 MB, of which 2 pages go out, made
+ * the room for everything beside it a third too small, and a long text file was left out (2026-12-25).
+ */
+function charsPerTokenOf(input: DirectAssistRequestInput, roomTokens: number): number {
+  const texts = [
+    input.currentRequest, input.manualContext, input.referenceContext, input.transcript, input.meetingTranscript,
+    input.pageContext?.dom, input.pageContext?.ocr, ...(input.referenceFiles ?? []).map((file) => file?.content), ...(input.history ?? []).map((turn) => turn?.content),
+  ].filter((text): text is string => typeof text === 'string');
+  const room = maxMinShares(texts.map((text) => text.length), roomTokens * 4);
+  let chars = 0;
+  let more = 0;
+  for (const [i, whole] of texts.entries()) {
+    const text = whole.slice(0, room[i]);
+    chars += text.length;
+    more += promptTokens(text) - Math.ceil(text.length / 4);
+  }
+  return more > 0 ? chars / (chars / 4 + more) : 4;
 }
 
 export function buildDirectAssistRequest(input: DirectAssistRequestInput): DirectAssistRequest {
@@ -512,10 +520,9 @@ export function buildDirectAssistRequest(input: DirectAssistRequestInput): Direc
     reportedWindow,
   );
   // Leave the provider's output budget plus a fixed system/serialization reserve.
-  const modelInputChars = Math.max(
-    MIN_MAX_CONTEXT_CHARS,
-    (contextTokens - capabilities.outputBudgetTokens - 1_000) * 4,
-  );
+  const inputTokens = contextTokens - capabilities.outputBudgetTokens - 1_000;
+  const inputChars = Math.floor(inputTokens * (isOllama ? charsPerTokenOf(input, inputTokens) : 4));
+  const modelInputChars = Math.max(MIN_MAX_CONTEXT_CHARS, inputChars);
   // No bound from the caller means the model's own input window. A fixed
   // 64 000-char default used to cap every model at ~16k tokens, so on a 128k+
   // model a mode's reference files arrived cut to an equal share each (#795).
@@ -565,8 +572,8 @@ export function buildDirectAssistRequest(input: DirectAssistRequestInput): Direc
     requestedFormat,
     maxContextChars,
     // What the system prompt may use: the 1,000-token reserve above is part of
-    // the model's input, not extra room.
-    modelInputChars: Math.max(MIN_MAX_CONTEXT_CHARS, (contextTokens - capabilities.outputBudgetTokens) * 4),
+    // the model's input, not extra room. That prompt is English: four characters to a token.
+    modelInputChars: Math.max(MIN_MAX_CONTEXT_CHARS, inputChars + 1_000 * 4),
     smallModel: capabilities.tier === 'local-small',
   });
 }
@@ -612,7 +619,7 @@ function historyTurnPrefix(
   // Transcribed, carried and absent are three different things to a reader
   // judging an answer. Collapsing "transcribed below" into "not included" would
   // tell the model to disclaim a screen whose full text is right underneath.
-  // A transcription covers the whole set, so nothing is absent when it exists.
+  // The text covers every one of them, so nothing is absent when it exists.
   const transcribed = Boolean(turn.imageDescription);
   const absent = transcribed ? 0 : Math.max(0, turn.imageCount - positions.length);
   const notes = [
@@ -750,7 +757,7 @@ function renderUserPrompt(request: DirectAssistRequest, parts: MutablePromptPart
     request.requestedFormat ? `Response format: ${request.requestedFormat}` : '',
   ].filter(Boolean).join('\n');
   // Recomputed here, not passed in: see selectCarriedHistoryImages.
-  const carried = selectCarriedHistoryImages(parts.history, request.imagePaths.length);
+  const carried = selectCarriedHistoryImages(parts.history, maxDispatchImages(request) - request.imagePaths.length);
   const attachmentNotice = [
     request.imagePaths.length
       ? `${request.imagePaths.length} current image attachment${request.imagePaths.length === 1 ? '' : 's'} accompanies this request.`
@@ -821,6 +828,9 @@ const VOICE_DRIVEN_DROP_ORDER: readonly DropOrderField[] =
  *  dropped instead. */
 const SHRINKABLE_FIELDS: readonly DropOrderField[] = ['referenceContext', 'meetingTranscript'];
 const MIN_SHRUNK_FIELD_CHARS = 400;
+/** What the last question's own words and its answer leave to the files and the
+ *  speech, or a quarter of the room when that is less. */
+const CHARS_LEFT_BY_LAST_EXCHANGE = 4_000;
 /** Escaping (& < >) expands a body after it is sized, so a shrink target can
  *  still overshoot. Re-aim a few times before giving up and dropping. */
 const SHRINK_ATTEMPTS = 4;
@@ -840,6 +850,7 @@ const SHARED_BUDGET_ATTEMPTS = 7;
  * attachment does not fit), and the meeting transcript keeps its most recent
  * turns. Dropping a whole field used to be the only move, which is how a
  * single oversized attachment removed every reference file from every request.
+ * In a long session the oldest chat turns go before either is made smaller.
  *
  * Screenshot-source current-turn speech remains transcript-scoped for privacy,
  * but is part of the current request and is never truncated or silently
@@ -886,6 +897,81 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
       )
     : Math.min(DIRECT_ASSIST_REFERENCE_CONTEXT_MAX_CHARS, request.referenceContext.length);
   const meetingWant = request.meetingTranscript.length;
+
+  // A captured page can be longer than a small model's window. Kept whole it
+  // pushed out the files, the speech and the chat and then went itself: the
+  // question was sent alone (2026-12-25). It gets its max-min share beside them,
+  // from the top, where a page has its task. Without room for a useful part it
+  // is left to the drop order below.
+  if (parts.pageContext) {
+    // `transcript` is not counted: it is always the first to go.
+    const lengthWith = (pageContext: string, history: DirectAssistNormalizedHistoryTurn[] = []): number =>
+      renderUserPrompt(request, { ...parts, transcript: '', pageContext, history }).length;
+    const base = lengthWith('');
+    const want = lengthWith(parts.pageContext) - base;
+    const others = referenceWant + meetingWant + lengthWith('', parts.history) - base;
+    const [share] = maxMinShares([want, others], request.maxContextChars - base);
+    let page = parts.pageContext;
+    for (let target = Math.floor(page.length * (share / want)); page && lengthWith(page) - base > share;) {
+      page = truncateToFit(parts.pageContext, target);
+      target -= Math.max(1, lengthWith(page) - base - share);
+    }
+    if (page && page !== parts.pageContext) {
+      parts.pageContext = page;
+      markShortened('pageContext');
+    }
+  }
+
+  // Gives up the oldest turn; the last question first gives up part of its
+  // screenshots' text, which can be longer than a small window (2026-12-25),
+  // then the end of its own words: "now add validation to step3" is about the
+  // code pasted there.
+  const leastScreenText = (turn: DirectAssistNormalizedHistoryTurn): number => MIN_SHRUNK_FIELD_CHARS * Math.max(1, turn.imageCount);
+  const dropOldestTurn = (overflow: number): void => {
+    const oldest = parts.history[0];
+    // The overflow counts escaped characters, so it is taken as a share.
+    const left = (text: string): number => Math.floor(text.length * (1 - overflow / Math.max(1, escapeXmlData(text).length)));
+    const screenLeft = left(oldest.imageDescription);
+    const wordsLeft = left(oldest.content);
+    if (parts.history.length === 2 && screenLeft >= leastScreenText(oldest)) {
+      parts.history[0] = { ...oldest, imageDescription: capScreenText(oldest.imageDescription, screenLeft) };
+      markShortened('history');
+    } else if (parts.history.length === 2 && wordsLeft >= MIN_SHRUNK_FIELD_CHARS) {
+      parts.history[0] = { ...oldest, content: truncateToFit(oldest.content, wordsLeft, MESSAGE_TRUNCATION_MARKER) };
+      markShortened('history');
+    } else {
+      parts.history.shift();
+    }
+  };
+
+  // In a long session the oldest chat turns give way before the files and the
+  // speech are made smaller: after 11 screenshot questions a fifth of them was
+  // left (2026-12-25). The newest stay: older turns up to a third of the room,
+  // their equal share beside the two, the last exchange up to three quarters.
+  // Once only what was typed is left of its question, it may take all but
+  // CHARS_LEFT_BY_LAST_EXCHANGE: a long paste is worth more there than all of
+  // the speech.
+  if (parts.history.length > 1 && (referenceWant || meetingWant)) {
+    const withoutChat: MutablePromptParts = { ...parts, history: [] };
+    const baseLength = renderUserPrompt(request, withoutChat).length;
+    withoutChat.referenceContext = request.referenceFiles.length
+      ? allocateNormalizedReferenceFiles(request.referenceFiles, referenceWant).text
+      : truncateToFit(request.referenceContext, referenceWant);
+    withoutChat.meetingTranscript = request.meetingTranscript;
+    const wholeLength = renderUserPrompt(request, withoutChat).length;
+    const room = request.maxContextChars - baseLength;
+    let chatLength = renderUserPrompt(request, parts).length - baseLength;
+    const chatRoom = (): number => {
+      if (parts.history.length > 2) return room / 3;
+      const [question] = parts.history;
+      return question.imageDescription.length > leastScreenText(question) ? room * 3 / 4 : room - Math.min(room / 4, CHARS_LEFT_BY_LAST_EXCHANGE);
+    };
+    const chatOverflow = (): number => Math.min(wholeLength + chatLength - request.maxContextChars, chatLength - chatRoom());
+    while (parts.history.length > 1 && chatOverflow() > 0) {
+      dropOldestTurn(chatOverflow());
+      chatLength = renderUserPrompt(request, parts).length - baseLength;
+    }
+  }
 
   const emptyPromptLength = renderUserPrompt(request, parts).length;
   const blockOverhead = (field: 'referenceContext' | 'meetingTranscript'): number => {
@@ -1046,7 +1132,7 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
     if (userPrompt.length <= request.maxContextChars) break;
     if (field === 'history') {
       while (userPrompt.length > request.maxContextChars && parts.history.length) {
-        parts.history.shift();
+        dropOldestTurn(userPrompt.length - request.maxContextChars);
         userPrompt = renderUserPrompt(request, parts);
       }
       // Losing the oldest turns is a shortening; losing all of them is a drop.
@@ -1068,6 +1154,8 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
     if (shortenedIndex >= 0) shortenedFields.splice(shortenedIndex, 1);
     userPrompt = renderUserPrompt(request, parts);
   }
+  // Turns given up before the sizing are reported as well.
+  if (parts.history.length && parts.history.length < request.history.length) markShortened('history');
 
   if (userPrompt.length > request.maxContextChars) {
     throw new DirectAssistError(
@@ -1121,7 +1209,7 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
     // shed the very turns these came from, and an image with no breadcrumb is
     // a picture of a stale screen the model cannot place.
     historyImagePaths: Object.freeze(
-      selectCarriedHistoryImages(parts.history, request.imagePaths.length).paths,
+      selectCarriedHistoryImages(parts.history, maxDispatchImages(request) - request.imagePaths.length).paths,
     ),
     trimmedFields: Object.freeze(trimmedFields),
     shortenedFields: Object.freeze(shortenedFields),

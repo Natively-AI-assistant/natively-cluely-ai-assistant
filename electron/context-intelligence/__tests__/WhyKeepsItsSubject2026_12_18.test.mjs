@@ -52,6 +52,6 @@ describe('a short "Why X?" keeps its own subject', () => {
   });
   test('the orchestrator hands the resolver the mode with the heard mark', () => {
     const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../orchestration/orchestrator.ts'), 'utf8');
-    assert.match(src, /resolveAgainstSession\(req\.sessionId, rawQ, req\.scope, \{ heard: req\.questionHeard === true, modeId: req\.modeId \}\)/);
+    assert.match(src, /resolveAgainstSession\(req\.sessionId, rawQ, req\.scope, \{ heard: req\.questionHeard === true, modeId: req\.modeId, speech: req\.speech \}\)/);
   });
 });

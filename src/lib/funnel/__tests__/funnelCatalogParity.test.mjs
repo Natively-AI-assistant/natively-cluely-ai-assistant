@@ -215,21 +215,26 @@ test('the device ids the app sends are the ones the server keeps', { skip }, asy
 
 test('the identity headers the app sends are the ones the server reads', { skip }, async () => {
   const { funnelIdentityHeaders } = await import('../funnelClient.mjs');
+  const { identityHeaders, licenceHash } = await import('../../../../electron/services/nativelyIdentityCore.mjs');
   const { createFunnelIdentity } = await import(pathToFileURL(path.join(path.dirname(SERVER_PATH), 'funnelIdentity.js')).href);
   const key = 'natively_sk_' + 'k'.repeat(40);
   const token = 'natively_trial_eyJpZCI6IngifQ.c2ln';
   const TRIAL = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
   const LICENSE = '9b2f6c1e-3d4a-4b5c-8d6e-7f8091a2b3c4';
+  const PRO = '4d7a1b2c-5e6f-4a8b-9c0d-1e2f3a4b5c6d';
   const asked = [];
   const identity = createFunnelIdentity({
     supabase: { from: () => ({ select: () => ({ eq: (_k, v) => ({ limit: async () => { asked.push(v); return { data: v === key ? [{ id: LICENSE }] : [], error: null }; } }) }) }) },
     parseTrialToken: (t) => (t === token ? { id: TRIAL } : null),
     fingerprint: (k) => `fp${k.length}`,
+    licenceIdentity: { resolve: async (hash) => (hash === licenceHash('PRO-KEY') ? PRO : null) },
   });
-  assert.deepEqual(await identity.resolve(funnelIdentityHeaders({ trialToken: token, apiKey: key })), { trialId: TRIAL, licenseId: LICENSE, verified: true });
+  assert.deepEqual(await identity.resolve(funnelIdentityHeaders({ trialToken: token, apiKey: key })), { trialId: TRIAL, licenseId: LICENSE, proLicenceId: null, verified: true });
+  // A Pro licence goes beside them, hashed (nativelyIdentityCore.mjs, server 2026-12-17).
+  assert.deepEqual(await identity.resolve(identityHeaders({ licenceKey: 'PRO-KEY', provider: 'dodo' })), { trialId: null, licenseId: null, proLicenceId: PRO, verified: true });
   // The sentinel: the app sends no key header, so the server looks nothing up.
   asked.length = 0;
-  assert.deepEqual(await identity.resolve(funnelIdentityHeaders({ apiKey: '__trial__' })), { trialId: null, licenseId: null, verified: false });
+  assert.deepEqual(await identity.resolve(funnelIdentityHeaders({ apiKey: '__trial__' })), { trialId: null, licenseId: null, proLicenceId: null, verified: false });
   assert.deepEqual(asked, []);
 });
 

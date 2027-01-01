@@ -152,10 +152,14 @@ The published hexes are still recorded in `AI_PROVIDER_BRANDS` (`#C8FF00`,
 `#012E33`) because that field drives the tile *wash* and the monogram fallback,
 not the mark's own fill.
 
-`deepgram.svg` comes from [simple-icons][si] v16.28.0, which licenses its icons
-under **CC0-1.0** — a different licence from the lobehub set, so its full text
-lives separately in `LICENSE.simple-icons`. Deepgram publishes no mark in the
-lobehub package.
+`deepgram.svg` comes from [simple-icons][si], which licenses its icons under
+**CC0-1.0** — a different licence from the lobehub set, so its full text lives
+separately in `LICENSE.simple-icons`. Deepgram publishes no mark in the lobehub
+package.
+
+It is pinned to commit `8bfa5320` (2026-12-22) rather than a release. Deepgram
+rebranded, and releases up to and including 16.41.0 still carry the retired
+notched "D" and its green `#13EF93`. Do not re-vendor from one of those.
 
 ### The platform marks, and the Windows gap
 
@@ -290,7 +294,7 @@ enforces both directions.
 
 For a monochrome mark, `currentColor` is the correct reproduction rather than a
 compromise. `BRAND_COLORS` supplies a published brand hex where one is cited
-(Deepgram `#13EF93`, from simple-icons); everything else inherits the tile's
+(Deepgram `#E042FF`, from simple-icons); everything else inherits the tile's
 text colour, so a black-and-white brand like OpenAI, Groq or ElevenLabs stays
 legible in both themes instead of being pinned to a black that vanishes on dark.
 IBM inherits because no authoritative hex is citable — simple-icons carries no

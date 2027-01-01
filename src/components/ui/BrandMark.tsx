@@ -83,8 +83,8 @@ export const BRAND_MARK_IMAGES: Record<string, string> = {
  *     inventing a brand colour; it inherits instead.
  */
 export const BRAND_COLORS: Record<string, string> = {
-    // simple-icons v16.28.0, `Deepgram` → hex 13EF93.
-    deepgram: '#13EF93',
+    // simple-icons commit 8bfa5320, `Deepgram` → hex E042FF.
+    deepgram: '#E042FF',
 };
 
 /**

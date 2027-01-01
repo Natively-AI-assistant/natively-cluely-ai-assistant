@@ -173,6 +173,20 @@ export function findPlatform(
   return null;
 }
 
+/**
+ * True on a problem page of a known coding site. Judged by the path alone: a
+ * sign-in page names the problem in its query (`/login?next=/problems/two-sum`).
+ */
+export function isCodingProblemPage(registry: CaptureRegistry, host: string, url: string): boolean {
+  let path = '';
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    return false;
+  }
+  return findPlatform(registry, host, path)?.category === 'coding_problem';
+}
+
 /** First blocked-host rule that matches host (or URL pattern). Null if none. */
 export function findBlocked(
   registry: CaptureRegistry,

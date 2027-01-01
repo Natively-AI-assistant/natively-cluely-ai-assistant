@@ -5,8 +5,8 @@
 // a layer laid over the input. Three things broke it:
 //
 //   1. `font: inherit` on .nat-caret-mirror, emitted after `@tailwind
-//      utilities`, overrode its `text-[13px] leading-relaxed`: the mirror
-//      measured text at 16px while the input drew 13px, so the caret drifted
+//      utilities`, overrode its own text size and `leading-relaxed`: the mirror
+//      measured text at 16px while the input drew 13px (now text-ov-13), so the caret drifted
 //      ~1.5px per character.
 //   2. The mirror carried `appearance.inputStyle` — the input's translucent
 //      background — on TOP of the input, veiling the typed text while engaged;
@@ -39,7 +39,7 @@ describe('stealth caret mirror', () => {
         const input = TSX.match(/data-testid="overlay-chat-input"[\s\S]*?className=\{`([^`]*)`/);
         const mirror = TSX.match(/className="nat-caret-mirror ([^"]*)"/);
         assert.ok(input && mirror, 'input or mirror markup not found');
-        for (const cls of ['pl-3', 'pr-10', 'py-2.5', 'text-[13px]', 'leading-relaxed']) {
+        for (const cls of ['pl-3', 'pr-10', 'py-2.5', 'text-ov-13', 'leading-relaxed']) {
             assert.ok(input[1].includes(cls), `input lost ${cls}`);
             assert.ok(mirror[1].split(/\s+/).includes(cls), `mirror lost ${cls}`);
         }

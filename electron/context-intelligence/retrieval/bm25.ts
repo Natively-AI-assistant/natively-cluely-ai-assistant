@@ -20,6 +20,8 @@
 //
 // See docs/context-intelligence-v3/02_RETRIEVAL_BENCHMARK.md §6.1
 
+import { searchWords } from '../../services/modes/lexicalTokens';
+
 /** Matches the legacy tokenizer (lexicalTokens.wordsOf) so lexical scores stay
  *  comparable across the migration — guarded by a parity test — with ONE
  *  deliberate difference since 2026-09-19: short tokens carrying a digit are
@@ -28,17 +30,16 @@
  *  chunk weighs ~0, a "13" that names one section weighs a lot. The default
  *  `wordsOf` does NOT keep them, because the legacy scorer it feeds has no idf. */
 export function tokenize(text: string): string[] {
-  return String(text)
-    .toLowerCase()
+  const lower = String(text).toLowerCase();
+  const runs = lower
     .replace(/['’]s\b/g, '')
     .replace(/['’]/g, '')
     // Every script's letters, marks and digits, in lockstep with wordsOf
     // (2026-09-22; was ASCII-only, which erased non-Latin text entirely).
     .replace(/[^\p{L}\p{M}\p{N}\s-]/gu, ' ')
-    .split(/\s+/)
-    // Short tokens carrying a digit are identifiers ("13", "v2", "l5"), not
-    // stopwords — kept in lockstep with lexicalTokens.keepToken.
-    .filter((w) => w.length > 2 || (w.length > 0 && /\d/.test(w)));
+    .split(/\s+/);
+  // Short tokens carrying a digit are identifiers ("13", "v2", "l5"), not stopwords.
+  return searchWords(lower, runs);
 }
 
 export interface Bm25Params {
@@ -52,8 +53,11 @@ export const DEFAULT_BM25: Bm25Params = { k1: 1.5, b: 0.75 };
 
 export interface Bm25Doc {
   id: string;
-  text: string;
+  /** The text, or its words from a caller that has cut them already. */
+  text: string | string[];
 }
+
+const termsOf = (text: string | string[]): string[] => (typeof text === 'string' ? tokenize(text) : text);
 
 export interface Bm25Scored {
   id: string;
@@ -75,7 +79,7 @@ export class Bm25Index {
   constructor(docs: Bm25Doc[], private readonly params: Bm25Params = DEFAULT_BM25) {
     let total = 0;
     for (const d of docs) {
-      const terms = tokenize(d.text);
+      const terms = termsOf(d.text);
       const tf = new Map<string, number>();
       for (const t of terms) tf.set(t, (tf.get(t) ?? 0) + 1);
       for (const t of tf.keys()) this.df.set(t, (this.df.get(t) ?? 0) + 1);
@@ -93,9 +97,9 @@ export class Bm25Index {
     return Math.max(0, Math.log(1 + (N - n + 0.5) / (n + 0.5)));
   }
 
-  score(query: string): Bm25Scored[] {
+  score(query: string | string[]): Bm25Scored[] {
     const { k1, b } = this.params;
-    const qTerms = tokenize(query);
+    const qTerms = termsOf(query);
     const out: Bm25Scored[] = [];
 
     for (const d of this.docs) {
@@ -114,7 +118,7 @@ export class Bm25Index {
   /** Min-max normalise to [0,1] so BM25 can be fused with cosine similarity.
    *  BM25 is unbounded, so raw fusion with a bounded signal would let one query's
    *  score magnitude dominate another's. */
-  scoreNormalized(query: string): Bm25Scored[] {
+  scoreNormalized(query: string | string[]): Bm25Scored[] {
     const scored = this.score(query);
     const max = scored.length ? scored[0].score : 0;
     if (max <= 0) return scored.map((s) => ({ ...s, score: 0 }));

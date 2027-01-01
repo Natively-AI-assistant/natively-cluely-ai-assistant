@@ -82,8 +82,9 @@ use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use core_foundation::base::CFRelease;
 use core_foundation::mach_port::{CFMachPortInvalidate, CFMachPortRef};
 use core_foundation::runloop::{
-    kCFRunLoopCommonModes, CFRunLoopAddSource, CFRunLoopGetCurrent, CFRunLoopRef,
-    CFRunLoopRemoveSource, CFRunLoopRun, CFRunLoopSourceRef, CFRunLoopStop,
+    kCFRunLoopCommonModes, kCFRunLoopDefaultMode, kCFRunLoopRunFinished, CFRunLoopAddSource,
+    CFRunLoopGetCurrent, CFRunLoopRef, CFRunLoopRemoveSource, CFRunLoopRunInMode,
+    CFRunLoopSourceRef, CFRunLoopStop,
 };
 
 // ─── ApplicationServices FFI for Accessibility permission ────────────────
@@ -617,6 +618,39 @@ fn point_in_bounds(point: CGPoint, bounds: OverlayBounds) -> bool {
 
 // ─── Worker thread: owns the runloop while the tap is alive ──────────────
 
+/// The longest a stop() can wait for the worker when it lands outside the
+/// running loop (see publish_runloop_then_run). Events are handled as they
+/// arrive; this only bounds how often `active` is re-read.
+const RUNLOOP_SLICE_SECONDS: f64 = 0.25;
+
+/// Publishes `handle` for stop() and runs `run_slice` until `active` is false
+/// or a slice reports the loop has nothing left to run (returns false).
+/// `active` is read under the handle's lock before publishing, so a stop()
+/// that ran first (it clears `active`, then takes the handle) is never missed;
+/// between slices it is read again, so a CFRunLoopStop that arrived before the
+/// loop was running is not needed. Returns without running when stop() came
+/// first. Generic over the slice so the ordering is unit-tested without a tap.
+fn publish_runloop_then_run<H>(
+    active: &AtomicBool,
+    slot: &Mutex<Option<H>>,
+    handle: H,
+    slice_seconds: f64,
+    mut run_slice: impl FnMut(f64) -> bool,
+) {
+    {
+        let mut guard = slot.lock().unwrap_or_else(|p| p.into_inner());
+        if !active.load(Ordering::Acquire) {
+            return;
+        }
+        *guard = Some(handle);
+    }
+    while active.load(Ordering::Acquire) {
+        if !run_slice(slice_seconds) {
+            return;
+        }
+    }
+}
+
 fn tap_worker(state: Arc<TapState>) {
     // Event mask: mouseDown variants + keyDown | keyUp | flagsChanged.
     // Mouse events are always passed through; they only cancel stealth mode.
@@ -655,12 +689,26 @@ fn tap_worker(state: Arc<TapState>) {
     // disable event fires immediately, the callback sees a valid port.
     state.port.store(port as u64, Ordering::Release);
 
-    // Stash the runloop so stop() can wake us.
-    *state.runloop.lock().unwrap() = Some(RunLoopHandle(current_loop));
-
-    // Block until stop() calls CFRunLoopStop. CFRunLoopRun is the canonical
-    // blocking call for this pattern; returns when the runloop is stopped.
-    unsafe { CFRunLoopRun() };
+    // Stash the runloop so stop() can wake us, and run until stop() clears
+    // `active`. Two stops used to be lost here, leaving stop() joined on a
+    // worker that never ended (the Electron main thread blocked for good):
+    //   - one before the handle was published (stop() found None and never
+    //     called CFRunLoopStop): `active` is now read under the same lock the
+    //     handle is published under, so such a stop is seen;
+    //   - one after publishing but before the loop was running (CFRunLoopStop
+    //     does nothing to a loop that is not running): the loop now runs in
+    //     short slices and re-reads `active` between them.
+    // A stop that does reach the running loop still wakes it at once.
+    publish_runloop_then_run(
+        &state.active,
+        &state.runloop,
+        RunLoopHandle(current_loop),
+        RUNLOOP_SLICE_SECONDS,
+        // Finished = the loop has no source left (the tap's port is gone):
+        // nothing more will arrive, so end as CFRunLoopRun did then, instead
+        // of spinning on a loop that returns at once.
+        |seconds| unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, 0) != kCFRunLoopRunFinished },
+    );
 
     // ─── Cleanup: invalidate the port, release CF resources, drop our Arc.
     // Clear the port atomic FIRST so any in-flight callback sees null and
@@ -932,5 +980,93 @@ impl StealthKeyboardTap {
 impl Default for StealthKeyboardTap {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod runloop_stop_tests {
+    //! The stop()/worker ordering (publish_runloop_then_run): a stop() at any
+    //! point of the worker's start-up ends the worker, so stop()'s join returns.
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::{Duration, Instant};
+
+    /// What stop() does to the shared state: clear `active`, take the handle.
+    fn stop(active: &AtomicBool, slot: &Mutex<Option<u32>>) -> Option<u32> {
+        active.store(false, Ordering::Release);
+        slot.lock().unwrap().take()
+    }
+
+    #[test]
+    fn a_stop_before_the_handle_is_published_ends_the_worker_without_running() {
+        let active = AtomicBool::new(true);
+        let slot = Mutex::new(None);
+        // stop() runs while the worker is still in CGEventTapCreate: it finds
+        // no handle to stop (the old code then joined forever).
+        assert_eq!(stop(&active, &slot), None);
+        let slices = AtomicUsize::new(0);
+        publish_runloop_then_run(&active, &slot, 7u32, 0.0, |_| {
+            slices.fetch_add(1, Ordering::SeqCst);
+            true
+        });
+        assert_eq!(slices.load(Ordering::SeqCst), 0, "never enters the loop");
+        assert_eq!(*slot.lock().unwrap(), None, "and never publishes a handle nobody will stop");
+    }
+
+    #[test]
+    fn a_stop_after_publishing_but_before_the_loop_runs_is_seen_between_slices() {
+        let active = AtomicBool::new(true);
+        let slot = Mutex::new(None);
+        let slices = AtomicUsize::new(0);
+        publish_runloop_then_run(&active, &slot, 7u32, 0.0, |_| {
+            // The first slice is where CFRunLoopRun used to block for good:
+            // stop() lands now, its CFRunLoopStop would be lost on a loop that
+            // was not running yet. The next check of `active` ends the worker.
+            if slices.fetch_add(1, Ordering::SeqCst) == 0 {
+                assert_eq!(stop(&active, &slot), Some(7));
+            }
+            true
+        });
+        assert_eq!(slices.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_loop_with_nothing_left_to_run_ends_instead_of_spinning() {
+        let active = AtomicBool::new(true);
+        let slot = Mutex::new(None);
+        let slices = AtomicUsize::new(0);
+        publish_runloop_then_run(&active, &slot, 7u32, 0.0, |_| {
+            slices.fetch_add(1, Ordering::SeqCst);
+            false // kCFRunLoopRunFinished: the tap's port is gone
+        });
+        assert_eq!(slices.load(Ordering::SeqCst), 1);
+        assert!(active.load(Ordering::SeqCst), "cleanup in tap_worker clears it, as after CFRunLoopRun");
+    }
+
+    #[test]
+    fn stop_at_a_random_moment_always_lets_the_worker_end() {
+        // Real threads: the worker publishes and runs short slices; stop()
+        // fires after a varying delay, sometimes before the publish.
+        for round in 0..200u64 {
+            let active = Arc::new(AtomicBool::new(true));
+            let slot = Arc::new(Mutex::new(None::<u32>));
+            let (a, s) = (active.clone(), slot.clone());
+            let worker = thread::spawn(move || {
+                if round % 3 == 0 {
+                    thread::yield_now();
+                }
+                publish_runloop_then_run(&a, &s, round as u32, 0.001, |secs| {
+                    thread::sleep(Duration::from_secs_f64(secs));
+                    true
+                });
+            });
+            if round % 2 == 0 {
+                thread::sleep(Duration::from_micros(round * 7 % 500));
+            }
+            stop(&active, &slot);
+            let started = Instant::now();
+            worker.join().unwrap();
+            assert!(started.elapsed() < Duration::from_secs(2), "round {round}: worker did not end after stop");
+        }
     }
 }

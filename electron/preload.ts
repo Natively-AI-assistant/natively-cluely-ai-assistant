@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron';
 import type { SkillUploadPayload } from './services/skills/SkillValidator';
 import type { NativelyUsageResponse, NativelyPlansResponse, NativelyPackKeyState } from '../src/types/nativelyUsage';
 import type { LastCheckout } from '../src/types/lastCheckout';
@@ -10,6 +10,9 @@ import type { AutoAnswerModelInstall, AutoAnswerModelSavings } from './premium/a
 type AutoAnswerModelState = { install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean };
 import { PAGE_CAPTURE_FALLBACK_CHANNEL, PAGE_CAPTURE_STARTED_CHANNEL, type PageCaptureFallbackNotice } from './services/pageCaptureFallback';
 import type { CalendarSourceId as CalendarSourceIdInfo, CalendarSourceStatus as CalendarSourceStatusInfo } from './services/calendar/providers/types';
+
+// Out of sight for a while: images, program text and empty heap room go (utils/hiddenPageMemory.ts).
+ipcRenderer.on('release-page-memory', () => webFrame.clearCache());
 
 /**
  * Metadata the companion extension sends with a captured page (drives the
@@ -458,8 +461,10 @@ interface ElectronAPI {
     micModelId: string;
     systemModelId: string;
     globalModelId: string;
-    /** Cohere Transcribe: one loaded copy of the model for both channels. */
-    cohereShared: boolean;
+    /** Cohere Transcribe: one loaded copy of the model for both channels; null while nobody chose. */
+    cohereShared: boolean | null;
+    /** The models that share one copy while `cohereShared` is null. */
+    cohereSharedByDefault: string[];
     /** The environment variable decides `cohereShared`; the switch cannot change it. */
     cohereSharedForced: boolean;
   }>;
@@ -607,7 +612,13 @@ interface ElectronAPI {
     usedImageInput?: boolean;
     /** #647 Problem A: the screenshot answer was an assessment refusal that was retried with the capture cropped to the browser's page area. */
     refusalRetry?: { cropped: boolean; improved: boolean };
+    /** No answer because another one took its place, or the user stopped it. */
+    replaced?: boolean;
+    /** The later press was being answered when this one got to it: it never ran. */
+    gaveWay?: boolean;
   }>;
+  /** The Stop key: the answer of a button or of Auto Answer being written ends. `stoppedThrough`: the newest engine run that is over. */
+  stopLiveAnswer: () => Promise<{ stoppedThrough: number }>;
   startDirectAssist: (
     request: DirectAssistRequest,
   ) => Promise<{ accepted: boolean; requestId: string; error?: DirectAssistError }>;
@@ -754,13 +765,13 @@ interface ElectronAPI {
     callback: (data: { answer: string; question: string; confidence: number; sourceLabel?: string; generationId?: number; stopReason?: string }) => void,
   ) => () => void;
   onIntelligenceSuggestedAnswerDiscard: (
-    callback: (data: { reason: string; generationId?: number }) => void,
+    callback: (data: { reason: string; generationId?: number; byAutoAnswer?: boolean }) => void,
   ) => () => void;
   onIntelligenceCodeVerified: (
-    callback: (data: { question: string; passed: number; total: number; language: string }) => void,
+    callback: (data: { question: string; passed: number; total: number; language: string; generationId?: number; clientRequestId?: string }) => void,
   ) => () => void;
   onIntelligenceCodeCorrection: (
-    callback: (data: { question: string; answer: string; note: string; reVerified: boolean }) => void,
+    callback: (data: { question: string; answer: string; note: string; reVerified: boolean; generationId?: number; clientRequestId?: string }) => void,
   ) => () => void;
   onIntelligenceRefinedAnswer: (
     callback: (data: { answer: string; intent: string }) => void,
@@ -809,7 +820,7 @@ interface ElectronAPI {
   toggleSettingsWindow: (coords?: { x: number; y: number }) => Promise<void>;
 
   // Groq Fast Text Mode
-  getGroqFastTextMode: () => Promise<{ enabled: boolean }>;
+  getGroqFastTextMode: () => Promise<{ enabled: boolean; saved?: boolean | null }>;
   setGroqFastTextMode: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
   getCodexCliConfig: () => Promise<{
     enabled: boolean;
@@ -919,6 +930,7 @@ interface ElectronAPI {
   showWindow: () => Promise<void>;
   hideWindow: () => Promise<void>;
   showOverlay: () => Promise<void>;
+  prepareFirstAnswer: () => Promise<void>;
   hideOverlay: () => Promise<void>;
   getMeetingActive: () => Promise<boolean>;
   onMeetingStateChanged: (callback: (data: { isActive: boolean }) => void) => () => void;
@@ -945,6 +957,8 @@ interface ElectronAPI {
   onGeminiStreamError: (callback: (error: string, meta?: { streamId?: number | null; source?: string }) => void) => () => void;
 
   onUndetectableChanged: (callback: (state: boolean) => void) => () => void;
+  /** Settings > General > Usage statistics was switched, in whichever window. */
+  onUsageStatisticsChanged: (callback: (on: boolean) => void) => () => void;
   onSettingsWindowShown: (callback: () => void) => () => void;
   onGroqFastTextChanged: (callback: (enabled: boolean) => void) => () => void;
   onModelChanged: (callback: (modelId: string) => void) => () => void;
@@ -1106,8 +1120,10 @@ interface ElectronAPI {
     meetingId: string,
     query: string,
   ) => Promise<{ success?: boolean; fallback?: boolean; error?: string }>;
+  /** Its answer arrives as a chat answer's does (onGeminiStream…), tied to the card named here. */
   ragQueryLive: (
     query: string,
+    clientRequestId?: string,
   ) => Promise<{ success?: boolean; fallback?: boolean; error?: string }>;
   ragQueryGlobal: (
     query: string,
@@ -1417,6 +1433,7 @@ interface ElectronAPI {
   setAnswerLength: (value: 'shorter' | 'smart' | 'longer') => Promise<{ success: boolean; error?: string; message?: string }>;
   cropperPickDisplay: () => void;
   cropperDrag: (active: boolean) => void;
+  cropperReady: () => void;
   getScreenUnderstandingMode: () => Promise<'vision_first' | 'vision_only' | 'private_vision'>;
   setScreenUnderstandingMode: (
     mode: 'vision_first' | 'vision_only' | 'private_vision',
@@ -1610,6 +1627,9 @@ interface ElectronAPI {
   // Settings → Advanced → "Keep overlay size", passed to every window the same way.
   setKeepOverlaySizeEnabled: (enabled: boolean) => void;
   onKeepOverlaySizeChanged: (callback: (enabled: boolean) => void) => () => void;
+  // Settings › Overlay: the meeting overlay's text size in px, passed to every window the same way.
+  setOverlayTextSize: (size: number) => void;
+  onOverlayTextSizeChanged: (callback: (size: number) => void) => () => void;
   // Settings › Overlay: the meeting overlay's button order, passed to every window the same way.
   setOverlayButtonOrder: (order: string[]) => void;
   onOverlayButtonOrderChanged: (callback: (order: string[]) => void) => () => void;
@@ -1865,6 +1885,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   showWindow: (inactive?: boolean) => ipcRenderer.invoke('show-window', inactive),
   hideWindow: () => ipcRenderer.invoke('hide-window'),
   showOverlay: () => ipcRenderer.invoke('show-overlay'),
+  prepareFirstAnswer: () => ipcRenderer.invoke('prepare-first-answer'),
   hideOverlay: () => ipcRenderer.invoke('hide-overlay'),
   getMeetingActive: () => ipcRenderer.invoke('get-meeting-active'),
   onMeetingStateChanged: (callback: (data: { isActive: boolean }) => void) => {
@@ -1969,6 +1990,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   phoneMirrorDisable: () => ipcRenderer.invoke('phone-mirror:disable'),
   phoneMirrorSetLan: (exposeOnLan: boolean) =>
     ipcRenderer.invoke('phone-mirror:set-lan', exposeOnLan),
+  phoneMirrorSetPhoneOnly: (enabled: boolean) =>
+    ipcRenderer.invoke('phone-mirror:set-phone-only', enabled),
   phoneMirrorRotateToken: () => ipcRenderer.invoke('phone-mirror:rotate-token'),
   phoneMirrorArmExtension: () => ipcRenderer.invoke('phone-mirror:arm-extension'),
   phoneMirrorListTabs: () => ipcRenderer.invoke('phone-mirror:list-tabs'),
@@ -2468,6 +2491,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     imagePaths?: string[],
     options?: { promptInstruction?: string; domContext?: string; domContextEnvelope?: unknown },
   ) => ipcRenderer.invoke('generate-what-to-say', question, imagePaths, options),
+  stopLiveAnswer: () => ipcRenderer.invoke('stop-live-answer'),
   startDirectAssist: (request: DirectAssistRequest) =>
     ipcRenderer.invoke('direct-assist-stream', request),
   cancelDirectAssist: (requestId: string, source?: DirectAssistSource) =>
@@ -2638,7 +2662,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setRerankerCustomEndpoint: (input: { url?: string; apiKey?: string }) => ipcRenderer.invoke('reranker:set-custom-endpoint', input),
   getCustomRerankerModels: () => ipcRenderer.invoke('reranker:get-custom-models'),
   getRerankerHostedProviders: () => ipcRenderer.invoke('reranker:hosted-providers'),
-  testReranker: (choice?: { model?: string }) => ipcRenderer.invoke('reranker:test', choice),
+  testReranker: (choice?: { model?: string; provider?: string; endpoint?: string; apiKey?: string }) => ipcRenderer.invoke('reranker:test', choice),
 
   // Direct model install: download a reranker without staging an extension.
   listLocalRerankerModels: () => ipcRenderer.invoke('reranker:list-local-models'),
@@ -2775,7 +2799,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Orphaned-scaffold fix: drop the open what-to-answer scaffold row when a
   // stream ends with no final answer (superseded / declined / errored).
   onIntelligenceSuggestedAnswerDiscard: (
-    callback: (data: { reason: string; generationId?: number }) => void,
+    callback: (data: { reason: string; generationId?: number; byAutoAnswer?: boolean }) => void,
   ) => {
     const subscription = (_: any, data: any) => callback(data);
     ipcRenderer.on('intelligence-suggested-answer-discard', subscription);
@@ -2785,7 +2809,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // Verified code execution: ✓ badge when shown code passed executed tests.
   onIntelligenceCodeVerified: (
-    callback: (data: { question: string; passed: number; total: number; language: string }) => void,
+    callback: (data: { question: string; passed: number; total: number; language: string; generationId?: number; clientRequestId?: string }) => void,
   ) => {
     const subscription = (_: any, data: any) => callback(data);
     ipcRenderer.on('intelligence-code-verified', subscription);
@@ -2793,7 +2817,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // Verified code execution: a NEW corrected message when shown code failed.
   onIntelligenceCodeCorrection: (
-    callback: (data: { question: string; answer: string; note: string; reVerified: boolean }) => void,
+    callback: (data: { question: string; answer: string; note: string; reVerified: boolean; generationId?: number; clientRequestId?: string }) => void,
   ) => {
     const subscription = (_: any, data: any) => callback(data);
     ipcRenderer.on('intelligence-code-correction', subscription);
@@ -3109,6 +3133,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeListener('undetectable-changed', subscription);
     };
   },
+  onUsageStatisticsChanged: (callback: (on: boolean) => void) => {
+    const subscription = (_: any, on: boolean) => callback(on);
+    ipcRenderer.on('usage-statistics-changed', subscription);
+    return () => {
+      ipcRenderer.removeListener('usage-statistics-changed', subscription);
+    };
+  },
 
   // Settings staleness fix (2026-08-21): the settings window is created once at
   // app start and only hidden/shown afterwards, so mount-time fetches go stale.
@@ -3388,7 +3419,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // RAG API
   ragQueryMeeting: (meetingId: string, query: string) =>
     ipcRenderer.invoke('rag:query-meeting', { meetingId, query }),
-  ragQueryLive: (query: string) => ipcRenderer.invoke('rag:query-live', { query }),
+  ragQueryLive: (query: string, clientRequestId?: string) => ipcRenderer.invoke('rag:query-live', { query, clientRequestId }),
   ragQueryGlobal: (query: string, scope?: { folderId?: string }) => ipcRenderer.invoke('rag:query-global', { query, ...(scope?.folderId ? { folderId: scope.folderId } : {}) }),
   organise: {
     listFolders: () => ipcRenderer.invoke('organise:folders:list'),
@@ -3886,8 +3917,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cropperCancelled: () => ipcRenderer.send('cropper-cancelled'),
   cropperPickDisplay: () => ipcRenderer.send('cropper-display-picked'),
   cropperDrag: (active: boolean) => ipcRenderer.send('cropper-drag', active === true),
+  cropperReady: () => ipcRenderer.send('cropper-ready'),
   /** Launcher only: the boot reveal animation has fully landed. */
   notifyLauncherRevealComplete: () => ipcRenderer.send('launcher:reveal-complete'),
+  /** Overlay only: its listeners are there. */
+  notifyOverlayListens: () => ipcRenderer.send('overlay:listens'),
   onResetCropper: (callback: (data: { hudPosition: { x: number; y: number } }) => void) => {
     const subscription = (
       _: Electron.IpcRendererEvent,
@@ -4051,6 +4085,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('keep-overlay-size:changed', handler);
     return () => {
       ipcRenderer.removeListener('keep-overlay-size:changed', handler);
+    };
+  },
+  setOverlayTextSize: (size: number) => {
+    ipcRenderer.send('overlay-text-size:set', size);
+  },
+  onOverlayTextSizeChanged: (callback: (size: number) => void) => {
+    const handler = (_evt: unknown, size: number) => callback(size);
+    ipcRenderer.on('overlay-text-size:changed', handler);
+    return () => {
+      ipcRenderer.removeListener('overlay-text-size:changed', handler);
     };
   },
   setOverlayButtonOrder: (order: string[]) => {

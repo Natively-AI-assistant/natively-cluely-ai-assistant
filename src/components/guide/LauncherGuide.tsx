@@ -73,8 +73,10 @@ export const LauncherGuide: React.FC<Props> = ({ onOpenSettings, onOpenMeeting, 
   }, [step, dispatch]);
   useEffect(() => {
     if (!active) return;
+    // Not a server that could not be reached for a moment: the overlay offers the
+    // trial again then, while the guide said it "isn’t available on this device".
     const off = window.electronAPI?.onTrialAutoStart?.((data) => {
-      if (data.state === 'failed') dispatch({ type: 'trial_unavailable' });
+      if (data.state === 'failed' && data.reason !== 'unreachable') dispatch({ type: 'trial_unavailable' });
     });
     return () => { off?.(); };
   }, [active, dispatch]);

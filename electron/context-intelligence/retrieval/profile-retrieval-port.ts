@@ -252,6 +252,17 @@ export interface ProfileSection {
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+/**
+ * A résumé date as the model reads it (2026-12-22). The résumé reader's schema asks for "YYYY-MM", so a résumé that says
+ * only "2020 to now" comes back as "2020-01" and the answer said "since January 2020" in 12 of 12 replays of one recorded
+ * live request (6 of 6 live recordings), a month the user never wrote. "-01" is shown as the year alone; the stored value
+ * (and the tenure arithmetic that reads it) is untouched. A real January loses its month in the prompt, not its year.
+ * NATIVELY_PROFILE_YEAR_ONLY_JAN=0 keeps the month.
+ */
+const shownDate = (v: unknown): string => {
+  const t = str(v);
+  return process.env.NATIVELY_PROFILE_YEAR_ONLY_JAN === '0' ? t : t.replace(/^(\d{4})-01$/, '$1');
+};
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const lines = (v: unknown): string[] => arr(v).map((x) => str(x)).filter(Boolean);
 
@@ -302,7 +313,7 @@ function renderResumeSections(sd: Record<string, unknown>): ProfileSection[] {
   const exp = arr(sd.experience) as Array<Record<string, unknown>>;
   for (const e of exp) {
     const head = [str(e.role), str(e.company)].filter(Boolean).join(' at ');
-    const dates = [str(e.start_date), str(e.end_date)].filter(Boolean).join(' to ');
+    const dates = [shownDate(e.start_date), shownDate(e.end_date)].filter(Boolean).join(' to ');
     const bullets = lines(e.bullets).join(' ');
     const text = [head, dates ? `(${dates})` : '', bullets].filter(Boolean).join(' — ');
     if (text) out.push({ section: `Experience: ${head || 'entry'}`, boostKey: 'experience', text, completeInventory: false });
@@ -312,7 +323,7 @@ function renderResumeSections(sd: Record<string, unknown>): ProfileSection[] {
     // full list ("Did I work at Google?" must see every employer to say no).
     const index = exp.map((e) => {
       const head = [str(e.role), str(e.company)].filter(Boolean).join(' at ');
-      const dates = [str(e.start_date), str(e.end_date)].filter(Boolean).join(' to ');
+      const dates = [shownDate(e.start_date), shownDate(e.end_date)].filter(Boolean).join(' to ');
       return dates ? `${head} (${dates})` : head;
     }).filter(Boolean).join('; ');
     if (index) {
@@ -374,7 +385,7 @@ function renderResumeSections(sd: Record<string, unknown>): ProfileSection[] {
       [str(ed.degree), str(ed.field)].filter(Boolean).join(' in '),
       str(ed.institution),
       str(ed.gpa) ? `CGPA/GPA: ${str(ed.gpa)}` : '',
-      [str(ed.start_date), str(ed.end_date)].filter(Boolean).join(' to '),
+      [shownDate(ed.start_date), shownDate(ed.end_date)].filter(Boolean).join(' to '),
     ].filter(Boolean).join(', ')).join('; ');
     if (body) out.push({ section: 'Education', boostKey: 'education', text: `Complete education record: ${body}`, completeInventory: true, inventoryCategory: 'education' });
   }

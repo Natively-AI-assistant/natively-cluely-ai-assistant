@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import sharp from 'sharp';
+import sharp from '../../utils/lazySharp';
 
 /**
  * Computes perceptual hash of an image for change detection.

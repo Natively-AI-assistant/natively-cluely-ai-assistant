@@ -27,6 +27,7 @@
  * the meeting, so a weak name can be shown as one later.
  */
 import type { SpeakingSpan } from './callRoster';
+import { spokenWords } from '../../utils/spokenWords';
 
 export interface LineLike {
     speaker: string;
@@ -102,7 +103,9 @@ export function attributeSpeakers(lines: LineLike[], spans: SpeakingSpan[]): Att
     let previous = -Infinity;
     lines.forEach((line, index) => {
         if (!OTHERS.test(line.speaker) || !Number.isFinite(line.timestamp) || line.timestamp <= 0) return;
-        const words = (line.text.match(/\S+/g) ?? []).length;
+        // Not split at spaces: a Japanese, Chinese or Thai sentence has none, counted as one
+        // word its window was its last second, and it got the name of whoever spoke next.
+        const words = spokenWords(line.text).length;
         const length = Math.min(MAX_LINE_MS, Math.max(MIN_LINE_MS, words * MS_PER_WORD));
         const to = line.timestamp - ARRIVAL_LAG_MS;
         const from = Math.max(previous, to - length);

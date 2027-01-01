@@ -39,6 +39,11 @@ export function desktopRelayEnabled(env: NodeJS.ProcessEnv = process.env): boole
   return !!env.NATIVELY_TELEMETRY_ENDPOINT || (app?.isPackaged === true);
 }
 
+/** This launch's id as every event we send carries it. */
+export function launchId(): string {
+  return getAppSessionId();
+}
+
 function usageStatisticsOn(): boolean {
   try { return SettingsManager.getInstance().get('telemetryEnabled') !== false; } catch { return true; }
 }

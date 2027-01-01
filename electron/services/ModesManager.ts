@@ -1075,7 +1075,10 @@ export class ModesManager {
         // doesn't know about the template dimension (it only sees hasRefFiles
         // + hasProfileFacts), so it's the wrong tool here — it would collapse
         // to `ask_if_ambiguous` and lose the user's template intent.
-        if (staleSeedForCurrentTemplate) {
+        // A seed of an older revision is re-seeded for the same reason: this
+        // used to send it to the prompt heuristic, which rewrote the sources of
+        // every mode made before 2026-08-28. `general` still goes there.
+        if (staleSeedForCurrentTemplate || (staleSeedRevision && mode.templateType !== 'general')) {
             const reseeded = defaultSourceContractForNewMode(mode.templateType);
             this.updateMode(mode.id, { sourceContract: reseeded });
             return reseeded;
@@ -1342,6 +1345,8 @@ export class ModesManager {
      *  retry-eligible state, so a user with many fully-indexed modes doesn't pay
      *  an O(modes × files) re-scan + per-file indexFile entry on every kick. */
     public async retryAllLexicalOnlyFiles(): Promise<void> {
+        const left = this.modeContextRetriever.dropIndexesOfMissingFiles();
+        if (left > 0) console.log(`[ModesManager] removed what the index still held of ${left} deleted file(s)`);
         for (const mode of this.getModes()) {
             const files = this.getReferenceFiles(mode.id);
             if (files.length === 0) continue;
@@ -1399,6 +1404,19 @@ export class ModesManager {
         return out;
     }
 
+    /**
+     * A meeting has started: take the active mode's files into memory, so that the first question
+     * does not wait for the disk (ModeHybridRetriever.readAhead). Only files that are searched: a
+     * set that fits the prompt is read whole.
+     */
+    public async readActiveReferencesAhead(): Promise<void> {
+        const mode = this.getActiveMode();
+        const files = mode ? this.getReferenceFiles(mode.id) : [];
+        const { isWholePackCorpus } = require('../context-intelligence/retrieval/mode-retrieval-port') as typeof import('../context-intelligence/retrieval/mode-retrieval-port');
+        if (files.length === 0 || isWholePackCorpus(files)) return;
+        await this.modeContextRetriever.readReferencesAhead(files, () => new Promise((resolve) => { setTimeout(resolve, 5); }));
+    }
+
     /** Kick indexing for every not-yet-ready file of a mode (mode activation prewarm). */
     public async prewarmModeReferenceIndex(modeId: string): Promise<void> {
         const files = this.getReferenceFiles(modeId);
@@ -1416,6 +1434,7 @@ export class ModesManager {
         // first LIVE transcript turn never pays the cold-load cost inside its
         // retrieval budget. Only when the reranker is actually enabled — never
         // load a model nobody will use. Fire-and-forget, best-effort.
+        // Nor for a pack that is handed over whole: nothing searches it (2026-12-29).
         //
         // Lazy download (2026-07-06): if the model isn't on disk yet, trigger
         // a background download via LocalModelDownloadService. The download is
@@ -1426,7 +1445,10 @@ export class ModesManager {
         try {
             // eslint-disable-next-line @typescript-eslint/no-var-requires
             const { isRagLocalRerankEnabled } = require('../intelligence/intelligenceFlags');
-            if (files.length > 0 && isRagLocalRerankEnabled()) {
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const { isBuiltInRerankerUsed } = require('./reranking/rerankerConfig') as typeof import('./reranking/rerankerConfig');
+            const { isWholePackCorpus } = require('../context-intelligence/retrieval/mode-retrieval-port') as typeof import('../context-intelligence/retrieval/mode-retrieval-port');
+            if (files.length > 0 && !isWholePackCorpus(files) && isRagLocalRerankEnabled() && isBuiltInRerankerUsed()) {
                 // eslint-disable-next-line @typescript-eslint/no-var-requires
                 const { getLocalReranker } = require('../rag/LocalReranker');
                 const reranker = getLocalReranker();

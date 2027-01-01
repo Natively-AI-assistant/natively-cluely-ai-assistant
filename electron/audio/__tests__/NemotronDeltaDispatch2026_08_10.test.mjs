@@ -23,7 +23,7 @@ import assert from 'node:assert/strict';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import Module from 'module';
+import Module, { createRequire } from 'module';
 import { EventEmitter } from 'events';
 import { fileURLToPath, pathToFileURL } from 'url';
 
@@ -106,6 +106,42 @@ function wireActive(lws, worker, vad) {
 function cleanupWatchdog(lws) {
   lws['clearStreamingWatchdog']();
 }
+
+// 2026-12-26. Somebody talks for a minute without a pause of 300 ms. The 14 s cut kept the last
+// 300 ms for the next segment too: heard twice by every local model.
+describe('a minute of talk without a pause: every sample is heard exactly once', () => {
+  const { VadProcessor } = createRequire(import.meta.url)(path.join(distRoot, 'whisper/vadProcessor.js'));
+  const { DARWIN_TUNING, WIN32_TUNING } = createRequire(import.meta.url)(path.join(distRoot, 'whisper/localSttTuning.js'));
+
+  for (const [platform, tuning] of [['macOS', DARWIN_TUNING], ['Windows', WIN32_TUNING]]) {
+    for (const model of [NEMOTRON_MODEL_ID, 'Xenova/whisper-small']) {
+      for (const chunkMs of [20, 100, 256]) {
+        test(`${platform}, ${model.split('/')[1].slice(0, 13)}, sound in pieces of ${chunkMs} ms`, () => {
+          const lws = new LocalWhisperSTT(model);
+          const worker = makeFakeWorker();
+          wireActive(lws, worker, new VadProcessor(tuning.vad));
+          lws['inputSampleRate'] = 16000;
+          // Words of 0.4 s with 90 ms between them, and no two seconds alike.
+          const said = new Int16Array(16000 * 60);
+          for (let i = 0; i < said.length; i++) said[i] = (i % 7840 < 6400 ? 6000 : 300) * Math.sin(i / 9 + i * i / 4e8) + (i % 97);
+          const step = 16 * chunkMs;
+          for (let at = 0; at < said.length; at += step) {
+            lws.write(Buffer.from(said.buffer, at * 2, Math.min(step, said.length - at) * 2));
+            if (Math.floor(at / 8000) !== Math.floor((at + step) / 8000)) { lws['streamingTick'](); lws['streamingTaskInFlight'] = false; }
+          }
+          lws.finalize();
+          clearTimeout(lws['gapFlushTimer']);
+          cleanupWatchdog(lws);
+          const sent = worker.posted.filter((m) => m.type === 'transcribe' && (lws['isNemotronModel'] || !m.streaming));
+          assert.ok(sent.filter((m) => !m.streaming).length >= 4, 'precondition: it was cut');
+          const heard = sent.flatMap((m) => Array.from(m.audio, (x) => Math.round(x * 32768)));
+          assert.equal(heard.length, said.length - (said.length % 480));
+          assert.ok(heard.every((x, i) => x === said[i]));
+        });
+      }
+    }
+  }
+});
 
 describe('Nemotron delta-dispatch (Task 10 fix round 1)', () => {
   let lws;

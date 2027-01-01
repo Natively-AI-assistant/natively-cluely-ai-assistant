@@ -73,6 +73,18 @@ module.exports = {
           muted: 'var(--border-muted)',
         },
       },
+      // The meeting overlay's reading text: these px at the default Text size
+      // (Settings › Overlay), scaled by --ov-text (src/lib/overlayTextSize.ts).
+      fontSize: {
+        'ov-10': 'calc(10px * var(--ov-text, 1))',
+        'ov-13': 'calc(13px * var(--ov-text, 1))',
+        'ov-14': 'calc(14px * var(--ov-text, 1))',
+        'ov-15': 'calc(15px * var(--ov-text, 1))',
+      },
+      // A list's indent grows with its numbers, or "10." runs off the edge.
+      margin: {
+        'ov-4': 'calc(1rem * var(--ov-text, 1))',
+      },
       fontFamily: {
         sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "Helvetica", "Arial", "sans-serif"],
         celeb: ["CelebMF", "sans-serif"],

@@ -22,28 +22,25 @@
 // magnitudes and comma-grouped digits are the same quantity and must produce the
 // same token.
 
-/** Word forms below twenty. */
-const SMALL: Record<string, number> = {
+import { isWrittenWithoutSpaces, wordsOfRun } from '../../utils/spokenWords';
+
+/**
+ * What each number word is worth. Below 100 they add up ("forty two"); `hundred` multiplies
+ * the pending value and the larger ones close a group. A Map, not an object: there every
+ * text with the word "constructor" had one more "number".
+ */
+const NUMBER_WORDS = new Map(Object.entries({
   zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
   ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15,
   sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
-};
-
-const TENS: Record<string, number> = {
   twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
-};
-
-/** Multipliers. `hundred` multiplies the pending value; the rest close a group. */
-const SCALES: Record<string, number> = {
   hundred: 100, thousand: 1000, million: 1_000_000, billion: 1_000_000_000,
-};
+}));
 
 /** Compact magnitude suffixes, as written in résumés and decks. */
 const SUFFIXES: Record<string, number> = {
   k: 1000, m: 1_000_000, mm: 1_000_000, b: 1_000_000_000, bn: 1_000_000_000,
 };
-
-const isNumberWord = (w: string) => w in SMALL || w in TENS || w in SCALES;
 
 /**
  * Canonical digit strings for every quantity named in the text.
@@ -57,7 +54,11 @@ export function numeralTokens(lowercased: string): string[] {
   // "1,250,000" -> 1250000. The tokenizer strips commas to spaces, which would
   // otherwise split one quantity into "250" and "000".
   let text = lowercased;
-  for (let i = 0; i < 4; i++) text = text.replace(/(\d),(\d{3})(?!\d)/g, '$1$2');
+  for (let i = 0; i < 4; i++) {
+    const joined = text.replace(/(\d),(\d{3})(?!\d)/g, '$1$2');
+    if (joined === text) break;
+    text = joined;
+  }
 
   // "10k", "1.5m", "2bn"
   for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*(mm|bn|[kmb])\b/g)) {
@@ -69,7 +70,7 @@ export function numeralTokens(lowercased: string): string[] {
   for (const m of text.matchAll(/\b\d{4,}\b/g)) out.push(m[0]);
 
   // Spelled-out runs: "ten thousand", "two hundred fifty", "1.5 million".
-  const words = text.replace(/[^a-z0-9.\s-]/g, ' ').split(/\s+/).filter(Boolean);
+  const words = text.match(/[a-z0-9.-]+/g) ?? [];
   let total = 0;
   let current = 0;
   let sawAny = false;
@@ -84,17 +85,17 @@ export function numeralTokens(lowercased: string): string[] {
 
   for (const w of words) {
     if (w === 'and' && sawAny) continue;            // "two hundred and fifty"
-    if (isNumberWord(w)) {
+    const worth = NUMBER_WORDS.get(w);
+    if (worth !== undefined) {
       sawAny = true;
-      if (w in SMALL) current += SMALL[w];
-      else if (w in TENS) current += TENS[w];
-      else if (w === 'hundred') current = (current || 1) * 100;
-      else { total += (current || 1) * SCALES[w]; current = 0; }
+      if (worth < 100) current += worth;
+      else if (worth === 100) current = (current || 1) * 100;
+      else { total += (current || 1) * worth; current = 0; }
       continue;
     }
+    if (sawAny) flush();
     // A digit immediately before a scale word: "1.5 million".
-    if (/^\d+(?:\.\d+)?$/.test(w)) { flush(); sawAny = true; current = Number(w); continue; }
-    flush();
+    if (w.charCodeAt(0) < 58 && /^\d+(?:\.\d+)?$/.test(w)) { sawAny = true; current = Number(w); }
   }
   flush();
 
@@ -161,6 +162,9 @@ export interface WordsOfOptions {
   shortNumerics?: boolean;
 }
 
+/** Nothing to fold, and a word is a run of a-z, 0-9 and hyphens: most of an English file. */
+const isAscii = (text: string): boolean => !/[^\x00-\x7f]/.test(text);
+
 /**
  * Lower-case with Latin/Greek/Cyrillic accents folded ("replicación" →
  * "replicacion"), the same folding people.ts nameKey uses. A Spanish question
@@ -169,16 +173,39 @@ export interface WordsOfOptions {
  * (o + U+0301) that did not even match the composed form. NFKD also splits
  * ligatures ("ﬁ" → "fi"). Only U+0300–U+036F is dropped: Devanagari vowel
  * signs, Japanese voicing marks and the like are other blocks and survive,
- * and NFC puts them back together.
+ * and NFC puts them back together. All but the Thai and Lao vowel "am", which
+ * no dictionary has in its two halves: words with it were cut in wrong places.
  */
 export function foldForMatching(text: string): string {
-  return text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase();
+  if (isAscii(text)) return text.toLowerCase();
+  return text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC')
+    .replace(/\u0e4d\u0e32/g, '\u0e33').replace(/\u0ecd\u0eb2/g, '\u0eb3').toLowerCase();
+}
+
+/**
+ * Two letters are a word that counts in the scripts written without spaces ("家賃",
+ * "预算", "งบ"), unlike "is" and "of". Two hiragana are not: those are endings ("です").
+ */
+export const isShortWord = (word: string): boolean => word.length === 2 && isWrittenWithoutSpaces(word) && !/^[\u3040-\u309f]+$/.test(word);
+
+/**
+ * The words a text is searched by, from its runs of letters and digits.
+ *
+ * Japanese, Chinese, Thai, Lao, Burmese and Khmer put no space between words: a clause
+ * was one token there that no question could share. Without vectors a long file in them
+ * answered nothing, and nothing said earlier in a meeting was found (2026-12-25).
+ */
+export function searchWords(text: string, runs: string[], keep: (word: string) => boolean = keepToken): string[] {
+  if (!isWrittenWithoutSpaces(text)) return runs.filter(keep);
+  return runs.flatMap(wordsOfRun).filter((word) => keep(word) || isShortWord(word));
 }
 
 export function wordsOf(text: string, options: WordsOfOptions = {}): string[] {
   const shortNumerics = options.shortNumerics === true;
   const lower = foldForMatching(text);
-  const base = lower
+  const keep = shortNumerics ? keepToken : (word: string) => word.length > 2;
+  const ascii = isAscii(lower);
+  const runs = (lower
     // English possessive: collapse "Green's" → "green", "interviewer's" →
     // "interviewer", symmetrically on query and chunk.
     .replace(/['’]s\b/g, '')
@@ -191,21 +218,22 @@ export function wordsOf(text: string, options: WordsOfOptions = {}): string[] {
     // fallback before the (multilingual) embedder ever saw the query. Marks
     // (\p{M}) must stay: Devanagari vowel signs and virama are combining marks,
     // and dropping them splits a word mid-syllable. ASCII input is unchanged.
-    .replace(/[^\p{L}\p{M}\p{N}\s-]/gu, ' ')
-    .split(/\s+/)
-    .filter(shortNumerics ? keepToken : (word) => word.length > 2);
+    .match(ascii ? /[a-z0-9-]+/g : /[\p{L}\p{M}\p{N}-]+/gu) ?? []);
+  const base = ascii ? runs.filter(keep) : searchWords(lower, runs, keep);
 
-  const hyphenExtra = hyphenSubTokens(base, shortNumerics);
+  const hyphenExtra = lower.includes('-') ? hyphenSubTokens(base, shortNumerics) : [];
   const withHyphens = hyphenExtra.length ? base.concat(hyphenExtra) : base;
 
   // Only pay for the numeral pass when the text actually contains a quantity.
   if (!/\d/.test(lower) && !/\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)\b/.test(lower)) {
     return withHyphens;
   }
-  const present = new Set(withHyphens);
   // "pod seven" → "7": the digit form of a SPOKEN number is an identifier too, and it was
   // dropped by the length cut even on the path that keeps "13" and "v2" typed as digits.
-  const extra = numeralTokens(lower).filter((t) => (shortNumerics ? keepToken(t) : t.length > 2) && !present.has(t));
+  const numerals = numeralTokens(lower).filter((t) => (shortNumerics ? keepToken(t) : t.length > 2));
+  if (!numerals.length) return withHyphens;
+  const present = new Set(withHyphens);
+  const extra = numerals.filter((t) => !present.has(t));
   return extra.length ? withHyphens.concat(extra) : withHyphens;
 }
 
@@ -243,9 +271,13 @@ export interface LexicalStats {
   norms: number[];
 }
 
-export function buildLexicalStats(texts: string[]): LexicalStats | null {
+/** The distinct tokens of one pool entry: what `LexicalStats.sets` holds. */
+export const poolWords = (text: string): Set<string> => new Set(wordsOf(text, { shortNumerics: true }));
+
+/** `counted`: the entries' poolWords, when the caller has them already. */
+export function buildLexicalStats(texts: string[], counted?: Array<Set<string>>): LexicalStats | null {
   if (texts.length < IDF_MIN_POOL) return null;
-  const sets = texts.map((t) => new Set(wordsOf(t, { shortNumerics: true })));
+  const sets = counted?.length === texts.length ? counted : texts.map(poolWords);
   const df = new Map<string, number>();
   for (const set of sets) for (const w of set) df.set(w, (df.get(w) ?? 0) + 1);
   const n = texts.length;

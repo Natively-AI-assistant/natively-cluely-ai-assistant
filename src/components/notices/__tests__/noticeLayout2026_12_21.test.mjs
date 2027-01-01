@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { samplePayload } from '../../../lib/notices/__tests__/fixtures/samplePayload.mjs';
+import { removeTreeWithLinks } from '../../../../electron/services/__tests__/isolatedDistTree.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -55,7 +56,7 @@ before(async () => {
   fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules'), 'junction');
   render = require(file).html;
 });
-after(() => fs.rmSync(dir, { recursive: true, force: true }));
+after(() => removeTreeWithLinks(dir, ['node_modules']));
 
 function draw(edit) {
   const p = samplePayload();

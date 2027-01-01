@@ -115,6 +115,9 @@ for (const source of ['mic', 'system']) {
         // Partials from the primary while it reconnects wait.
         assert.equal(failover.acceptPrimary({ text: 'the budget', isFinal: false }), false);
         assert.equal(failover.active, true);
+        // The sentence it had begun, handed out because its connection is gone again: not back.
+        assert.equal(failover.acceptPrimary({ text: 'the budget is', isFinal: true, cut: true }), false);
+        assert.equal(failover.active, true);
         // Its first final: back. This one repeats the stand-in's line (flushed buffer).
         assert.equal(failover.acceptPrimary({ text: 'The budget is twelve thousand.', isFinal: true }), false);
         assert.equal(failover.active, false);
@@ -261,4 +264,60 @@ test('main passes the quota cause to the notice, set before engage()', () => {
     const main = fs.readFileSync(path.join(REPO, 'electron/main.ts'), 'utf8');
     assert.match(main, /failoverNotice\(effectiveSttId, st\.fallback, failoverCause\)/);
     assert.match(main, /failoverCause = isQuotaError \? 'quota' : 'other';\s*\n\s*if \(failover\.engage\(isQuotaError \? 'quota' : 'errors'\)\) return;/);
+});
+
+// Until 2026-12-25 the provider in Settings decided this, also while a stand-in transcribed. A file-based
+// one gives its words after the stop, so Auto Answer judged a question without its last words.
+test('Auto Answer hears of a speech end by the rule of whoever transcribes now', () => {
+    const main = fs.readFileSync(path.join(REPO, 'electron/main.ts'), 'utf8');
+    const at = main.indexOf("capture.on('speech_ended'", main.indexOf('SystemAudioCapture rate updated dynamically'));
+    const handler = main.slice(main.indexOf('() => {', at), main.indexOf("capture.on('speech_edge'", at)).trim().replace(/\);$/, '');
+    const wordsBeforeTheStop = (id) => !['groq', 'local-whisper'].includes(id);
+
+    const { failover } = rig('system', { candidates: ['local-whisper'] });
+    const capture = {};
+    let inSettings = 'soniox';
+    const told = [];
+    const speechEnds = new Function('capture', 'require', 'loadAutoAnswerPremium', `return ${handler}`).call(
+        {
+            systemAudioCapture: capture, _sttFailover: { system: failover }, isMeetingActive: true, isAutoAnswerActive: () => true,
+            simpleAutoAnswer: { onLocalSpeechEnd: () => told.push('words are in'), onLocalSpeechEndBeforeFinal: () => told.push('words follow') },
+        },
+        capture,
+        () => ({ CredentialsManager: { getInstance: () => ({ getSttProvider: () => inSettings }) } }),
+        () => ({ acceptsLocalSpeechEndHint: wordsBeforeTheStop }),
+    );
+    speechEnds();
+    failover.engage();
+    speechEnds();
+    failover.acceptPrimary({ text: 'back again', isFinal: true });
+    speechEnds();
+    assert.deepEqual(told.splice(0), ['words are in', 'words follow', 'words are in']);
+    inSettings = 'groq';
+    speechEnds();
+    assert.deepEqual(told, ['words follow']);
+});
+
+test('the stand-in is told of another language, and asked for its last words on Answer (2026-12-26)', () => {
+    const r = rig('mic');
+    r.failover.setRecognitionLanguage('german');
+    assert.equal(r.failover.finalize(), false, 'nobody stands in');
+    r.failover.engage();
+    const told = [];
+    const standIn = r.made[0];
+    standIn.setRecognitionLanguage = (key) => told.push(key);
+    standIn.finalize = () => { told.push('finalize'); return true; };
+    r.failover.setRecognitionLanguage('german');
+    assert.equal(r.failover.finalize(), true);
+    standIn.finalize = () => undefined;
+    assert.equal(r.failover.finalize(), false, 'a cloud service says nothing about what is on its way');
+    delete standIn.finalize;
+    assert.equal(r.failover.finalize(), false);
+    assert.deepEqual(told, ['german', 'finalize']);
+
+    const text = fs.readFileSync(path.join(REPO, 'dist-electron/electron/main.js'), 'utf8');
+    const method = text.match(/\n( *)finalizeMicSTT\(\) \{[\s\S]*?\n\1\}/)[0];
+    const Main = new Function(`return class { ${method} }`)();
+    const pending = (own, standsIn) => Object.assign(new Main(), { googleSTT_User: own && { finalize: () => own.is }, _sttFailover: { mic: standsIn === undefined ? null : { finalize: () => standsIn } } }).finalizeMicSTT().pending;
+    assert.deepEqual([pending({ is: true }), pending({ is: undefined }), pending({ is: undefined }, true), pending(null, true), pending(null, false), pending(null)], [true, false, true, true, false, false]);
 });

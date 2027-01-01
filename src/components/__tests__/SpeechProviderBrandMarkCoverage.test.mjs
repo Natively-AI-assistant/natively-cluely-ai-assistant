@@ -346,4 +346,14 @@ describe('speech provider brand mark coverage', () => {
             );
         }
     });
+
+    test('Deepgram renders its current mark in its current colour, not the retired one', () => {
+        // Deepgram rebranded in 2026 (issue #872). simple-icons releases up to and
+        // including 16.41.0 still carry the old notched "D" and #13EF93, so
+        // re-vendoring from one of them would bring the retired brand back.
+        const svg = readFileSync(join(LOGO_DIR, 'deepgram.svg'), 'utf8');
+        assert.doesNotMatch(svg, /d="M11\.203 24H1\.517/, 'deepgram.svg is the retired mark');
+        assert.match(svg, /d="M0 21\.326c3\.731/, 'deepgram.svg is not the mark recorded in the README');
+        assert.equal(parseRegistry('BRAND_COLORS').get('deepgram'), '#E042FF');
+    });
 });

@@ -82,7 +82,7 @@ Anything bought with a coupon, voucher, referral credit, or limited-time offer i
 
 ### 2.3 Cancelling a subscription
 
-You can cancel at any time, yourself, from the [Dodo Payments customer portal](https://customer.dodopayments.com/) — the same place your receipts come from. It takes about a minute and you don't have to wait for a reply from us. Your plan then stops renewing at the end of the current period, and you keep access until then.
+You can cancel at any time, yourself, from the [Dodo Payments customer portal](https://customer.dodopayments.com/) — the same place your receipts come from. Sign in with your email exactly as it appears on your receipt, capital letters included. It takes about a minute and you don't have to wait for a reply from us. Your plan then stops renewing at the end of the current period, and you keep access until then.
 
 **The portal is the fastest way to cancel.** Natively is a side project run by one developer, and email is answered in whatever time is left over, so the portal is the only route that doesn't wait on us. If you do email us before the renewal date and the renewal still goes through, that renewal is cancelled and refunded in full — see section 3.6. Writing to us is never worse than doing nothing; the portal is just quicker.
 
@@ -101,7 +101,7 @@ If you believe your quota counters look wrong (for example, charges for requests
 
 ### 2.6 Yearly plans
 
-A yearly Natively API plan (Standard, Pro, Max or Ultra, billed yearly) is paid once for the year. Its allowance still refills every month.
+A yearly Natively API plan (Standard, Pro, Max, Ultra or Unlimited, billed yearly) is paid once for the year. Its allowance still refills every month.
 
 - **First 14 days: refund minus what you used.** Within 14 days of your first yearly purchase, you can ask for a refund of the yearly price, minus what you used, priced at the monthly plan, minus the refund processing fee for that plan (section 3.7). What you used is the larger of your AI use and your voice use, as a share of one month's allowance, times the plan's monthly price. For example, on Max ($250 a year, $25 a month), using a quarter of a month's AI in your first week means a refund of $250 − $6.25 − $24 = $219.75. This replaces the 24-hour window and the usage deduction in section 3.7 for yearly plans.
 - **After 14 days: no refund.** You can turn off renewal at any time, and you keep everything until the end of the year you paid for.

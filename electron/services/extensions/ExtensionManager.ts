@@ -9,13 +9,15 @@
  */
 
 import * as fs from 'fs';
+import * as path from 'path';
 import type { ExtensionManifest } from './ExtensionManifest';
 import { validateManifest } from './ExtensionManifest';
 import { ExtensionRegistry, type ExtensionRecord } from './ExtensionRegistry';
 import { ModelStore } from './ModelStore';
 import { CrashSupervisor, createExtensionHost, type ExtensionHost } from './ExtensionHost';
 import { createPermissionBroker } from './PermissionBroker';
-import { extensionDir, isSafeExtensionId } from './paths';
+import { extensionDir, isSafeExtensionId, replacedExtensionDir, stagedExtensionDir } from './paths';
+import { throughLockSync } from '../outputs/atomicFile';
 import {
   isHighRiskPermission,
   type ExtensionContext,
@@ -77,6 +79,13 @@ export interface InstallPrompt {
  * refusal, so a broken dialog can never read as consent.
  */
 export type InstallConfirmer = (prompt: InstallPrompt) => Promise<boolean>;
+
+export interface InstallParams {
+  manifestJson: unknown;
+  source: string;
+  /** Where the payload was staged. Verified to exist before recording. */
+  payloadDir: string;
+}
 
 export type InstallResult =
   | { ok: true; record: ExtensionRecord; warnings: string[] }
@@ -176,6 +185,13 @@ export class ExtensionManager {
       this.logger.warn(`refusing to load "${id}": it is disabled`);
       return null;
     }
+    // Up to 3.3.3 an update was copied over the installed version before the user was
+    // asked: one they declined has been in place since, with the old permissions.
+    const onDisk = this.versionOnDisk(id);
+    if (onDisk && onDisk !== record.manifest.version) {
+      this.logger.warn(`refusing to load "${id}": its files are version ${onDisk}, agreed to is ${record.manifest.version}`);
+      return null;
+    }
 
     const host = this.createHost({
       manifest: record.manifest,
@@ -201,6 +217,14 @@ export class ExtensionManager {
 
     this.hosts.set(id, host);
     return host;
+  }
+
+  private versionOnDisk(id: string): string | undefined {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(extensionDir(id, this.rootOverride), 'extension.json'), 'utf8')).version;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Start every enabled extension. Failures are isolated per extension. */
@@ -274,12 +298,18 @@ export class ExtensionManager {
    * Fetching the payload is the CLI's job (Phase 5); by the time it reaches
    * here the bytes are on disk and this decides whether they may be recorded.
    */
-  async install(params: {
-    manifestJson: unknown;
-    source: string;
-    /** Where the payload was staged. Verified to exist before recording. */
-    payloadDir: string;
-  }): Promise<InstallResult> {
+  async install(params: InstallParams): Promise<InstallResult> {
+    const result = await this.installStaged(params);
+    if (!result.ok && this.isStaged(params.payloadDir)) fs.rmSync(params.payloadDir, { recursive: true, force: true });
+    return result;
+  }
+
+  /** Did stageFromDirectory make it? Any other directory is the caller's, and stays where it is. */
+  private isStaged(dir: string): boolean {
+    return path.dirname(path.resolve(dir)) === path.dirname(stagedExtensionDir('x', this.rootOverride));
+  }
+
+  private async installStaged(params: InstallParams): Promise<InstallResult> {
     const validation = validateManifest(params.manifestJson, { appVersion: this.appVersion });
     if (!validation.ok) return { ok: false, errors: validation.errors };
 
@@ -306,6 +336,20 @@ export class ExtensionManager {
       return { ok: false, errors: ['installation was not confirmed'] };
     }
 
+    if (this.isStaged(params.payloadDir)) {
+      // The version being replaced is still running from the files that go.
+      const wasRunning = this.hosts.has(manifest.id) || this.loading.has(manifest.id);
+      await this.unload(manifest.id).catch((e) => {
+        this.logger.warn(`unload before update failed for "${manifest.id}"`, errText(e));
+      });
+      try {
+        this.putInPlace(params.payloadDir, manifest.id);
+      } catch (e) {
+        if (wasRunning) void this.load(manifest.id);
+        return { ok: false, errors: [`could not put the payload in place: ${errText(e)}`] };
+      }
+    }
+
     const record: ExtensionRecord = {
       id: manifest.id,
       manifest,
@@ -323,6 +367,49 @@ export class ExtensionManager {
     fs.mkdirSync(this.modelStore.modelDir(manifest.id), { recursive: true });
 
     return { ok: true, record, warnings: validation.warnings };
+  }
+
+  /**
+   * The staged version in place of the installed one, or that one untouched: it steps
+   * aside until the new one is there. Windows refuses to rename a folder while a scanner
+   * reads one of its files, which it does right after they were copied. That is waited
+   * out, and after that the files are copied, which a reader does not stop. The old
+   * version used to be deleted first: such an update left the extension without files,
+   * while the list still showed it as enabled.
+   */
+  private putInPlace(staged: string, id: string): void {
+    const destination = extensionDir(id, this.rootOverride);
+    const aside = replacedExtensionDir(id, this.rootOverride);
+    fs.rmSync(aside, { recursive: true, force: true });
+    const replaces = directoryExists(destination);
+    if (replaces) throughLockSync(() => fs.renameSync(destination, aside));
+    try {
+      try {
+        throughLockSync(() => fs.renameSync(staged, destination));
+      } catch {
+        fs.cpSync(staged, destination, { recursive: true });
+      }
+    } catch (e) {
+      // What stays of the new version is written over by the old one: a file of it that is held
+      // open threw here before, and the version in use was lost with it.
+      try { fs.rmSync(destination, { recursive: true, force: true }); } catch { /* held open */ }
+      if (replaces) {
+        try {
+          throughLockSync(() => fs.renameSync(aside, destination));
+        } catch {
+          fs.cpSync(aside, destination, { recursive: true });
+          try { fs.rmSync(aside, { recursive: true, force: true }); } catch { /* the next update removes it */ }
+        }
+      }
+      throw e;
+    }
+    for (const dir of [aside, staged]) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch (e) {
+        this.logger.warn(`could not remove ${dir}`, errText(e));
+      }
+    }
   }
 
   /**

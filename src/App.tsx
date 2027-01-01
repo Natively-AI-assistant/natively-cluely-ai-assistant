@@ -1,15 +1,17 @@
-import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react" // forcing refresh
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from "react" // forcing refresh
 import { ToastProvider, ToastViewport } from "./components/ui/toast"
 import HindsightStatusBanner from "./components/HindsightStatusBanner"
-import SettingsPopup from "./components/SettingsPopup" // Keeping for legacy/specific window support if needed
 import Launcher, { type LauncherRequest } from "./components/Launcher"
-import ModelSelectorWindow from "./components/ModelSelectorWindow"
-import { OverlayPillWindow, OverlayToggleWindow } from "./components/OverlayAuxWindows"
 import SettingsOverlay from "./components/SettingsOverlay"
 import StartupSequence from "./components/StartupSequence"
-import { EXIT_MS, launcherLanding } from "./components/startup/splashTimeline"
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
+import { EXIT_MS, LOGO_READY, landingEndsMs, launcherEntrance } from "./components/startup/splashTimeline"
+import { DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS, SCREEN_POSE_CALM_MS, SCREEN_SETTLE_MS, whenDrawn } from "./lib/whenDrawn"
+import { drawnHere } from "./lib/drawnHere"
+import { paletteFirst } from "./lib/paletteFirst"
+import palettePhoto from "./assets/demo-video-thumbnail.jpg"
+import paletteFilm from "./assets/help/model-dark.webm"
+import palettePicture from "./components/icon.png"
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion"
 import UpdateBanner from "./components/UpdateBanner"
 import MeetingOfferToast from "./components/MeetingOfferToast"
 import { NativelyQuotaBanner } from "./components/NativelyQuotaBanner"
@@ -19,6 +21,7 @@ import type { TrialUsage, TrialLimits } from './types/nativelyUsage';
 import { FreeTrialModal }       from "./components/trial/FreeTrialModal"
 import { CheckoutHelpPrompt }   from "./components/CheckoutHelpPrompt"
 import { KeyArrivalPrompt }     from "./components/KeyArrivalPrompt"
+import { askForKey }            from "./lib/keyArrival.mjs"
 import { usageForEndedCard }    from "./lib/trial/endedTrialUsage.mjs"
 import { OrchestratorProvider, OrchestratedToasterHost, setUserState as setOrchestratorUserState, emitOrchestratorEvent } from "./components/onboarding/OrchestratedToasterHost"
 import { LauncherGuide } from "./components/guide/LauncherGuide"
@@ -38,8 +41,6 @@ import { dispatchGuide, useGuide } from "./components/guide/useGuide"
 import { getOrchestrator } from "./lib/onboarding/orchestrator.ts"
 import { savedMeetingAudio } from "./lib/startMeetingRequest"
 import { ProviderChangeNotice, type EmbeddingDegradedNotice } from "./components/ProviderChangeNotice"
-import { clampOverlayOpacity, OVERLAY_OPACITY_DEFAULT, getDefaultOverlayOpacity } from "./lib/overlayAppearance"
-import { getMeetingInterfaceTheme, resolveMeetingInterfaceTheme, type MeetingInterfaceTheme } from './lib/meetingInterfaceTheme'
 import { requiredPermissionsGranted, startupPermissionsAttention } from './lib/permissionsCardPolicy.mjs'
 import { collectRendererLegacy } from './lib/cards/rendererLegacy.mjs'
 import { resetRendererTrialClaim } from './lib/trialCampaign.mjs'
@@ -47,7 +48,7 @@ import { cardInputsFromSources } from './lib/cards/cardInputs.mjs'
 import { forcedCardFromQuery } from './lib/onboarding/devOverrides.ts'
 import { isMac } from "./utils/platformUtils"
 import { trackAppOpen } from "./lib/toasterGating"
-import { PREMIUM_ADS_AVAILABLE, PREMIUM_IN_BUILD } from './premium'
+import { HOLIDAY_SALE_AVAILABLE, PREMIUM_ADS_AVAILABLE, PREMIUM_IN_BUILD } from './premium'
 import { analytics } from "./lib/analytics/analytics.service"
 import { ErrorBoundary } from "./components/ErrorBoundary"
 import type { RendererNotice } from "./types/electron"
@@ -57,6 +58,8 @@ import { GenieModal } from "./components/ui/GenieModal"
 import { GENIE_CLOSE_MS } from "./components/onboarding/useGenieCard"
 import { ProfileIntelligenceSettings } from "./components/ProfileIntelligenceSettings"
 import { useResolvedTheme } from "./hooks/useResolvedTheme"
+import { useLauncherCover } from './hooks/useLauncherCover'
+import { useAnalyticsSession } from "./hooks/useAnalyticsSession"
 import { useDiagramRenderHost } from "./lib/diagram/diagramRuntime"
 import { WelcomeFlow } from "./components/onboarding/WelcomeFlow"
 import { shouldShowWelcome, hasOnboardingHistory, WELCOME_SEEN_KEY, LEGACY_PERMS_SHOWN_KEY, ONBOARDING_STATE_KEY } from "./lib/onboarding/welcomeGate.mjs"
@@ -65,28 +68,14 @@ import { shouldShowWelcome, hasOnboardingHistory, WELCOME_SEEN_KEY, LEGACY_PERMS
 // (main caches /usage for 60 s; toaster policy §6 row 18).
 const CARD_INPUTS_FOCUS_REFRESH_MS = 5 * 60_000;
 
-
-const queryClient = new QueryClient()
-const CropperWindow = React.lazy(() => import('./components/Cropper'))
-
-// The meeting overlay's component is by far the largest in the app and only
-// the overlay window renders it, but a static import put it in the one bundle
-// that all seven windows load (launcher, overlay, pill, toggle, settings
-// popup, model selector, cropper). Loaded on demand, the other six never
-// parse it. The overlay window starts the request while this module is still
-// evaluating, so its content is not held back to the first render.
-//
-// Only this component is split. The pill and toggle stay static on purpose:
-// the main process replays the overlay's state to them when they finish
-// loading (WindowHelper's did-finish-load handler), and a component that
-// mounts a moment later would miss that replay. The settings popup and model
-// selector are left static as well; they are sized on first open and that has
-// not been checked against a later mount.
-const loadNativelyInterface = () => import('./components/NativelyInterface')
-const NativelyInterface = React.lazy(loadNativelyInterface)
-if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('window') === 'overlay') {
-  void loadNativelyInterface().catch(() => { /* surfaced by the lazy boundary on render */ })
-}
+// The launcher is seen at rest for this long before the first card may open over it.
+const HOME_REST_MS = 900;
+// The launcher drawn at rest, in drawnHere.
+const HOME_AT_REST = 'home at rest';
+// A held landing runs, so that Chromium draws the launcher as it does while it lands, and does not get anywhere.
+const HELD_RATE = 0.001;
+// Held here: after the welcome it fades in, and at opacity 0 nothing would be drawn.
+const HELD_AT_MS = 2;
 
 type LauncherIsolation = 'onboarding' | 'global-surfaces' | 'permissions-toaster' | 'no-modals' | null
 type ManagerPanel = 'modes' | 'profile' | null
@@ -123,86 +112,25 @@ function getLauncherIsolation(): LauncherIsolation {
 
 const App: React.FC = () => {
   const isLight = useResolvedTheme() === 'light';
-  // The launcher and the overlay both mount App, and both can be asked by the
-  // main process to draw a diagram for the Phone Mirror (it has no DOM).
+  // The launcher and the overlay (OverlayRoot) can both be asked by the main
+  // process to draw a diagram for the Phone Mirror (it has no DOM).
   // Mermaid itself loads only when such a request actually arrives.
   useDiagramRenderHost();
-  const isSettingsWindow = new URLSearchParams(window.location.search).get('window') === 'settings';
+  // main.tsx gives every other window a root of its own (OverlayRoot, AuxRoot), so this is
+  // the launcher, with its `?window=launcher` or, opened without a tag, by default.
   const isLauncherWindow = new URLSearchParams(window.location.search).get('window') === 'launcher';
-  const isOverlayWindow = new URLSearchParams(window.location.search).get('window') === 'overlay';
-  const isModelSelectorWindow = new URLSearchParams(window.location.search).get('window') === 'model-selector';
-  const isCropperWindow = new URLSearchParams(window.location.search).get('window') === 'cropper';
-  // Overlay aux windows: the TopPill and the resize toggle live in their own
-  // tiny BrowserWindows so the main overlay window can hug the shell card
-  // exactly (no transparent-but-interactive regions).
-  const isOverlayPillWindow = new URLSearchParams(window.location.search).get('window') === 'overlay-pill';
-  const isOverlayToggleWindow = new URLSearchParams(window.location.search).get('window') === 'overlay-toggle';
+  const isDefault = !isLauncherWindow;
   const launcherIsolation = getLauncherIsolation();
   const isolateOnboarding = launcherIsolation === 'onboarding' || launcherIsolation === 'global-surfaces';
   const isolatePermissionsToaster = launcherIsolation === 'permissions-toaster';
   const isolateModals = launcherIsolation === 'no-modals' || launcherIsolation === 'global-surfaces';
   const isolateGlobalSurfaces = launcherIsolation === 'global-surfaces';
 
-  // Default to launcher if not specified (dev mode safety). The overlay aux
-  // windows (pill/toggle) MUST be excluded: they early-return minimal JSX, but
-  // hooks above those returns still run — without the exclusion each aux
-  // renderer would fire launcher-only effects (analytics app-open/close, the
-  // onboarding orchestrator, permission pushes) two extra times per launch.
-  const isDefault =
-    !isSettingsWindow &&
-    !isOverlayWindow &&
-    !isModelSelectorWindow &&
-    !isCropperWindow &&
-    !isOverlayPillWindow &&
-    !isOverlayToggleWindow;
-
-  // Initialize Analytics
-  useEffect(() => {
-    // Only init if we are in a main window context to avoid duplicate events from helper windows
-    // Actually, we probably want to track app open from the main entry point.
-    // Let's protect initialization to ensure single run per window.
-    // The service handles single-init, but let's be thoughtful about WHICH window tracks "App Open".
-    // Launcher is the main entry. Overlay is the "Assistant".
-    //
-    // Undetectable mode first (audit 2026-12-02): every window reads it before
-    // gtag.js is loaded, and follows later switches, so no window talks to
-    // Google while the app is undetectable. Only the launcher used to set it,
-    // after analytics had already started everywhere.
-    let cancelled = false;
-    void analytics.startAnalytics(window.electronAPI?.getUndetectable).then((running) => {
-      if (cancelled || !running) return;
-      if (isLauncherWindow || isDefault) {
-        analytics.trackAppOpen();
-      }
-      if (isOverlayWindow) {
-        analytics.trackAssistantStart();
-      }
-    });
-    const removeUndetectableListener = window.electronAPI?.onUndetectableChanged?.((undetectable) => {
-      analytics.setUndetectable(undetectable);
-      if (!undetectable) analytics.initAnalytics();
-    });
-
-    // Cleanup / Session End
-    const handleUnload = () => {
-      if (isOverlayWindow) {
-        analytics.trackAssistantStop();
-      }
-      if (isLauncherWindow || isDefault) {
-        analytics.trackAppClose();
-      }
-    };
-
-    window.addEventListener('beforeunload', handleUnload);
-    return () => {
-      cancelled = true;
-      removeUndetectableListener?.();
-      window.removeEventListener('beforeunload', handleUnload);
-    };
-  }, [isLauncherWindow, isOverlayWindow, isDefault]);
+  useAnalyticsSession('launcher');
 
   // State
   const [showStartup, setShowStartup] = useState(true);
+  const [homeLanded, setHomeLanded] = useState(false);
   // Stable identity: StartupSequence arms its dismissal timers in a
   // useEffect(deps:[onComplete]). An inline closure would be a new identity on
   // every App re-render — and the boot path re-renders many times (7-10 async
@@ -281,15 +209,15 @@ const App: React.FC = () => {
 
   // Bug 1 + Bug 2: only mount the launcher-side floating card AFTER the
   // startup animation has finished AND a 3s settle window has elapsed.
-  // Triggers `false → true` 3s after `showStartup` flips false; tracked via
+  // Triggers `false → true` 3s after the launcher has landed; tracked via
   // a single boolean so the IPC subscription + motion entrance don't fire
   // during the startup animation or while the main UI is still settling.
   const [showHindsightBanner, setShowHindsightBanner] = useState(false);
   useEffect(() => {
-    if (showStartup || showWelcome !== false) return; // never schedule while startup or the welcome is up
+    if (!homeLanded) return; // never schedule while startup or the welcome is up
     const t = setTimeout(() => setShowHindsightBanner(true), 3000);
     return () => clearTimeout(t);
-  }, [showStartup, showWelcome]);
+  }, [homeLanded]);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   /* Settings deep-link target, plus a sequence number that increments on EVERY
      request even when the tab is unchanged.
@@ -324,19 +252,90 @@ const App: React.FC = () => {
     if (showWelcome && (isLauncherWindow || isDefault)) setOrchestratorUserState({ welcomeThisLaunch: true });
   }, [showWelcome, isLauncherWindow, isDefault]);
   const launcherLands = !cameFromWelcome.current && !reduceManagerMotion;
+
+  // Which screen is up, and the last one that has been drawn once. A new screen
+  // is drawn under the one before it, which stays, standing still, until then:
+  // building what it is drawn with stops every movement on the screen, and used
+  // to fall right into the entrance (lib/whenDrawn.ts).
+  // The first one is drawn once nothing on the splash moves any more.
+  const screen = showStartup || showWelcome === null ? 'splash' : showWelcome ? 'welcome' : 'main';
+  const [drawnScreen, setDrawnScreen] = useState<'splash' | 'welcome' | 'main'>('splash');
+  const launcherLayerRef = useRef<HTMLDivElement>(null);
+  const welcomeDrawnRef = useRef<HTMLDivElement>(null);
+  const heldLanding = useRef<Animation | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (screen === 'splash') return;
+    const el = screen === 'main' ? launcherLayerRef.current : null;
+    const options = { still: true, busyCapMs: SCREEN_BUSY_CAP_MS, settleMs: isMac ? SCREEN_SETTLE_MS : 0 };
+    const show = () => setDrawnScreen(screen);
+    const drawScreen = () => {
+      const from = performance.now();
+      if (!el || !(isMac && !drawnHere.has(HOME_AT_REST))) return whenDrawn(show, DRAWN_CAP_MS, options);
+      // When its entrance has ended, the launcher is drawn once more, at its own size: sharp
+      // text, and shadows blurred by other programs. The first time on a Mac that is 0.5 s
+      // without a frame, so there it is drawn at rest as well, and then in its landing, held
+      // on the first frame. (With will-change alone Chromium would leave it as it was drawn
+      // last, and draw it anew once it moves.)
+      const start = launcherPose.current;
+      const { settleMs, ...brief } = options;
+      const wait = (then: (whole: boolean) => void, more = {}) => whenDrawn(then, DRAWN_CAP_MS, {
+        ...brief, ...more, calmMs: SCREEN_POSE_CALM_MS, busyCapMs: Math.max(DRAWN_CAP_MS, SCREEN_BUSY_CAP_MS - (performance.now() - from)),
+      });
+      let cancel = whenDrawn(() => {
+        el.style.willChange = el.style.transform = '';
+        el.setAttribute('data-all-shown', ''); // what comes only with the pointer as well (index.css)
+        cancel = wait((whole) => {
+          drawnHere.add(HOME_AT_REST, whole);
+          Object.assign(el.style, start);
+          const { keyframes, delay: _, ...timing } = launcherEntrance(launcherLands);
+          const held = el.animate?.(keyframes, timing);
+          held?.updatePlaybackRate(HELD_RATE);
+          if (held) held.currentTime = HELD_AT_MS;
+          const stop = wait(() => { el.removeAttribute('data-all-shown'); heldLanding.current = held; show(); }, { settleMs });
+          cancel = () => { stop(); held?.cancel(); };
+        });
+      }, DRAWN_CAP_MS, brief);
+      return () => { cancel(); el.removeAttribute('data-all-shown'); };
+    };
+    // The very first start on a Mac: every effect of the app in one picture, before all this.
+    return paletteFirst(drawScreen, {
+      mac: isMac, drawn: drawnHere, pictures: { photo: palettePhoto, picture: palettePicture, film: paletteFilm },
+      layer: screen === 'main' ? launcherLayerRef.current : welcomeDrawnRef.current,
+      load: () => import('./lib/effectPalette'), wait: { capMs: DRAWN_CAP_MS, busyCapMs: SCREEN_BUSY_CAP_MS, settleMs: SCREEN_SETTLE_MS },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen]);
+  const shownScreen = drawnScreen;
+
+  // One object for the whole run: React must not write it back over the entrance.
+  const launcherPose = useRef<React.CSSProperties>({});
+  if (screen === 'main' && !launcherPose.current.willChange) {
+    launcherPose.current = { willChange: 'transform', transform: launcherEntrance(launcherLands).keyframes[0].transform as string };
+  }
   const launcherLanded = useRef(false);
-  const landLauncher = useCallback((el: HTMLDivElement | null) => {
-    if (!el || launcherLanded.current) return;
+  useLayoutEffect(() => {
+    const el = launcherLayerRef.current;
+    if (shownScreen !== 'main' || !el || launcherLanded.current) return;
     launcherLanded.current = true;
-    if (typeof el.animate !== 'function') {
-      reportRevealComplete();
-      return;
-    }
-    const { keyframes, delay, duration } = launcherLanding();
+    const ended = () => { el.style.willChange = ''; reportRevealComplete(); };
+    el.style.transform = ''; // the entrance starts from the pose it was drawn in
+    if (typeof el.animate !== 'function') { ended(); return; }
     // The landing ends after the splash has been removed, so its end is what
     // tells main the reveal is over (see reportRevealComplete).
-    el.animate(keyframes, { delay, duration, fill: 'backwards' }).finished.then(reportRevealComplete, reportRevealComplete);
-  }, [reportRevealComplete]);
+    const { keyframes, ...timing } = launcherEntrance(launcherLands);
+    const entrance = el.animate(keyframes, { ...timing, fill: 'backwards' });
+    heldLanding.current?.cancel(); // the entrance has taken over, in the same frame
+    entrance.finished.then(ended, ended);
+  }, [shownScreen, launcherLands, reportRevealComplete]);
+  // The launcher stands. No card opens before: it would pour out in the middle of the
+  // landing, and drawing it for the first time stops the landing. Their clocks run from
+  // the start of the page, and on the first start on a computer the splash stays longer
+  // than those. A timer, not the animation's end: a covered window may never finish it.
+  useEffect(() => {
+    if (shownScreen !== 'main') return;
+    const t = setTimeout(() => setHomeLanded(true), landingEndsMs(launcherLands));
+    return () => clearTimeout(t);
+  }, [shownScreen, launcherLands]);
 
   const rememberManagerOpener = useCallback(() => {
     const activeElement = document.activeElement;
@@ -442,18 +441,6 @@ const App: React.FC = () => {
   const [hasLoadedLicense, setHasLoadedLicense] = useState(false);
   const [planDetails, setPlanDetails] = useState<{ isPremium: boolean; plan?: string; provider?: string }>({ isPremium: false });
 
-  // Overlay opacity — only meaningful when isOverlayWindow, but stored centrally
-  // so it can be initialized once from localStorage and updated via IPC.
-  const [overlayOpacity, setOverlayOpacity] = useState<number>(() => {
-    const stored = localStorage.getItem('natively_overlay_opacity');
-    const parsed = stored ? parseFloat(stored) : NaN;
-    // Treat missing value or the old default (0.65) as "not user-set"
-    const isUserSet = Number.isFinite(parsed) && parsed !== OVERLAY_OPACITY_DEFAULT;
-    return isUserSet ? clampOverlayOpacity(parsed) : getDefaultOverlayOpacity();
-  });
-
-  const [meetingInterfaceTheme, setMeetingInterfaceThemeState] = useState<MeetingInterfaceTheme>(getMeetingInterfaceTheme);
-
   // Profile state for ad targeting
   const [hasProfile, setHasProfile] = useState(false);
   const [isLauncherMainView, setIsLauncherMainView] = useState(true);
@@ -461,7 +448,6 @@ const App: React.FC = () => {
   // Initialize Ads Campaign Manager
   const [appStartTime] = useState<number>(Date.now());
   const [lastMeetingEndTime, setLastMeetingEndTime] = useState<number | null>(null);
-  const [isProcessingMeeting, setIsProcessingMeeting] = useState<boolean>(false);
   
   // Ollama Auto-Pull State
   const [ollamaPullStatus, setOllamaPullStatus] = useState<'idle' | 'downloading' | 'complete' | 'failed'>('idle');
@@ -522,6 +508,7 @@ const App: React.FC = () => {
   );
 
   const isManagerOpen = activeManagerPanel !== null;
+  const managerCoversLauncher = useLauncherCover('manager', isManagerOpen);
   const managerContentVariants = {
     initial: reduceManagerMotion ? { opacity: 0 } : { opacity: 0, x: 10 },
     animate: reduceManagerMotion
@@ -531,7 +518,7 @@ const App: React.FC = () => {
       ? { opacity: 0, transition: { duration: 0 } }
       : { opacity: 0, x: -6, transition: { duration: 0.14, ease: MANAGER_EASE } },
   };
-  const isAppReady = !isSettingsWindow && !isOverlayWindow && !isModelSelectorWindow && !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen && isLauncherMainView;
+  const isAppReady = homeLanded && !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen && isLauncherMainView;
 
   const orch = (isLauncherWindow || isDefault) ? getOrchestrator() : null;
   // Stable subscribe/snapshot refs for useSyncExternalStore — without these,
@@ -549,7 +536,7 @@ const App: React.FC = () => {
   // The update card is a full-window card too (2026-11-09): it opens only when
   // nothing else holds the screen, and while open it holds the card
   // scheduler's one slot, so no onboarding card opens over it.
-  const updateCardMayOpen = !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen
+  const updateCardMayOpen = homeLanded && !showStartup && showWelcome === false && !isSettingsOpen && !isManagerOpen
     && !showTrialExpiredModal && !trialEndedDue && !orchState?.activeToasterId;
   const claimUpdateSlot = useCallback((force?: boolean) => (orch ? orch.claimExternalCard('update', { force }) : true), [orch]);
   const releaseUpdateSlot = useCallback(() => { orch?.releaseExternalCard('update'); }, [orch]);
@@ -606,6 +593,7 @@ const App: React.FC = () => {
         ...cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage, lastCheckout, funnelEnabled }),
         adsAvailable: PREMIUM_ADS_AVAILABLE,
         premiumInBuild: PREMIUM_IN_BUILD,
+        holidaySaleAvailable: HOLIDAY_SALE_AVAILABLE,
         autoAnswerOffer: autoAnswerOffer === 'paid' || autoAnswerOffer === 'free' ? autoAnswerOffer : null,
       });
     };
@@ -712,11 +700,13 @@ const App: React.FC = () => {
     setOrchestratorUserState({ trialEndedOpen: (showTrialExpiredModal || trialEndedDue) && !guideHoldsScreen });
   }, [showTrialExpiredModal, trialEndedDue, guideHoldsScreen, isLauncherWindow, isDefault]);
 
-  // Start the onboarding orchestrator (launcher window only). Stages are
-  // registered lazily; the drain loop only runs while foreground + homepage
-  // mounted.
+  // Start the onboarding orchestrator (launcher window only), once the launcher
+  // stands. Stages are registered lazily; the drain loop only runs while
+  // foreground + homepage mounted. The home clock has been running since the
+  // page came up, so an ordinary start opens its first card when it always did.
   useEffect(() => {
     if (!isLauncherWindow && !isDefault) return;
+    if (!homeLanded) return;
     // A/B KILL-SWITCH (2026-07-10): ?noorch=1 (set by WindowHelper when
     // NATIVELY_DISABLE_ONBOARDING_ORCH=1) skips the onboarding orchestrator
     // entirely — no drain loop, no toasters. Lets the same build A/B the
@@ -738,7 +728,7 @@ const App: React.FC = () => {
     // stageCatalog stays dynamic — it is a `.mjs`-only module with no other
     // importer, so the dynamic boundary is the only thing keeping it out of
     // the launcher's initial bundle.
-    import('./lib/onboarding/stageCatalog.ts').then(({ STAGES, QUIET_WINDOW_STAGE }) => {
+    const start = setTimeout(() => void import('./lib/onboarding/stageCatalog.ts').then(({ STAGES, QUIET_WINDOW_STAGE }) => {
       if (cancelled) return;
       const orch = getOrchestrator();
       orch.start([...STAGES, QUIET_WINDOW_STAGE]);
@@ -748,12 +738,13 @@ const App: React.FC = () => {
       // one slot like any card, and records no ledger outcome (spec §10).
       const forced = import.meta.env.DEV ? forcedCardFromQuery(window.location.search, { adsAvailable: PREMIUM_ADS_AVAILABLE }) : null;
       if (forced) orch.forceCard(forced);
-    });
+    }), HOME_REST_MS);
     return () => {
       cancelled = true;
+      clearTimeout(start);
       stopFn?.();
     };
-  }, [isLauncherWindow, isDefault, isolateOnboarding]);
+  }, [isLauncherWindow, isDefault, isolateOnboarding, homeLanded]);
 
   // Push user-state patches to the orchestrator as plan/profile state evolves.
   useEffect(() => {
@@ -905,8 +896,8 @@ const App: React.FC = () => {
       .catch(() => {});
 
     // ── Trial: check stored token and start polling if active ──
-    // Only the launcher keeps the trial clock (toaster policy §7.5): App also
-    // mounts in the overlay, and every poll there could settle the expiry too.
+    // Only the launcher keeps the trial clock (toaster policy §7.5): a poll in
+    // another window could settle the expiry too.
     const ownsTrialClock = isLauncherWindow || isDefault;
     let trialPollId: ReturnType<typeof setInterval> | null = null;
     let trialEndedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1070,7 +1061,6 @@ const App: React.FC = () => {
     // Listen for meeting processing completion to trigger post-meeting ads
     const removeMeetingsListener = window.electronAPI?.onMeetingsUpdated?.(() => {
       console.log("[App.tsx] Meetings updated (processing finished), starting ad delay timer");
-      setIsProcessingMeeting(false);
       setLastMeetingEndTime(Date.now());
     });
 
@@ -1190,52 +1180,6 @@ const App: React.FC = () => {
     }
   }, []);
 
-  // Listen for overlay opacity changes — scoped to overlay window only
-  useEffect(() => {
-    if (!isOverlayWindow) return;
-    const removeOpacityListener = window.electronAPI?.onOverlayOpacityChanged?.((opacity) => {
-      setOverlayOpacity(opacity);
-    });
-    return () => {
-      if (removeOpacityListener) removeOpacityListener();
-    };
-  }, [isOverlayWindow]);
-
-  // When the theme switches and no user preference is stored, reset to theme-aware default
-  useEffect(() => {
-    if (!isOverlayWindow || !window.electronAPI?.onThemeChanged) return;
-    return window.electronAPI.onThemeChanged(() => {
-      const stored = localStorage.getItem('natively_overlay_opacity');
-      if (!stored) {
-        setOverlayOpacity(getDefaultOverlayOpacity());
-      }
-    });
-  }, [isOverlayWindow]);
-
-  useEffect(() => {
-    // Two propagation channels:
-    //  1. `storage` event — fires within the same window when our own
-    //     setMeetingInterfaceTheme() dispatches it (covers settings-pane → App
-    //     state in the launcher).
-    //  2. IPC `interface-theme:changed` broadcast — main relays the new theme
-    //     to EVERY BrowserWindow, including the overlay. Without this the
-    //     overlay holds a stale theme value across hide/show cycles, which
-    //     yielded the half-painted UI on next meeting start.
-    const handleStorage = () => setMeetingInterfaceThemeState(getMeetingInterfaceTheme());
-    window.addEventListener('storage', handleStorage);
-    const unsubscribeIpc = window.electronAPI?.onMeetingInterfaceThemeChanged?.((theme) => {
-      const valid: MeetingInterfaceTheme[] = ['default', 'liquid-glass', 'modern', 'lavender'];
-      if (valid.includes(theme as MeetingInterfaceTheme)) {
-        setMeetingInterfaceThemeState(theme as MeetingInterfaceTheme);
-      }
-    });
-    return () => {
-      window.removeEventListener('storage', handleStorage);
-      unsubscribeIpc?.();
-    };
-  }, []);
-
-
   // Handlers
   const handleReindex = async () => {
     if (window.electronAPI?.reindexIncompatibleMeetings) {
@@ -1336,112 +1280,6 @@ const App: React.FC = () => {
     };
   }, []);
 
-  // The pill's Stop is ended in main (it used to round-trip through this
-  // renderer, so a busy or reloading overlay delayed or dropped it); main then
-  // tells this window the meeting ended. Only the local bookkeeping runs here.
-  const handleMeetingEnded = () => {
-    console.log("[App.tsx] meeting ended from the pill");
-    analytics.trackMeetingEnded();
-    setIsProcessingMeeting(true);
-  };
-
-  // What the overlay paints for the pick: Default is Lavender.
-  const paintedInterfaceTheme = resolveMeetingInterfaceTheme(meetingInterfaceTheme, isLight ? 'light' : 'dark');
-  const interfaceThemeAttribute = paintedInterfaceTheme === 'default' ? undefined : paintedInterfaceTheme;
-
-  // Render Logic
-  if (isCropperWindow) {
-    return (
-      <React.Suspense fallback={<div className="w-screen h-screen bg-transparent" />}>
-        <CropperWindow />
-      </React.Suspense>
-    );
-  }
-
-  if (isSettingsWindow) {
-    return (
-      <ErrorBoundary context="SettingsPopup">
-        <div className="h-full min-h-0 w-full" data-interface-theme={interfaceThemeAttribute}>
-          <QueryClientProvider client={queryClient}>
-            <ToastProvider>
-              <SettingsPopup />
-              <ToastViewport />
-            </ToastProvider>
-          </QueryClientProvider>
-        </div>
-      </ErrorBoundary>
-    );
-  }
-
-  // --- OVERLAY AUX WINDOWS (pill / resize toggle) ---
-  // Deliberately minimal: no providers, no banners — just the floating chrome.
-  // State arrives over the 'overlay-ui-state' broadcast; geometry/visibility
-  // are owned by WindowHelper.
-  if (isOverlayPillWindow) {
-    return (
-      <ErrorBoundary context="OverlayPill">
-        <OverlayPillWindow />
-      </ErrorBoundary>
-    );
-  }
-  if (isOverlayToggleWindow) {
-    return (
-      <ErrorBoundary context="OverlayToggle">
-        <OverlayToggleWindow />
-      </ErrorBoundary>
-    );
-  }
-
-  if (isModelSelectorWindow) {
-    return (
-      <ErrorBoundary context="ModelSelector">
-        <div
-          className="h-full min-h-0 w-full overflow-hidden"
-          data-interface-theme={interfaceThemeAttribute}
-        >
-          <QueryClientProvider client={queryClient}>
-            <ToastProvider>
-              <ModelSelectorWindow />
-              <ToastViewport />
-            </ToastProvider>
-          </QueryClientProvider>
-        </div>
-      </ErrorBoundary>
-    );
-  }
-
-  // --- OVERLAY WINDOW (Meeting Interface) ---
-  if (isOverlayWindow) {
-    return (
-      <ErrorBoundary context="Overlay">
-        <div className="w-full h-full relative overflow-hidden bg-transparent">
-          <QueryClientProvider client={queryClient}>
-            <ToastProvider>
-              <div
-                style={{
-                  ['--overlay-opacity' as '--overlay-opacity']: String(overlayOpacity),
-                  transition: 'background-color 75ms ease, border-color 75ms ease, box-shadow 75ms ease'
-                } as React.CSSProperties}
-              >
-                <HindsightStatusBanner />
-                {/* fallback={null}: the overlay window is transparent, so
-                    anything painted while the chunk loads would flash. */}
-                <React.Suspense fallback={null}>
-                  <NativelyInterface
-                    onMeetingEnded={handleMeetingEnded}
-                    overlayOpacity={overlayOpacity}
-                    interfaceTheme={paintedInterfaceTheme}
-                  />
-                </React.Suspense>
-              </div>
-              <ToastViewport />
-            </ToastProvider>
-          </QueryClientProvider>
-        </div>
-      </ErrorBoundary>
-    );
-  }
-
   // --- LAUNCHER WINDOW (Default) ---
   // Renders if window=launcher OR no param
   return (
@@ -1495,7 +1333,7 @@ const App: React.FC = () => {
         </div>
       )}
       <AnimatePresence>
-        {showStartup || showWelcome === null ? (
+        {shownScreen === 'splash' && (
           <motion.div
             key="startup"
             // Laid OVER the page, not in its flow. As an `h-full` block it pushed
@@ -1513,137 +1351,144 @@ const App: React.FC = () => {
             // (EXIT_MS in splashTimeline.ts), and stops it taking clicks at once.
             initial={false}
             exit={{ opacity: 0, pointerEvents: "none", transition: { opacity: { delay: EXIT_MS / 1000, duration: 0.05 } } }}
+            // Chromium does not draw what an opaque layer covers. This much less
+            // than opaque shows nothing (a quarter of one step out of 255), and
+            // lets the next screen be drawn under it.
+            style={{ opacity: screen === 'splash' ? 1 : 0.999 }}
           >
             <StartupSequence onComplete={dismissStartup} />
           </motion.div>
-        ) : showWelcome ? (
+        )}
+        {screen === 'welcome' && shownScreen === 'splash' && (
+          // The welcome at rest, under the splash, only to be drawn: its own
+          // entrance starts with the splash's exit.
+          <div key="welcome-drawn" ref={welcomeDrawnRef} className="absolute inset-0" aria-hidden="true" inert>
+            <MotionConfig skipAnimations><WelcomeFlow drawOnly onDone={() => {}} /></MotionConfig>
+          </div>
+        )}
+        {screen !== 'splash' && shownScreen === 'welcome' && (
           <motion.div
             key="welcome"
-            className="h-full w-full"
+            // Over the page, not in its flow, like the splash: leaving, it
+            // pushed the launcher a window-height down until it was gone.
+            className="absolute inset-0 z-[90]"
+            inert={screen === 'main'} // the tour is over; the launcher is being drawn under it
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] } }}
+            // Its last state but one, as the logo's: drawn like that while the launcher is drawn under it.
+            animate={{ ...(screen === 'main' ? LOGO_READY : { opacity: 1, scale: 1 }), transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] } }}
             exit={{ opacity: 0, scale: 0.99, pointerEvents: "none", transition: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } }}
           >
             <WelcomeFlow onDone={finishWelcome} />
           </motion.div>
-        ) : (
-          <motion.div
-            key="main"
-            className="h-full w-full"
-            // After the splash the launcher lands (landLauncher); otherwise:
-            ref={launcherLands ? landLauncher : undefined}
-            initial={launcherLands ? false : { opacity: 0, scale: 0.99, y: 8 }} // "Linear" style entry: slightly down and scaled down
-            animate={launcherLands ? undefined : { opacity: 1, scale: 1, y: 0 }} // Slide up and snap to place
-            transition={{
-              duration: 0.6,
-              ease: [0.19, 1, 0.22, 1], // Expo-out: snappy start, smooth landing
-            }}
-            onAnimationComplete={reportRevealComplete}
-          >
-            <QueryClientProvider client={queryClient}>
-              <ToastProvider>
-                <div id="launcher-container" className="h-full w-full relative">
-                  <Launcher
-                    request={launcherRequest}
-                    onStartMeeting={handleStartMeeting}
-                    onOpenSettings={(tab = 'general') => openSettingsExclusive(tab)}
-                    onOpenProfile={() => openProfileExclusive()}
-                    onOpenModes={() => openModesExclusive()}
-                    onPageChange={setIsLauncherMainView}
-                    ollamaPullStatus={ollamaPullStatus}
-                    ollamaPullPercent={ollamaPullPercent}
-                    ollamaPullMessage={ollamaPullMessage}
-                  />
-                </div>
-                <SettingsOverlay
-                  isOpen={isSettingsOpen}
-                  onClose={() => {
-                    setIsSettingsOpen(false);
-                  }}
-                  initialTab={settingsNav.tab}
-                  initialTabSeq={settingsNav.seq}
-                  initialIsPremium={hasLoadedLicense ? isPremiumActive : null}
-                  initialHasNativelyKey={hasNativelyApi}
-                  closeInstantly={isManagerOpen}
-                  onOpenModes={openModesExclusive}
-                  onOpenProfile={openProfileExclusive}
-                  onOpenSearch={openLauncherSearch}
-                  onOpenMeeting={openLauncherMeeting}
+        )}
+        {screen === 'main' && (
+          // Drawn under the screen before it, in the size its entrance starts at
+          // (another size is drawn anew, with other programs). The entrance is
+          // the layout effect on shownScreen, and takes both styles off again.
+          <div key="main" ref={launcherLayerRef} className="h-full w-full" style={launcherPose.current}>
+            <ToastProvider>
+              <div id="launcher-container" className="h-full w-full relative">
+                <Launcher
+                  request={launcherRequest}
+                  onStartMeeting={handleStartMeeting}
+                  onOpenSettings={(tab = 'general') => openSettingsExclusive(tab)}
+                  onOpenProfile={() => openProfileExclusive()}
+                  onOpenModes={() => openModesExclusive()}
+                  onPageChange={setIsLauncherMainView}
+                  ollamaPullStatus={ollamaPullStatus}
+                  ollamaPullPercent={ollamaPullPercent}
+                  ollamaPullMessage={ollamaPullMessage}
                 />
-                {/* Modes and Profile Intelligence share one card, which pours out
-                    of and back into the bottom of the window like every other
-                    popup (GenieModal). The genie is keyed on the manager being
-                    open, not on which panel it shows, so switching panels keeps
-                    its crossfade. Handing over to Settings skips the close: only
-                    the incoming card pours. */}
-                <GenieModal
-                  open={activeManagerPanel !== null}
-                  label="ManagerPanel"
-                  // One picture set per panel. On close the panel is already
-                  // null, so the last one shown names it.
-                  snapshotKey={`manager:${activeManagerPanel ?? lastManagerPanelRef.current}`}
-                  // Profile Intelligence always opens on Identity; Modes opens
-                  // on whichever mode it restores, which the genie remembers.
-                  openingView={(activeManagerPanel ?? lastManagerPanelRef.current) === 'profile' ? 'identity' : undefined}
-                  closeInstantly={isSettingsOpen}
-                  onBackdropClick={closeManagerPanel}
-                  onOpened={() => managerDialogRef.current?.focus()}
-                  backdropClassName={isLight ? 'bg-black/[0.06]' : 'bg-black/60'}
-                  wrapClassName="w-[820px] h-[600px] max-w-[95vw] max-h-[90vh]"
-                  cardRef={managerDialogRef}
-                  cardClassName={`manager-panel-shell rounded-2xl border border-border-muted bg-bg-elevated ${isLight ? 'shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_24px_48px_-12px_rgba(0,0,0,0.16),0_8px_16px_-6px_rgba(0,0,0,0.06)]' : 'shadow-2xl'}`}
-                  cardProps={{
-                    'data-testid': 'manager-panel-host',
-                    role: 'dialog',
-                    'aria-modal': true,
-                    'aria-label': activeManagerPanel === 'modes' ? 'Modes Manager' : 'Profile Intelligence',
-                    tabIndex: -1,
-                    onKeyDown: handleManagerKeyDown,
-                  }}
-                  shadow={isLight ? MANAGER_SHADOW_LIGHT : MANAGER_SHADOW_DARK}
-                  radius={16}
-                >
-                  {activeManagerPanel && (
-                    <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                      key={activeManagerPanel}
-                      data-testid={`manager-panel-${activeManagerPanel}`}
-                      variants={managerContentVariants}
-                      initial="initial"
-                      animate="animate"
-                      exit="exit"
-                      className="h-full w-full"
-                    >
-                      {activeManagerPanel === 'modes' ? (
-                        <ModesSettings
-                          onClose={closeManagerPanel}
-                          isPremium={isPremiumActive}
-                          isLoaded={hasLoadedLicense}
-                          isTrialActive={!!activeTrial}
-                          onOpenNativelyAPI={() => openSettingsExclusive('plans')}
-                        />
-                      ) : (
-                        <ProfileIntelligenceSettings
-                          onClose={closeManagerPanel}
-                          isTrialActive={!!activeTrial}
-                          onOpenNativelyAPI={() => openSettingsExclusive('plans')}
-                        />
-                      )}
-                    </motion.div>
-                    </AnimatePresence>
-                  )}
-                </GenieModal>
-                <ToastViewport />
-              </ToastProvider>
-            </QueryClientProvider>
-          </motion.div>
+              </div>
+              <SettingsOverlay
+                isOpen={isSettingsOpen}
+                onClose={() => {
+                  setIsSettingsOpen(false);
+                }}
+                initialTab={settingsNav.tab}
+                initialTabSeq={settingsNav.seq}
+                initialIsPremium={hasLoadedLicense ? isPremiumActive : null}
+                initialHasNativelyKey={hasNativelyApi}
+                closeInstantly={isManagerOpen}
+                onOpenModes={openModesExclusive}
+                onOpenProfile={openProfileExclusive}
+                onOpenSearch={openLauncherSearch}
+                onOpenMeeting={openLauncherMeeting}
+              />
+              {/* Modes and Profile Intelligence share one card, which pours out
+                  of and back into the bottom of the window like every other
+                  popup (GenieModal). The genie is keyed on the manager being
+                  open, not on which panel it shows, so switching panels keeps
+                  its crossfade. Handing over to Settings skips the close: only
+                  the incoming card pours. */}
+              <GenieModal
+                open={activeManagerPanel !== null}
+                label="ManagerPanel"
+                answersClick
+                // One picture set per panel. On close the panel is already
+                // null, so the last one shown names it.
+                snapshotKey={`manager:${activeManagerPanel ?? lastManagerPanelRef.current}`}
+                // Profile Intelligence always opens on Identity; Modes opens
+                // on whichever mode it restores, which the genie remembers.
+                openingView={(activeManagerPanel ?? lastManagerPanelRef.current) === 'profile' ? 'identity' : undefined}
+                closeInstantly={isSettingsOpen}
+                onBackdropClick={closeManagerPanel}
+                onOpened={() => { managerCoversLauncher(); managerDialogRef.current?.focus(); }}
+                backdropClassName={isLight ? 'bg-black/[0.06]' : 'bg-black/60'}
+                wrapClassName="w-[820px] h-[600px] max-w-[95vw] max-h-[90vh]"
+                cardRef={managerDialogRef}
+                cardClassName={`manager-panel-shell rounded-2xl border border-border-muted bg-bg-elevated ${isLight ? 'shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_24px_48px_-12px_rgba(0,0,0,0.16),0_8px_16px_-6px_rgba(0,0,0,0.06)]' : 'shadow-2xl'}`}
+                cardProps={{
+                  'data-testid': 'manager-panel-host',
+                  role: 'dialog',
+                  'aria-modal': true,
+                  'aria-label': activeManagerPanel === 'modes' ? 'Modes Manager' : 'Profile Intelligence',
+                  tabIndex: -1,
+                  onKeyDown: handleManagerKeyDown,
+                }}
+                shadow={isLight ? MANAGER_SHADOW_LIGHT : MANAGER_SHADOW_DARK}
+                radius={16}
+              >
+                {activeManagerPanel && (
+                  <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={activeManagerPanel}
+                    data-testid={`manager-panel-${activeManagerPanel}`}
+                    variants={managerContentVariants}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className="h-full w-full"
+                  >
+                    {activeManagerPanel === 'modes' ? (
+                      <ModesSettings
+                        onClose={closeManagerPanel}
+                        isPremium={isPremiumActive}
+                        isLoaded={hasLoadedLicense}
+                        isTrialActive={!!activeTrial}
+                        onOpenNativelyAPI={() => openSettingsExclusive('plans')}
+                      />
+                    ) : (
+                      <ProfileIntelligenceSettings
+                        onClose={closeManagerPanel}
+                        isTrialActive={!!activeTrial}
+                        onOpenNativelyAPI={() => openSettingsExclusive('plans')}
+                      />
+                    )}
+                  </motion.div>
+                  </AnimatePresence>
+                )}
+              </GenieModal>
+              <ToastViewport />
+            </ToastProvider>
+          </div>
         )}
       </AnimatePresence>
 
 
       {/* Provider change, re-index and degraded search: one notice in the bottom-right corner. */}
       <ProviderChangeNotice
-        open={isDefault && (!!incompatibleWarning || !!reindexShown || !!embeddingNotice)}
+        open={!!incompatibleWarning || !!reindexShown || !!embeddingNotice}
         warning={incompatibleWarning}
         progress={reindexShown}
         degraded={embeddingNotice}
@@ -1701,6 +1546,7 @@ const App: React.FC = () => {
               // settleExpiredTrial). Standard has no modes access.
               await window.electronAPI?.modesSetActive?.(null).catch(() => {});
             }}
+            onHaveKey={() => askForKey()}
             onDone={(reason) => {
               setShowTrialExpiredModal(false);
               setTrialEndedDue(false);

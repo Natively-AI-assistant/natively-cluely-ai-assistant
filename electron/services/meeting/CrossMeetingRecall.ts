@@ -12,7 +12,7 @@
 // Pure + deterministic (word-overlap matching). No LLM, no network. Degrades to empty when
 // there is no prior history. Hindsight is NOT required.
 
-import type { MeetingSummaryV3 } from './MeetingSummaryV3';
+import { outsideKey, type MeetingSummaryV3 } from './MeetingSummaryV3';
 
 export interface PriorMeetingLite {
   id: string;
@@ -118,8 +118,11 @@ export function priorFromDetailedSummary(meeting: { id: string; title: string; d
   return { id: meeting.id, title: meeting.title || 'Untitled', date: meeting.date, openQuestions, risks, actionItems, decisions };
 }
 
+const STOP_WORDS_RE = /(?<![\p{L}\p{N}\p{M}])(?:the|a|an|to|for|and|or|of|in|on|by|with|from|is|are|we|will)(?![\p{L}\p{N}\p{M}])/gu;
+
 function normalize(value: string): string {
-  return (value || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\b(the|a|an|to|for|and|or|of|in|on|by|with|from|is|are|we|will)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const text = (value || '').toLowerCase();
+  return text.replace(outsideKey(text), ' ').replace(STOP_WORDS_RE, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function similar(a: string, b: string): boolean {

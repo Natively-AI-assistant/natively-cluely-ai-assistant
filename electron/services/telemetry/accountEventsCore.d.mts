@@ -4,7 +4,7 @@ export type KeyVerdict = 'ok' | 'invalid' | 'error' | 'network';
 export type LicenceProvider = 'dodo' | 'gumroad' | 'none';
 export type LicenceResult = 'valid' | 'invalid' | 'expired' | 'hwid_mismatch' | 'network_error' | 'not_found' | 'unreadable' | 'unavailable';
 export type QuotaResource = 'ai' | 'voice' | 'knowledge' | 'research' | 'other';
-export type UpdateCheckResult = 'available' | 'none' | 'error';
+export type UpdateCheckResult = 'available' | 'none' | 'error' | 'no_update_file';
 
 /** What a licence check found: our enums only, never a key, a hardware id or a seller's words. */
 export interface LicenceNote {

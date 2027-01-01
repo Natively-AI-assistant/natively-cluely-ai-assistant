@@ -4,7 +4,7 @@
 
 import { normalizeLineEndings } from './semanticChunker';
 import { normalizeDocumentGroundedRetrievalQuery } from '../../llm/documentGroundedPrompt';
-import { includesPlannerTerm } from './retrievalTextMatch';
+import { includesPlannerTerm, textsHoldingPlannerTerms } from './retrievalTextMatch';
 //
 // WHY THIS EXISTS
 // ---------------
@@ -427,7 +427,12 @@ export function tabularChunks(content: string, rowsPerChunk?: number): string[] 
 export function sentenceAwareWindows(text: string, targetWords: number, overlapWords: number): string[] {
     const clean = text.replace(/\s+/g, ' ').trim();
     if (!clean) return [];
-    const wordCount = (s: string) => (s.match(/\S+/g) || []).length;
+    // One space between two words, none around them: `clean`, its sentences and its windows.
+    const wordCount = (s: string) => {
+        let n = 1;
+        for (let at = s.indexOf(' '); at !== -1; at = s.indexOf(' ', at + 1)) n++;
+        return n;
+    };
     if (wordCount(clean) <= targetWords) return [clean];
     // Hard word-cap fallback for text the sentence splitter cannot DIVIDE —
     // deliberately NOT for a sentence that is merely long.
@@ -745,14 +750,15 @@ export function resolveTargetSections(query: string, map: DocumentMap): string[]
             return section ? tokenizeTitle(section.heading) : [];
         }),
     );
-    const extraContentTargets = map.sections
-        .filter((section) => section.num && section.body)
-        .filter((section) => {
-            const body = section.body.toLowerCase();
-            return [...qWords].some((word) => !titleTerms.has(word) && includesPlannerTerm(body, word));
-        })
-        .map((section) => section.num);
-    return [...new Set([...strongTitleTargets, ...extraContentTargets])].slice(0, 4);
+    const otherWords = [...qWords].filter((word) => !titleTerms.has(word));
+    const targets = new Set(strongTitleTargets);
+    for (const section of map.sections) {
+        if (targets.size >= 4) break;
+        if (!section.num || !section.body || targets.has(section.num)) continue;
+        const body = section.body.toLowerCase();
+        if (otherWords.some((word) => includesPlannerTerm(body, word))) targets.add(section.num);
+    }
+    return [...targets];
 }
 
 /**
@@ -791,23 +797,17 @@ function resolveByContent(query: string, map: DocumentMap, qOrdinals: Set<string
     if (contentWords.length === 0) return [];
     const sectionsWithBody = map.sections.filter(s => s.num && s.body);
     if (sectionsWithBody.length === 0) return [];
-    const lowerBodies = sectionsWithBody.map(s => s.body.toLowerCase());
     // Also lowercase each section heading (without number prefix) for the
     // title-word tiebreak below.
     const lowerHeadings = sectionsWithBody.map(s =>
         s.heading.toLowerCase().replace(/^\d+(?:\.\d+)*\s+/, ''),
     );
-    const sf = new Map<string, number>();
-    for (const w of contentWords) {
-        let n = 0;
-        for (const lb of lowerBodies) if (includesPlannerTerm(lb, w)) n++;
-        sf.set(w, n);
-    }
+    const holds = textsHoldingPlannerTerms(sectionsWithBody.map(s => s.body), contentWords);
+    const sf = new Map(contentWords.map((w) => [w, holds.get(w)!.filter(Boolean).length]));
     const total = sectionsWithBody.length;
     const rarest = [...contentWords].sort((a, b) => (sf.get(a) || total) - (sf.get(b) || total))[0];
     const bodyScored: Array<{ num: string; score: number }> = [];
     for (let i = 0; i < sectionsWithBody.length; i++) {
-        const bodyLower = lowerBodies[i];
         // An entity word is often the rarest term, but a field/value subsection
         // may deliberately omit that entity while carrying the requested fact
         // (e.g. a table row headed "Weight"). Score every section on the terms
@@ -815,7 +815,7 @@ function resolveByContent(query: string, map: DocumentMap, qOrdinals: Set<string
         // advisory target, while the fact-bearing child can now join it.
         let score = 0;
         for (const w of contentWords) {
-            if (!includesPlannerTerm(bodyLower, w)) continue;
+            if (!holds.get(w)![i]) continue;
             const freq = sf.get(w) || total;
             score += Math.log((total + 1) / (freq + 1));
         }

@@ -23,5 +23,7 @@ export type OutputRouteDecision =
 export class OutputRouteMismatchDetector {
   constructor();
   reset(): void;
+  /** Devices already warned about in this meeting. */
+  readonly warned: ReadonlySet<string>;
   observe(s: OutputRouteObservation): OutputRouteDecision;
 }

@@ -89,10 +89,7 @@ const ModelSelectorWindow = () => {
 
 
     // Load Data
-    // StrictMode-safe: dev-mode mount→unmount→remount would otherwise issue a
-    // second `forceRestartOllama` IPC round-trip (and double-paint the spinner)
-    // on every launcher paint. The `loadModelsOnceRef` survives the second
-    // mount. Live updates from settings/model-changes still come through the
+    // Live updates from settings/model-changes come through the
     // `onModelChanged` IPC subscription below — the previous `focus` listener
     // was redundant and high-frequency when toggling launcher ↔ overlay.
     useEffect(() => {
@@ -102,6 +99,8 @@ const ModelSelectorWindow = () => {
         // change could land after the reload it triggered and overwrite the
         // fresher list with the stale one.
         let runToken = 0;
+        // Ollama's models as the last load read them; null until the first one has.
+        let ollamaListed: string[] | null = null;
 
         const loadModels = async () => {
             const myToken = ++runToken;
@@ -139,36 +138,16 @@ const ModelSelectorWindow = () => {
                 // 4. Ollama
                 let ollamaModels: string[] = [];
                 try {
-                    let oModels = await window.electronAPI?.getAvailableOllamaModels?.();
-
-                    // If no models found, the daemon might be DOWN — or it might
-                    // simply be UP with zero models pulled. Only restart in the
-                    // former case: getAvailableOllamaModels returns [] for BOTH,
-                    // and forceRestartOllama does a `kill -9` that would tear down a
-                    // perfectly healthy user-managed daemon (and abort an in-flight
-                    // embedding-model pull). Probe reachability first.
-                    if (!oModels || oModels.length === 0) {
-                        try {
-                            const reachable = await window.electronAPI?.isOllamaReachable?.();
-                            // Reachable === false means the daemon isn't answering; only
-                            // then is a restart warranted. If reachable (or the probe is
-                            // unavailable on an older preload → undefined), leave it alone.
-                            if (reachable === false && window.electronAPI?.forceRestartOllama) {
-                                await window.electronAPI.forceRestartOllama();
-                                // Wait a moment for server to come up
-                                await new Promise(resolve => setTimeout(resolve, 1500));
-                                // Retry fetch
-                                oModels = await window.electronAPI?.getAvailableOllamaModels?.();
-                            }
-                        } catch (e) {
-                            console.warn("Retrying Ollama failed", e);
-                        }
-                    }
-
+                    // Only reads: this list loads as the first overlay comes up,
+                    // and restarting an Ollama that is too busy to reply would cut
+                    // off the answer it is writing. One that does not answer is
+                    // replaced at launch (OllamaManager.replaceIfDeafAfterLaunch).
+                    const oModels = await window.electronAPI?.getAvailableOllamaModels?.();
                     if (oModels) ollamaModels = oModels;
                 } catch (e) {
                     // Ignore ollama errors here
                 }
+                ollamaListed = ollamaModels;
 
                 // Build the list
                 const models: ModelOption[] = [];
@@ -309,8 +288,21 @@ const ModelSelectorWindow = () => {
 
         loadModels();
 
+        // The checkmark first, on its own: this window is created when the overlay
+        // comes up, so the cached id can predate a change made in Settings since
+        // launch, and loadModels() reads the current one only after every list.
+        let modelHeard = false;
+        window.electronAPI?.getCurrentLlmConfig?.()
+            .then((config) => {
+                if (cancelled || modelHeard || !config?.modelId) return;
+                setCurrentModel(config.modelId);
+                localStorage.setItem('cached-current-model', config.modelId);
+            })
+            .catch(() => { /* loadModels() reads it again */ });
+
         // Listen for changes
         const unsubscribe = window.electronAPI?.onModelChanged?.((modelId: string) => {
+            modelHeard = true;
             setCurrentModel(modelId);
         });
         // This window is REUSED, never destroyed: ModelSelectorWindowHelper
@@ -334,11 +326,22 @@ const ModelSelectorWindow = () => {
         const unsubCatalogue = window.electronAPI?.onLiveCatalogUpdated?.((data) => {
             if (data?.provider && LIVE_CATALOGUE_PROVIDERS.has(data.provider)) loadModels();
         });
+        // Nothing announces an Ollama that is started, or gets a model, later on: its rows
+        // were missing until a restart (2026-12-24). So every opening asks it, and only a
+        // model that is not listed yet reloads: a busy Ollama answers with none.
+        const unsubShown = window.electronAPI?.onModelSelectorShown?.(() => {
+            window.electronAPI?.getAvailableOllamaModels?.()
+                .then((models) => {
+                    if (!cancelled && ollamaListed && models?.some((m) => !ollamaListed?.includes(m))) loadModels();
+                })
+                .catch(() => { /* not running: the list stays as it is */ });
+        });
         return () => {
             cancelled = true;
             unsubscribe?.();
             unsubCredentials?.();
             unsubCatalogue?.();
+            unsubShown?.();
         };
     }, []);
 

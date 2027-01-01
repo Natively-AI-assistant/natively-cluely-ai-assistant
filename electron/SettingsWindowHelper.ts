@@ -3,7 +3,10 @@ import { WindowHelper } from "./WindowHelper"
 import path from "node:path"
 import { attachNoActivate } from "./utils/windowsFocusPolicy"
 import { setVisibleOnAllWorkspacesKeepingDock } from "./utils/macDockPolicy"
+import { WindowReadiness } from "./utils/windowReadiness"
+import { revivePages } from "./utils/rendererLiveness"
 import { DEV_SERVER_URL } from './devServerUrl';
+import { aroundPage, type SmallWindow } from './utils/smallWindowProcess';
 
 // Force production mode if running as packaged app — matches WindowHelper.ts's
 // isDev predicate. A stray NODE_ENV=development in a packaged launch's
@@ -19,10 +22,19 @@ type WindowActivationOptions = {
     activate?: boolean
 }
 
+const POPUP_WEB_PREFERENCES: Electron.WebPreferences = {
+    nodeIntegration: false,
+    contextIsolation: true,
+    preload: path.join(__dirname, "preload.js"),
+    backgroundThrottling: false // Keep window ready even when hidden
+}
+
 export class SettingsWindowHelper {
     private settingsWindow: BrowserWindow | null = null
     private windowHelper: WindowHelper | null = null;
     private opacityTimeout: NodeJS.Timeout | null = null;
+    // Of the current window: painted, and its page up (utils/windowReadiness.ts).
+    private readiness: WindowReadiness | null = null;
 
     public getSettingsWindow(): BrowserWindow | null {
         return this.settingsWindow
@@ -36,7 +48,13 @@ export class SettingsWindowHelper {
     // offscreen pre-warm position must stay offscreen.
     public setWindowDimensions(win: BrowserWindow, width: number, height: number): void {
         if (!win || win.isDestroyed()) return
+        // Sized first, then shown: a first open waiting on this report comes up
+        // at the panel's real size.
+        this.applyDimensions(win, width, height)
+        if (win === this.settingsWindow) this.readiness?.markPageReady()
+    }
 
+    private applyDimensions(win: BrowserWindow, width: number, height: number): void {
         const currentBounds = win.getBounds()
         // Only update if dimensions actually change (avoid infinite loops)
         if (currentBounds.width === width && currentBounds.height === height) return
@@ -68,20 +86,43 @@ export class SettingsWindowHelper {
     }
 
     /**
-     * Pre-create the settings window in the background (hidden) for faster first open
+     * Pre-create the settings window in the background (hidden) for faster first open.
+     * Called when the overlay comes up (utils/overlayCompanions.ts).
      */
-    public preloadWindow(): void {
-        if (!this.settingsWindow || this.settingsWindow.isDestroyed()) {
+    public preloadWindow(page?: Electron.WebContents): void {
+        if (this.needsWindow()) {
             // Create window off-screen so it's ready but not visible
-            this.createWindow(-10000, -10000, false);
+            this.createWindow(-10000, -10000, page);
         }
+    }
+
+    /** The same, for the page process the small windows share (utils/smallWindowProcess.ts). */
+    public ahead(): SmallWindow {
+        return {
+            name: 'settings',
+            webPreferences: POPUP_WEB_PREFERENCES,
+            needed: () => this.needsWindow(),
+            build: (page) => this.preloadWindow(page),
+        };
+    }
+
+    private needsWindow(): boolean {
+        return !this.settingsWindow || this.settingsWindow.isDestroyed();
     }
 
     public setWindowHelper(wh: WindowHelper): void {
         this.windowHelper = wh;
     }
 
+    /** A first open still loading: forget it. True when there was one. */
+    public cancelPendingOpen(): boolean {
+        return this.readiness?.cancelPending() ?? false;
+    }
+
     public toggleWindow(x?: number, y?: number): void {
+        // Clicked again while the first open is still loading: the second click closes.
+        if (this.cancelPendingOpen()) return;
+
         const mainWindow = this.windowHelper?.getMainWindow() ?? null;
         if (mainWindow && !mainWindow.isDestroyed() && x !== undefined && y !== undefined) {
             const bounds = mainWindow.getBounds();
@@ -114,15 +155,19 @@ export class SettingsWindowHelper {
                 this.showWindow(x, y)
             }
         } else {
-            this.createWindow(x, y)
+            this.showWindow(x, y)
         }
     }
 
     public showWindow(x?: number, y?: number, options: WindowActivationOptions = {}): void {
-        if (!this.settingsWindow || this.settingsWindow.isDestroyed()) {
-            this.createWindow(x, y)
+        revivePages([this.settingsWindow])
+        if (!this.settingsWindow || this.settingsWindow.isDestroyed()) this.createWindow(x, y)
+        // Still loading: shown as soon as it is painted and sized.
+        if (this.readiness && !this.readiness.isReady) {
+            this.readiness.whenReady(() => this.showWindow(x, y, options))
             return
         }
+        if (!this.settingsWindow || this.settingsWindow.isDestroyed()) return
 
         const activate = options.activate ?? true;
 
@@ -196,6 +241,7 @@ export class SettingsWindowHelper {
     }
 
     public closeWindow(): void {
+        this.cancelPendingOpen();
         if (this.settingsWindow && !this.settingsWindow.isDestroyed()) {
             this.settingsWindow.hide()
             this.emitVisibilityChange(false);
@@ -219,7 +265,8 @@ export class SettingsWindowHelper {
         }
     }
 
-    private createWindow(x?: number, y?: number, showWhenReady: boolean = true): void {
+    // Always hidden: showWindow() shows it once it is ready.
+    private createWindow(x?: number, y?: number, page?: Electron.WebContents): void {
         const isMac = process.platform === 'darwin';
         const windowSettings: Electron.BrowserWindowConstructorOptions = {
             width: 180, // Match React component width (SettingsPopup.tsx)
@@ -233,12 +280,7 @@ export class SettingsWindowHelper {
             backgroundColor: "#00000000",
             show: false,
             skipTaskbar: true,
-            webPreferences: {
-                nodeIntegration: false,
-                contextIsolation: true,
-                preload: path.join(__dirname, "preload.js"),
-                backgroundThrottling: false // Keep window ready even when hidden
-            },
+            webPreferences: POPUP_WEB_PREFERENCES,
             // ROUND 3 FIX: type: 'panel' is what makes this an NSPanel rather
             // than a regular NSWindow. WITHOUT it, the becomesKeyOnlyIfNeeded
             // and _setPreventsActivation: SPI calls in applyStealthToWindow
@@ -255,7 +297,7 @@ export class SettingsWindowHelper {
             windowSettings.y = Math.round(y)
         }
 
-        this.settingsWindow = new BrowserWindow(windowSettings)
+        this.settingsWindow = new BrowserWindow(aroundPage(windowSettings, page))
         // showWindow() parents this window to the launcher or overlay, and
         // Electron closes child windows with their parent (both macOS and
         // Windows). Drop the reference when that happens so every later call
@@ -263,8 +305,13 @@ export class SettingsWindowHelper {
         // identity check keeps a late 'closed' from an old window from
         // clearing a newer one.
         const createdWindow = this.settingsWindow
+        this.readiness?.dispose()
+        const readiness = new WindowReadiness()
+        this.readiness = readiness
         createdWindow.on('closed', () => {
+            readiness.dispose()
             if (this.settingsWindow !== createdWindow) return
+            this.readiness = null
             if (this.opacityTimeout) {
                 clearTimeout(this.opacityTimeout)
                 this.opacityTimeout = null
@@ -298,8 +345,11 @@ export class SettingsWindowHelper {
             ? `${startUrl}?window=settings`
             : `${startUrl}?window=settings` // file url also works with search params in modern Electron
 
-        this.settingsWindow.loadURL(settingsUrl).catch(e => {
+        createdWindow.loadURL(settingsUrl).then(() => readiness.markLoaded(), (e) => {
             console.error('[SettingsWindowHelper] Failed to load URL:', e);
+            // Not shown empty and not kept: the next open builds it again.
+            // (Aborted = a reload took over, and that page reports itself.)
+            if (e?.code !== 'ERR_ABORTED' && !createdWindow.isDestroyed()) createdWindow.destroy();
         });
 
         this.settingsWindow.once('ready-to-show', () => {
@@ -322,9 +372,7 @@ export class SettingsWindowHelper {
                     console.error('[SettingsWindowHelper] applyStealthToWindow failed:', e);
                 }
             }
-            if (showWhenReady) {
-                this.showWindow(this.settingsWindow?.getBounds().x || 0, this.settingsWindow?.getBounds().y || 0)
-            }
+            readiness.markPainted()
         })
 
         // Hide on blur instead of close, to keep state?

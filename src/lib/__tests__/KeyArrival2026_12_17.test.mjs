@@ -177,7 +177,7 @@ test('every string has a row in every language, and no row is left over', () => 
   const used = [...new Set([...c.matchAll(/\bt\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\)/g)].map((m) => m[1] ?? m[2]))].filter((s) => s !== 'Close');
   assert.ok(used.length >= 13, String(used.length));
   assert.deepEqual([...KEY_ARRIVAL_EN].sort(), [...used].sort());
-  const dict = read('src/i18n.tsx');
+  const dict = read('src/i18n.tables.ts');
   for (const [lang, table] of Object.entries({ RU: KEY_ARRIVAL_RU, ZH: KEY_ARRIVAL_ZH, JA: KEY_ARRIVAL_JA, ES: KEY_ARRIVAL_ES, PT: KEY_ARRIVAL_PT })) {
     for (const s of used) {
       assert.ok(table[s]?.trim() && table[s] !== s, `${lang}: ${s}`);
@@ -204,4 +204,14 @@ test('the card has the scene of the plan they opened, as the key card in the ema
   assert.deepEqual(keyCardOf('pro_year_once'), { scene: 'pro', name: 'Pro Yearly', night: false });
   for (const none of [null, undefined, '', 'something_new']) assert.deepEqual(keyCardOf(none), { scene: 'max', name: null, night: false });
   assert.match(css, /prefers-reduced-motion: reduce/);
+});
+
+test('the whole card carries the language, so Windows draws all its Japanese in one font', () => {
+  // With lang on the title and the description only, the footer and the buttons
+  // were read as English and their kanji drawn in Microsoft YaHei beside Yu
+  // Gothic kana (Windows check of issue #860, 2026-12-22).
+  const card = read('src/components/KeyArrivalPrompt.tsx');
+  const root = card.match(/<div\s+lang=\{lang\}\s+data-key-arrival=\{phase\}/);
+  assert.ok(root, 'lang={lang} on the card itself');
+  assert.equal(card.match(/lang=\{lang\}/g).length, 1, 'and nowhere else: the rest inherits it');
 });

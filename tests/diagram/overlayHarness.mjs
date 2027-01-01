@@ -141,10 +141,12 @@ export async function startOverlayHarness({ root = process.cwd() } = {}) {
   }
 
   /** A fresh overlay page. */
-  async function openOverlay({ diagramsEnabled = true, width = 760, height = 900, recordVideoDir = '', deviceScaleFactor = 1, model = '' } = {}) {
+  async function openOverlay({ diagramsEnabled = true, width = 760, height = 900, recordVideoDir = '', deviceScaleFactor = 1, model = '', screen = null, initScript = null, initArg = undefined } = {}) {
     const context = await browser.newContext({
       viewport: { width, height },
       deviceScaleFactor,
+      // The display the page believes it is on (window.screen), when it matters.
+      ...(screen ? { screen } : {}),
       // A screen recording of the page (saved when the context closes).
       ...(recordVideoDir ? { recordVideo: { dir: recordVideoDir, size: { width, height } } } : {}),
     });
@@ -152,6 +154,8 @@ export async function startOverlayHarness({ root = process.cwd() } = {}) {
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e.message || e)));
     await page.addInitScript(installStub, { diagramsEnabled, model });
+    // A check's own stub on top (it runs after installStub, before the app).
+    if (initScript) await page.addInitScript(initScript, initArg);
     await page.goto(`${base}/?window=overlay`, { waitUntil: 'load' });
     // The overlay has subscribed once the answer-token listener exists.
     await page.waitForFunction(() => (window.__cbs?.onIntelligenceSuggestedAnswerToken || []).length > 0, null, { timeout: 60_000 });
@@ -159,8 +163,11 @@ export async function startOverlayHarness({ root = process.cwd() } = {}) {
   }
 
   async function close() {
-    await browser.close().catch(() => {});
-    await server.close().catch(() => {});
+    // Either close can wait for good (Playwright on a browser that has already
+    // gone, Vite on a request it left open), and the process ends next anyway.
+    const within = (work) => Promise.race([work.catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
+    await within(browser.close());
+    await within(server.close());
     rmSync(cacheDir, { recursive: true, force: true });
   }
 

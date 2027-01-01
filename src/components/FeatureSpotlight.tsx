@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowRight, Bell, Rocket } from 'lucide-react';
 import mainui from "../UI_comp/mainui.png";
+import { XmasScene } from './xmas/XmasScene';
 import sidruneLogo from '../assets/sponsors/sidrune-logo-white.svg';
 import {
     AFFILIATE_PROGRAM_URL,
@@ -164,7 +165,20 @@ const ARROW_INSET = 24;
 
 // --- Component ---
 
-export const FeatureSpotlight: React.FC = () => {
+/** The gold light behind a premium slide. */
+const PREMIUM_GLOW = (
+    <div
+        className="w-[200px] h-[200px] rounded-full blur-[60px]"
+        style={{
+            background: 'radial-gradient(circle, rgba(255, 215, 0, 0.15) 0%, rgba(255, 215, 0, 0) 70%)',
+        }}
+    />
+);
+
+export const FeatureSpotlight: React.FC<{
+    /** The launcher's Christmas theme: the card's artwork becomes the fir clearing. */
+    festive?: boolean;
+}> = ({ festive = false }) => {
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isPaused, setIsPaused] = useState(false);
     // Which arrow the pointer is currently near, if either.
@@ -273,12 +287,16 @@ export const FeatureSpotlight: React.FC = () => {
         >
             {/* 1. Background (Ambient) */}
             <div className="absolute inset-0 z-0 pointer-events-none">
-                <img
-                    src={mainui}
-                    alt=""
-                    className="w-full h-full object-cover scale-100 transition-transform duration-[700ms] ease-out group-hover:scale-110 opacity-85"
-                />
-                <div className="absolute inset-0 bg-black/20" />
+                {festive ? <XmasScene /> : (
+                    <>
+                        <img
+                            src={mainui}
+                            alt=""
+                            className="w-full h-full object-cover scale-100 transition-transform duration-[700ms] ease-out group-hover:scale-110 opacity-85"
+                        />
+                        <div className="absolute inset-0 bg-black/20" />
+                    </>
+                )}
             </div>
 
             {/* Side arrows: revealed when the pointer comes within reach of that one
@@ -295,7 +313,7 @@ export const FeatureSpotlight: React.FC = () => {
                     className={`
                         absolute top-1/2 ${side} z-30 -translate-y-1/2
                         ${nearArrow === which ? 'opacity-100 translate-x-0 pointer-events-auto' : `opacity-0 ${rest} pointer-events-none`}
-                        group/arrow flex h-10 w-7 items-center justify-center
+                        near-pointer-only group/arrow flex h-10 w-7 items-center justify-center
                         focus-visible:opacity-100 focus-visible:translate-x-0 focus-visible:pointer-events-auto
                         active:scale-[0.92]
                         transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]
@@ -313,27 +331,32 @@ export const FeatureSpotlight: React.FC = () => {
                     {isPremium && (
                         <motion.div
                             initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
+                            // One step out of 255 below full: once solid it would be drawn by another
+                            // program, 146 ms the first time, at the end of this fade.
+                            animate={{ opacity: 0.996 }}
                             exit={{ opacity: 0 }}
                             transition={{ duration: 0.8 }}
                             className="absolute inset-0 z-[-1] flex items-center justify-center pointer-events-none"
                         >
-                            <div
-                                className="w-[200px] h-[200px] rounded-full blur-[60px]"
-                                style={{
-                                    background: 'radial-gradient(circle, rgba(255, 215, 0, 0.15) 0%, rgba(255, 215, 0, 0) 70%)',
-                                }}
-                            />
+                            {PREMIUM_GLOW}
                         </motion.div>
                     )}
                 </AnimatePresence>
+                {/* On the first slide it is there, too faint to see: the first blur on a
+                    computer takes the graphics process 130 ms to make ready, and that
+                    stood in the middle of the first change of slides. */}
+                {currentIndex === 0 && !isPremium && (
+                    <div aria-hidden className="absolute inset-0 z-[-1] flex items-center justify-center pointer-events-none" style={{ opacity: 0.001, willChange: 'opacity' }}>
+                        {PREMIUM_GLOW}
+                    </div>
+                )}
 
                 <AnimatePresence initial={false}>
                     <motion.div
                         key={currentFeature.id}
-                        initial={{ opacity: 0, scale: 0.95 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 1.05 }}
+                        initial={{ opacity: 0, transform: 'scale(0.95)' }}
+                        animate={{ opacity: 1, transform: 'scale(1)' }}
+                        exit={{ opacity: 0, transform: 'scale(1.05)' }}
                         transition={{
                             duration: 0.5,
                             ease: [0.16, 1, 0.3, 1] // Apple ease
@@ -412,7 +435,7 @@ export const FeatureSpotlight: React.FC = () => {
                                 {currentFeature.footer && (
                                     <div className="w-full text-center pointer-events-none mt-2 translate-y-5">
                                         <p
-                                            className="opacity-65 font-medium tracking-wide"
+                                            className={`${festive ? 'opacity-80' : 'opacity-65'} font-medium tracking-wide`}
                                             style={{
                                                 fontSize: (isPremium || isSupport) ? '13px' : '15px',
                                                 color: '#F5F7FA'

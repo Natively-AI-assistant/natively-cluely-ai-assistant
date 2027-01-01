@@ -123,6 +123,6 @@ test('every banner sentence is translated, and the table has no leftover rows', 
     }
   }
 
-  const i18n = read('i18n.tsx');
+  const i18n = read('i18n.tables.ts');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.match(i18n, new RegExp(`\\.\\.\\.STT_STATUS_${lang},`));
 });

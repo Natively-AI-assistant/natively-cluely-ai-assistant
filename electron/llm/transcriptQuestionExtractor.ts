@@ -83,14 +83,27 @@ const GENERIC_CLOSER_MAX_TURNS_BACK = 6;
 // sentence ("…what would be a pseudo code? Can you" | "think of?"), and
 // recency picked the tail alone, losing the ask. An interviewer turn with no
 // terminal . ? ! whose last word cannot end a sentence (an article, a
-// possessive, "of", a conjunction, a modal, or a question opener such as
+// possessive, "of", "about", a conjunction, a modal, or a question opener such as
 // "can you") is joined to the interviewer turn that follows within 8s. A
 // trailing "..." is a pause, not an end. "are you" / "is he" are left out:
 // they end real questions ("how are you"), and a greeting joined to the ask
 // after it lowered that ask's confidence on providers without punctuation.
-const MID_SENTENCE_TAIL = /(?:^|\s)(?:(?:a|an|the|my|your|our|their|of|and|or|but|because|whether|than|would|could|should|might|must)|(?:can|could|would|will|should|do|does|did|have|has)\s+(?:you|we|i|they|he|she))$/i;
+const MID_SENTENCE_TAIL = /(?:^|\s)(?:(?:a|an|the|my|your|our|their|of|about|with|for|to|from|into|is|and|or|but|because|whether|than|would|could|should|might|must)|(?:can|could|would|will|should|do|does|did|have|has)\s+(?:you|we|i|they|he|she))$/i;
 const MID_SENTENCE_MAX_GAP_MS = 8_000;
 const MID_SENTENCE_MAX_TURNS_BACK = 4;
+// WORDS AFTER THE QUESTION (2026-12-25): "What is your experience with Kafka?" "Take your time." and "Design a URL
+// shortener for one million requests a day." "Does that make sense?" were answered as if the last line were the
+// question. A last turn that asks nothing, or only checks that it was understood, is joined to the interviewer's
+// ask before it, when nobody spoke in between.
+const UNDERSTOOD_CHECK = /^(?:(?:so|okay|ok|and|well|alright)[,\s]+)*(?:(?:is|was) (?:that|this|it|everything)(?: all)? (?:clear|okay|ok|fine)|(?:does|did) (?:that|this|it) (?:make sense|help)|make sense|are you following)\b[^?]{0,30}\?*\s*$/i;
+const WORDS_AFTER_MAX_SPAN_MS = 30_000;
+const WORDS_AFTER_MAX_TURNS_BACK = 3;
+/** The joined turn stays under the gate of an answer without a press (0.75): the question had its chance alone. */
+const WORDS_AFTER_CONFIDENCE = 0.7;
+function asksForAnAnswer(raw: string, text: string): boolean {
+    return (QUESTION_MARK.test(raw) || INTERROGATIVE_LEAD.test(text) || TASK_DIRECTIVE.test(text) || IMPERATIVE_ASK.test(text) || STATED_TASK_RE.test(raw))
+        && !UNDERSTOOD_CHECK.test(raw.trim());
+}
 function endsMidSentence(raw: string): boolean {
     const t = raw.trim().replace(/(?:\.{2,}|…|[\s,;:\-–—])+$/, '');
     if (!t || /[.?!]["'”’)]*$/.test(t)) return false;
@@ -529,6 +542,23 @@ export function extractLatestQuestion(
             latestQuestion = span.map((t, k) => rawTextAt(anchorIdx + k) || t.text.trim()).join(' ');
         }
     }
+    let wordsAfterTheQuestion = false;
+    if (latestQuestion === sentenceRaw && !asksForAnAnswer(latestQuestion, scoringText)) {
+        for (let j = firstIdx - 1; j >= 0 && firstIdx - j <= WORDS_AFTER_MAX_TURNS_BACK; j--) {
+            const turn = cleaned[j];
+            if (turn.role !== 'interviewer' || Math.abs(chosen.timestamp - turn.timestamp) > WORDS_AFTER_MAX_SPAN_MS) break;
+            const text = turn.text.trim();
+            const raw = rawTextAt(j) || text;
+            if (!text || GREETING_ONLY.test(text) || GREETING_ONLY.test(raw)) break;
+            if (!asksForAnAnswer(raw, text) || SOCIAL_PLEASANTRY.test(text)) continue;
+            latestQuestion = cleaned.slice(j, chosenIdx + 1).map((t, k) => rawTextAt(j + k) || t.text.trim()).join(' ');
+            // What is asked, and how sure that is, is read from the question alone.
+            scoringText = text;
+            firstIdx = j;
+            wordsAfterTheQuestion = true;
+            break;
+        }
+    }
     const hasMark = QUESTION_MARK.test(scoringText) || QUESTION_MARK.test(latestQuestion);
     const hasLead = INTERROGATIVE_LEAD.test(scoringText);
     // F9: on providers that never guarantee punctuation, the absence of '?'
@@ -678,6 +708,8 @@ export function extractLatestQuestion(
         confidence = Math.min(confidence, 0.5);
     }
 
+    if (wordsAfterTheQuestion) confidence = Math.min(confidence, WORDS_AFTER_CONFIDENCE);
+
     // Answerability floor (see isAnswerable above): a turn with no question
     // shape at all must not clear the 0.6 grounding gate, and must not carry a
     // salient-token guess that would become a fabricated retrieval query.
@@ -820,4 +852,18 @@ export function otherPartyLinesBefore(
     }
     if (String(pickedQuestion ?? '').trim()) said.push(String(pickedQuestion).trim());
     return said.join('\n');
+}
+
+/**
+ * Is this line of the user worded like a question of their own? A manual press
+ * then answers it instead of the other party's. Asking the other party to say
+ * it again ("what do you mean by that?") does not count.
+ */
+export function looksLikeUserQuestion(userText: string): boolean {
+    return userText.length >= 12
+        // Auxiliary-first questions too (2026-09-11, team-meet simulation): "did
+        // anyone mention the elasticsearch window" matched nothing here, so the
+        // extractor kept the other party's "thanks, bye" and retrieval ran on THAT.
+        && /\b(?:what|which|how (?:many|much|long|often)|who|whom|when|where|remind (?:me|us)|do we (?:know|have)|does (?:it|the \w+) say|what'?s|(?:did|does|do|has|have|had|is|are|was|were|will|can|could|should|would)\s+(?:anyone|anybody|someone|somebody|we|they|he|she|it|you|i|the\s+\w+|that|this|there))\b/i.test(userText)
+        && !/\b(?:what do you mean|could you (?:repeat|clarify|rephrase)|say (?:that )?again|sorry,? (?:what|i (?:didn'?t|did not) (?:catch|get)))\b/i.test(userText);
 }

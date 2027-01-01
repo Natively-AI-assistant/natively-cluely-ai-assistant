@@ -42,6 +42,20 @@ function flushNativeCaptureLog(): string[] {
     return messages;
 }
 
+/**
+ * Windows: the native side waits for the stream to close on a worker thread; 0.1-0.2 s on this
+ * thread kept the main window from coming up after Stop (2026-12-29). macOS keeps the wait here:
+ * a new tap must not be opened while the old one is being torn down. An older native module has
+ * only stop().
+ */
+export function stopNative(
+    monitor: { stop(): void; stopInBackground?: () => Promise<void> } | null | undefined,
+    platform: NodeJS.Platform = process.platform,
+): Promise<void> | void {
+    if (platform === 'win32' && typeof monitor?.stopInBackground === 'function') return monitor.stopInBackground();
+    monitor?.stop();
+}
+
 export class SystemAudioCapture extends EventEmitter {
     private isRecording: boolean = false;
     private deviceId: string | null = null;
@@ -139,6 +153,21 @@ export class SystemAudioCapture extends EventEmitter {
             }
         } catch (e) {
             console.warn('[SystemAudioCapture] getActiveBackend failed:', e);
+        }
+        return '';
+    }
+
+    /**
+     * macOS: the one output device this capture hears. '' when it hears every
+     * device, before init completes, on Windows and with an older binary.
+     */
+    public getBoundOutputId(): string {
+        try {
+            if (this.monitor && typeof this.monitor.getBoundOutputId === 'function') {
+                return String(this.monitor.getBoundOutputId() ?? '');
+            }
+        } catch (e) {
+            console.warn('[SystemAudioCapture] getBoundOutputId failed:', e);
         }
         return '';
     }
@@ -343,6 +372,11 @@ export class SystemAudioCapture extends EventEmitter {
      * the libuv event loop. The Electron main process returns to the IPC caller
      * (renderer's "Stop" button) without waiting on the native teardown.
      *
+     * Since 2026-12-22 the native stop waits at most 3 s for a run that is
+     * capturing and not at all for one still setting up: that run reads its
+     * own stop flag when set-up ends and drops what it opened. "Released"
+     * below then means "will be released when its set-up ends".
+     *
      * Safety: once `isRecording = false`, no more `'data'` events will be wired
      * (the JS-side guard short-circuits) and the native callback is a no-op
      * after the Rust side flips its own atomic. So deferring the native stop is
@@ -380,14 +414,22 @@ export class SystemAudioCapture extends EventEmitter {
             // main thread back to the IPC caller before the native teardown
             // begins. The resolve() at the end of this body is what makes
             // `await capture.stop()` mean "native HAL handle is now released".
-            setImmediate(() => {
+            setImmediate(async () => {
+                // No backend yet: the run is still setting up, and the native
+                // stop lets it finish that in the background instead of
+                // waiting for it (lib.rs SystemAudioCapture::stop).
+                let settingUp = false;
+                try { settingUp = startToken !== null && typeof monitor?.getActiveBackend === 'function' && String(monitor.getActiveBackend() ?? '') === ''; } catch { settingUp = false; }
                 try {
-                    monitor?.stop();
+                    await stopNative(monitor);
                 } catch (e) {
                     console.error('[SystemAudioCapture] Error stopping (deferred):', e);
                 }
-                flushNativeCaptureLog();
-                if (startToken !== null) this.startWatch.settle('stopped', startToken);
+                const flushed = flushNativeCaptureLog();
+                if (startToken !== null) {
+                    if (settingUp) this.startWatch.settleAfterDetachedSetup(startToken, flushed);
+                    else this.startWatch.settle('stopped', startToken);
+                }
                 resolve();
             });
         });
@@ -413,6 +455,9 @@ export class SystemAudioCapture extends EventEmitter {
         // dead. See MicrophoneCapture.destroy() for the parallel rationale.
         await this.stop();
         this.removeAllListeners();
+        // The native side can still deliver an error it had queued (a device that is gone often sends
+        // more than one). Without a listener emitting it throws, which would end the app.
+        this.on('error', () => {});
         this.monitor = null;
     }
 }

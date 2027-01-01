@@ -80,7 +80,8 @@ describe('bounded ONNX slot acquisition', () => {
 
   test('source: LocalWhisperSTT cold start uses the bounded acquire, never the unbounded one', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../audio/LocalWhisperSTT.ts'), 'utf8');
-    assert.match(src, /acquireOnnxSlotWithin\(\s*'high',\s*1,\s*LocalWhisperSTT\.ONNX_SLOT_WAIT_MS/);
+    assert.match(src, /acquireOnnxSlotWithin\(\s*'high',\s*1,\s*slotWaitMs,/);
+    assert.match(src, /const slotWaitMs = [^;]+: LocalWhisperSTT\.ONNX_SLOT_WAIT_MS;/);
     assert.doesNotMatch(src, /\bacquireOnnxSlot\(/, 'an unbounded acquire would silently dead-end a channel again');
   });
 

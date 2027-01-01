@@ -38,10 +38,12 @@ const components = {
     table: ({ node, ...props }: any) => <div className="np-md-block overflow-x-auto"><table className="np-md-table text-[13px] leading-[1.45]" {...props} /></div>,
 };
 
-export function NotepadAnswer({ text }: { text: string }) {
+// memo: the window draws again with every word heard and key typed, and each answer in the
+// list would be read as Markdown again.
+export const NotepadAnswer = React.memo(function NotepadAnswer({ text }: { text: string }) {
     return (
         <div className="np-md mt-3" style={ink('--np-ink')}>
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{text}</ReactMarkdown>
         </div>
     );
-}
+});
