@@ -1092,8 +1092,8 @@ export const PhoneMirrorSettings: React.FC = () => {
             descriptionKey={phoneOnlyChecked ? 'phone-only-on' : 'phone-only-off'}
             description={
               phoneOnlyChecked
-                ? t('Desktop windows stay hidden while Phone Mirror is running. Use Toggle Visibility or tap Show on your phone to reveal.')
-                : t('Keep desktop windows hidden while Phone Mirror is running so answers appear only on your phone.')
+                ? t('Desktop windows stay hidden once your phone has connected. Toggle Visibility, or Show on your phone, brings them back.')
+                : t('Show answers only on your phone and keep desktop windows hidden once it has connected.')
             }
             control={
               <Switch

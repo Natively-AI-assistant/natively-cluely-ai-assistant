@@ -4210,7 +4210,7 @@
         },
         "phone_mirror_phone_only": {
           "type": "boolean",
-          "meaning": "Phone mirror keeps desktop windows hidden while running."
+          "meaning": "Phone mirror keeps desktop windows hidden once a phone has connected."
         },
         "ollama_auto_start": {
           "type": "boolean",

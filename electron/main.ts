@@ -2090,6 +2090,7 @@ export class AppState {
     });
     this.windowHelper.onVisibilityChange(() => this.phoneVisibility?.windowChanged());
     this.phoneVisibility.start();
+    PhoneMirrorService.getInstance().onPhoneOnlyStart(() => this.hideOverlayForPhoneOnly());
     // Closing the notepad never leaves the screen empty (utils/meetingSurface.ts):
     // after a Stop it brings up the launcher Stop held back (endMeeting); during
     // a notepad meeting it goes home, as the overlay's logo does, and the
@@ -10650,21 +10651,20 @@ export class AppState {
   }
 
   /**
-   * Toggle Phone-only output (#878). Enabling during an active meeting while
-   * Phone Mirror is running hides the overlay right away; the Launcher is left
-   * alone so users toggling in Settings before a meeting keep seeing Settings.
+   * Phone-only output (#878) just took effect: an overlay on screen goes away.
+   * The Launcher is left alone, so Settings stays while the user switches it on
+   * or scans the pairing code there.
    */
+  private hideOverlayForPhoneOnly(): void {
+    if (!this.isPhoneOnlyOutputActive()) return;
+    if (this.windowHelper.getCurrentWindowMode() === 'overlay' && this.windowHelper.isVisible()) this.hideMainWindow();
+  }
+
+  /** Switch Phone-only output (#878) on or off, from Settings or from the phone. */
   public async setPhoneOnlyOutput(enabled: boolean): Promise<import('./services/PhoneMirrorService').PhoneMirrorInfo> {
     const svc = PhoneMirrorService.getInstance();
     const info = await svc.setPhoneOnlyOutput(enabled);
-    if (
-      enabled &&
-      svc.isRunning() &&
-      this.windowHelper.getCurrentWindowMode() === 'overlay' &&
-      this.windowHelper.isVisible()
-    ) {
-      this.hideMainWindow();
-    }
+    this.hideOverlayForPhoneOnly();
     return info;
   }
 

@@ -189,7 +189,7 @@ export interface AppSettings {
     knowledgeMode?: boolean;
     phoneMirrorEnabled?: boolean;
     phoneMirrorExposeOnLan?: boolean;
-    /** Keep desktop windows hidden while Phone Mirror is running (#878). */
+    /** Phone-only output (#878): desktop windows stay hidden once a phone has connected. */
     phoneMirrorPhoneOnly?: boolean;
     // External optional provider. Default false: do not spawn Ollama unless
     // the user selects an Ollama model or explicitly opts into auto-start.

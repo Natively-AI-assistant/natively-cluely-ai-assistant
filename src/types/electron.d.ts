@@ -1796,7 +1796,7 @@ export interface PhoneMirrorInfo {
   running: boolean;
   enabled: boolean;
   exposeOnLan: boolean;
-  /** Keep desktop windows hidden while Phone Mirror is running (#878). */
+  /** Phone-only output (#878): desktop windows stay hidden once a phone has connected. */
   phoneOnlyOutput?: boolean;
   port: number;
   loopbackUrl: string | null;

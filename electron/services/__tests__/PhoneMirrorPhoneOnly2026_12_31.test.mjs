@@ -2,8 +2,8 @@
 // is running so live answers appear exclusively on the paired phone.
 //
 // Pinned here:
-//   1. Pure helpers: isPhoneOnlyOutputActive (enabled && running, independent of
-//      client count) and shouldSuppressOverlayShowRequest.
+//   1. Pure helpers: isPhoneOnlyOutputActive (enabled, running, and a phone has
+//      connected, also when it dropped off since) and shouldSuppressOverlayShowRequest.
 //   2. Real compiled ipcHandlers 'show-window': automatic overlay expands
 //      (inactive true/undefined) are suppressed while active; explicit Toggle
 //      Visibility / Phone Show (inactive === false) and non-overlay senders
@@ -29,7 +29,7 @@ import vm from 'node:vm';
 import Module, { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadHandlers, stub } from './ipcHandlersHarness.mjs';
-import { world, screenAt, appState as windowAppState, quiet } from '../../utils/__tests__/_windowWorld.mjs';
+import { world, screenAt, appState as windowAppState, quiet, mainSlice } from '../../utils/__tests__/_windowWorld.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../../');
@@ -47,11 +47,10 @@ const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 
 // ── 1. Pure helpers ──────────────────────────────────────────────────────────
 describe('phoneOnlyOutput pure helpers', () => {
-  test('active only when both enabled and running', () => {
-    assert.equal(isPhoneOnlyOutputActive({ enabled: false, running: false }), false);
-    assert.equal(isPhoneOnlyOutputActive({ enabled: true, running: false }), false);
-    assert.equal(isPhoneOnlyOutputActive({ enabled: false, running: true }), false);
-    assert.equal(isPhoneOnlyOutputActive({ enabled: true, running: true }), true);
+  test('active only when enabled, running, and a phone has connected', () => {
+    for (const enabled of [false, true]) for (const running of [false, true]) for (const phoneSeen of [false, true]) {
+      assert.equal(isPhoneOnlyOutputActive({ enabled, running, phoneSeen }), enabled && running && phoneSeen);
+    }
   });
 
   test('suppresses automatic overlay show requests only when active', () => {
@@ -66,12 +65,14 @@ describe('phoneOnlyOutput pure helpers', () => {
 // ── 2. Real compiled ipcHandlers 'show-window' ───────────────────────────────
 const ipcState = { mode: 'overlay', held: false, phoneOnly: false };
 const shownCalls = [];
+const finished = [];
 const ipcHarness = loadHandlers({
   appState: {
     getWindowHelper: () => stub({
       getOverlayWindow: () => ({ isDestroyed: () => false, webContents: { id: 7 } }),
       isOverlayHeldHidden: () => ipcState.held,
       getCurrentWindowMode: () => ipcState.mode,
+      finishOverlayCollapse: () => finished.push(true),
     }),
     isPhoneOnlyOutputActive: () => ipcState.phoneOnly,
     showMainWindow: (inactive) => shownCalls.push(inactive),
@@ -94,6 +95,15 @@ describe("ipcHandlers 'show-window' and 'phone-mirror:set-phone-only'", () => {
   test('suppresses automatic overlay shows while Phone-only output is active', async () => {
     assert.deepEqual(await askShowWindow(7, true, { phoneOnly: true }), []);
     assert.deepEqual(await askShowWindow(7, undefined, { phoneOnly: true }), []);
+  });
+
+  test('a refused show ends a hide that is still under way', async () => {
+    finished.length = 0;
+    await askShowWindow(7, true, { phoneOnly: true });
+    assert.equal(finished.length, 1);
+    await askShowWindow(7, false, { phoneOnly: true });
+    await askShowWindow(7, true, { phoneOnly: false });
+    assert.equal(finished.length, 1, 'only a refused one');
   });
 
   test('still allows explicit overlay reveal (inactive === false) and non-overlay senders', async () => {
@@ -227,6 +237,79 @@ describe('PhoneMirrorService phone-only output', () => {
     assert.equal((await svc.snapshot()).phoneOnlyOutput, true);
   });
 
+  test('a setting that cannot be saved is reported, and the phone is told what is in force', async () => {
+    const phone = await connectPhone();
+    const file = path.join(process.env.NATIVELY_TEST_USERDATA || userDataDir, 'settings.json');
+    const { renameSync } = fs;
+    fs.renameSync = (from, to) => { if (String(to).endsWith('settings.json')) throw new Error(`no space left: ${file}`); return renameSync(from, to); };
+    const { writeFileSync } = fs;
+    fs.writeFileSync = (to, ...rest) => { if (/settings\.json/.test(String(to))) throw new Error('no space left'); return writeFileSync(to, ...rest); };
+    try {
+      await assert.rejects(() => svc.setPhoneOnlyOutput(true), /could not be saved/);
+    } finally {
+      Object.assign(fs, { renameSync, writeFileSync });
+    }
+    await settle(30);
+    assert.deepEqual(phone.phoneOnly(), [false, false], 'never told it is on');
+    assert.equal(svc.isPhoneOnlyOutputActive(), false);
+    phone.ws.close();
+  });
+
+  test('with no phone yet the desktop stays as it is; the first phone starts it, once', async () => {
+    let started = 0;
+    const off = svc.onPhoneOnlyStart(() => { started += 1; });
+    try {
+      await svc.setPhoneOnlyOutput(true);
+      assert.equal(svc.isPhoneOnlyOutputActive(), false, 'answers would be on no screen at all');
+
+      const ext = new WS(`ws://127.0.0.1:${port}/ws?t=${encodeURIComponent(extToken)}`);
+      await new Promise((resolve, reject) => { ext.once('open', resolve); ext.once('error', reject); });
+      await settle(30);
+      assert.equal(svc.isPhoneOnlyOutputActive(), false, 'the browser extension is not a phone');
+      ext.close();
+
+      const phone = await connectPhone();
+      assert.equal(svc.isPhoneOnlyOutputActive(), true);
+      assert.equal(started, 1);
+
+      // It locks and comes back: still on, and not started again (an overlay shown meanwhile stays).
+      phone.ws.close();
+      await settle(40);
+      assert.equal(svc.hasClients(), false);
+      assert.equal(svc.isPhoneOnlyOutputActive(), true);
+      const again = await connectPhone();
+      assert.equal(started, 1);
+      again.ws.close();
+    } finally {
+      off();
+    }
+  });
+
+  test('a new link (Reset pairing, a restart) waits for a phone again', async () => {
+    await svc.setPhoneOnlyOutput(true);
+    (await connectPhone()).ws.close();
+    assert.equal(svc.isPhoneOnlyOutputActive(), true);
+    token = (await svc.rotateToken()).token;
+    assert.equal(svc.isPhoneOnlyOutputActive(), false, 'the old phone cannot come back');
+
+    (await connectPhone()).ws.close();
+    assert.equal(svc.isPhoneOnlyOutputActive(), true);
+    await svc.restart({ exposeOnLan: false, persist: false });
+    assert.equal(svc.isPhoneOnlyOutputActive(), false);
+  });
+
+  test('switched off when the phone connects: nothing starts', async () => {
+    let started = 0;
+    const off = svc.onPhoneOnlyStart(() => { started += 1; });
+    const phone = await connectPhone();
+    off();
+    assert.equal(started, 0);
+    assert.equal(svc.isPhoneOnlyOutputActive(), false);
+    await svc.setPhoneOnlyOutput(true);
+    assert.equal(svc.isPhoneOnlyOutputActive(), true, 'switched on with a phone there');
+    phone.ws.close();
+  });
+
   test('validates incoming phone-only commands and drops invalid payloads', async () => {
     const phone = await connectPhone();
     phone.ws.send(JSON.stringify({ type: 'phone-only', enabled: true }));
@@ -305,6 +388,59 @@ for (const platform of ['darwin', 'win32']) {
     }));
   });
 }
+
+for (const platform of ['darwin', 'win32']) {
+  test(`an answer within the 400 ms of a hide does not leave the overlay on screen (${platform})`, () => quiet(async () => {
+    const w = world({ platform, displays: [screenAt(1, 0, 1440, 900)] });
+    const { WindowHelper } = w.load('WindowHelper.js');
+    const helper = new WindowHelper(windowAppState({ getIsMeetingActive: () => true, isPhoneOnlyOutputActive: () => true }));
+    helper.createWindow();
+    const overlay = w.created.find((f) => f.proxy === helper.getOverlayWindow());
+    helper.setWindowMode('overlay');
+    helper.showMainWindow(true);
+    clearTimeout(helper.opacityTimeout);
+
+    // Shown by the user, nothing being hidden: a refused show changes nothing.
+    helper.finishOverlayCollapse();
+    assert.equal(overlay.isVisible(), true);
+
+    // Cmd/Ctrl+B collapses the page; the answer opens it again before its window is hidden.
+    helper.setOverlayUiState({ expanded: false });
+    helper.setOverlayUiState({ expanded: true });
+    helper.finishOverlayCollapse();
+    assert.equal(overlay.isVisible(), false);
+    assert.equal(helper.isVisible(), false, 'one Cmd/Ctrl+B brings it back');
+
+    // The tray's Show during a collapse: the page's own request, refused, must not hide it.
+    helper.showMainWindow(true);
+    helper.setOverlayUiState({ expanded: false });
+    helper.showMainWindow(true);
+    helper.finishOverlayCollapse();
+    assert.equal(overlay.isVisible(), true);
+    clearTimeout(helper.opacityTimeout);
+  }));
+}
+
+test('the first phone, and the switch, hide an overlay that is on screen and nothing else', async () => {
+  const Main = new Function(`return class { ${mainSlice('hideOverlayForPhoneOnly() {', 'revealAfterMirrorHide(show) {')} }`)();
+  const hides = (mode, visible, active = true) => {
+    let hidden = 0;
+    const app = Object.assign(new Main(), {
+      windowHelper: { getCurrentWindowMode: () => mode, isVisible: () => visible },
+      isPhoneOnlyOutputActive: () => active,
+      hideMainWindow: () => { hidden += 1; },
+    });
+    app.hideOverlayForPhoneOnly();
+    return hidden;
+  };
+  assert.equal(hides('overlay', true), 1);
+  assert.equal(hides('overlay', false), 0);
+  assert.equal(hides('launcher', true), 0, 'Settings, where the code is scanned, stays');
+  assert.equal(hides('overlay', true, false), 0, 'switched on with no phone yet');
+  const main = read('electron/main.ts');
+  assert.match(main, /onPhoneOnlyStart\(\(\) => this\.hideOverlayForPhoneOnly\(\)\)/);
+  assert.match(main, /const info = await svc\.setPhoneOnlyOutput\(enabled\);\s*this\.hideOverlayForPhoneOnly\(\);/);
+});
 
 // ── 5. Source contracts & phone page script syntax ───────────────────────────
 describe('Phone-only output wiring and cross-platform wording', () => {

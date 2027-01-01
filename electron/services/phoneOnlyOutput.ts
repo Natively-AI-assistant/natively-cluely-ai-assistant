@@ -1,19 +1,22 @@
 // Phone-only output mode (#878).
 //
-// Keeps desktop windows hidden while Phone Mirror is running so live answers
-// stream exclusively to the paired phone. Gated on `enabled && running` (not
-// client count) so a brief phone screen lock or Wi-Fi reconnect never flashes
-// an overlay window on the desktop.
+// Keeps desktop windows hidden so live answers stream exclusively to the
+// paired phone. It starts with the first phone that connects: before that the
+// answers would be on no screen at all. From then on it holds while Phone
+// Mirror runs, whatever the client count, so a phone that locks or loses the
+// Wi-Fi never flashes an overlay window on the desktop.
 //
 // Pure and platform-independent: no Electron imports, same on macOS and Windows.
 
 export interface PhoneOnlyOutputInput {
   enabled: boolean;
   running: boolean;
+  /** A phone has connected with the current link, also when it dropped off since. */
+  phoneSeen: boolean;
 }
 
 export function isPhoneOnlyOutputActive(input: PhoneOnlyOutputInput): boolean {
-  return input.enabled === true && input.running === true;
+  return input.enabled === true && input.running === true && input.phoneSeen === true;
 }
 
 export interface OverlayShowRequestInput {

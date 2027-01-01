@@ -2656,6 +2656,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         inactive,
       })
     ) {
+      wh.finishOverlayCollapse();
       return;
     }
     // With no meeting running it would bring up the launcher in its place.
@@ -23608,7 +23609,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // global-shortcut channel (Cmd/Ctrl+B is handled in main).
       appState.setVisibilityFromPhone(cmd.visible, cmd.id);
     } else if (cmd.type === 'phone-only') {
-      await appState.setPhoneOnlyOutput(cmd.enabled);
+      await appState.setPhoneOnlyOutput(cmd.enabled).catch((e: any) => console.error('[IPC] phone-only from the phone:', e?.message));
     } else if (cmd.type === 'action') {
       // Re-use the same global-shortcut dispatch path the keyboard uses.
       // This keeps phone actions identical to key-triggered stealth actions.

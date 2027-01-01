@@ -19,7 +19,7 @@ export interface PhoneMirrorInfo {
   running: boolean;
   enabled: boolean;
   exposeOnLan: boolean;
-  /** Keep desktop windows hidden while Phone Mirror is running (#878). */
+  /** Phone-only output (#878): desktop windows stay hidden once a phone has connected. */
   phoneOnlyOutput: boolean;
   port: number;
   loopbackUrl: string | null;
@@ -89,7 +89,7 @@ export type StreamEvent =
   // Natively is on screen on the desktop. The phone's Show / Hide button
   // reads it (#667). `replyTo` lists the phone requests this settles.
   | { type: 'visibility'; visible: boolean; replyTo?: string[] }
-  // Phone-only output (#878): keep desktop windows hidden while running.
+  // Phone-only output (#878) is switched on.
   | { type: 'phone-only'; enabled: boolean };
 
 /**
@@ -132,7 +132,7 @@ export type PhoneCommand =
   | { type: 'screenshot' }
   /** Show or hide Natively on the desktop, as Toggle Visibility does (#667). A state, not a toggle; `id` is answered in a later frame's replyTo. */
   | { type: 'visibility'; visible: boolean; id?: string }
-  /** Toggle Phone-only output (#878): keep desktop windows hidden while Phone Mirror is running. */
+  /** Switch Phone-only output (#878) on or off. */
   | { type: 'phone-only'; enabled: boolean }
   /** Take a screenshot or photo off the overlay's tray (the phone names it by id; listeners get its path). */
   | { type: 'detach'; path: string };
@@ -305,6 +305,10 @@ export class PhoneMirrorService {
   // Desktop state, not the server's: kept across stop/start.
   private desktopVisible: boolean | null = null;
   private phoneOnlyOutput = false;
+  // The link a phone last connected with. A new link (start, LAN change, Reset
+  // pairing) has a new token, which no phone has until it is paired again.
+  private phoneSeenToken: string | null = null;
+  private phoneOnlyStartListeners = new Set<() => void>();
   private shots = new Map<string, PhoneAttachment & { fromPhone: boolean }>();
   private rateBuckets = new Map<string, { count: number; resetAt: number }>();
   private statusListeners = new Set<StatusListener>();
@@ -431,14 +435,30 @@ export class PhoneMirrorService {
     return computePhoneOnlyOutputActive({
       enabled: this.readPhoneOnlySetting(),
       running: this.isRunning(),
+      phoneSeen: this.phoneSeenToken !== null && this.phoneSeenToken === this.token,
     });
   }
 
+  /** The first phone connected while Phone-only output is on: the desktop goes quiet from here. */
+  onPhoneOnlyStart(listener: () => void): () => void {
+    this.phoneOnlyStartListeners.add(listener);
+    return () => this.phoneOnlyStartListeners.delete(listener);
+  }
+
+  private notePhoneSeen(): void {
+    if (this.phoneSeenToken === this.token) return;
+    this.phoneSeenToken = this.token;
+    if (!this.isPhoneOnlyOutputActive()) return;
+    for (const l of this.phoneOnlyStartListeners) {
+      try { l(); } catch (e) { console.error('[PhoneMirror] phone-only start:', e); }
+    }
+  }
+
   async setPhoneOnlyOutput(value: boolean): Promise<PhoneMirrorInfo> {
-    const next = value === true;
-    this.phoneOnlyOutput = next;
-    SettingsManager.getInstance().set('phoneMirrorPhoneOnly', next);
-    this.broadcast({ type: 'phone-only', enabled: next });
+    const saved = SettingsManager.getInstance().set('phoneMirrorPhoneOnly', value === true);
+    // What is in force, also when it could not be saved: a phone that asked already shows its own choice.
+    this.broadcast({ type: 'phone-only', enabled: this.readPhoneOnlySetting() });
+    if (!saved) throw new Error('Phone-only output could not be saved');
     const info = await this.snapshot();
     this.emitStatus(info);
     return info;
@@ -2208,7 +2228,10 @@ export class PhoneMirrorService {
 
   private handleWsConnection(ws: WebSocket, req: http.IncomingMessage): void {
     // Send recent history immediately so a phone joining mid-session has context.
-    if (!this.isExtensionSocket(ws)) this.greetPhone(ws);
+    if (!this.isExtensionSocket(ws)) {
+      this.greetPhone(ws);
+      this.notePhoneSeen();
+    }
 
     // Keepalive heartbeat. Drop dead clients within ~45s.
     let alive = true;
