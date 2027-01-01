@@ -7970,6 +7970,7 @@ export class AppState {
         busy: this._micRecoveryInProgress || this._defaultOutputSwitchInProgress || this._systemAudioRecoveryInProgress,
         previous: this._lastObservedDefaultInputId,
         current,
+        openOn: mic && !mic.isSilent() ? mic.getOpenDeviceName() : '',
         returned,
         currentIsBluetooth: changedToBluetooth,
         builtInAvailable: changedToBluetooth && !!this.findBuiltInInputDevice(inputs),

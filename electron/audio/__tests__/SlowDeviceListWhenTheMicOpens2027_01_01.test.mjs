@@ -45,7 +45,8 @@ function meeting(platform, { inputs, defaultOutput = 'speakers', defaultInput = 
   };
   class Capture extends EventEmitter {
     constructor(id) { super(); this.id = id; this.destroyed = false; }
-    start() { d.opened.push([this.kind, this.id ?? 'default']); }
+    start() { d.opened.push([this.kind, this.id ?? 'default']); this.openOn = this.id ?? d.defaultInput; }
+    getOpenDeviceName() { return this.openOn ?? ''; }
     async whenOpen() {}
     async stop() {}
     async destroy() { this.destroyed = true; }
@@ -157,10 +158,11 @@ for (const platform of Object.keys(PLATFORMS)) {
     beforeEach(() => mock.timers.enable({ apis: ['setInterval', 'setTimeout'] }));
     afterEach(() => mock.timers.reset());
 
-    async function watched(options = {}) {
+    async function watched({ silent = false, openOn, ...options } = {}) {
       const d = meeting(platform, options);
       const errors = [];
-      d.app.microphoneCapture = Object.assign(new EventEmitter(), { isSilent: () => false });
+      const on = openOn ?? d.defaultInput;
+      d.app.microphoneCapture = Object.assign(new EventEmitter(), { isSilent: () => silent, getOpenDeviceName: () => on });
       d.app.microphoneCapture.on('error', (e) => errors.push(e.message));
       d.app.startDefaultInputWatcher(); await settle();
       return Object.assign(d, { errors, look: async () => { mock.timers.tick(4000); await settle(); } });
@@ -187,6 +189,33 @@ for (const platform of Object.keys(PLATFORMS)) {
       const only = await watched({ inputs: [mic('AirPods Pro')], defaultInput: 'Old Mic' }); only.defaultInput = 'AirPods Pro';
       await only.look(); await only.answer();
       assert.equal(only.errors.length, 1);
+    });
+
+    // It was opened a second time, which also stops system audio for 1.5 s: with real
+    // AirPods 1.8 s of the other side were lost each time they left (2027-01-01).
+    test('headphones that join and leave: the built-in one was open all along, and is not opened again', async () => {
+      const d = await watched();
+      for (const now of ['AirPods Pro', builtIn, 'AirPods Pro', builtIn]) { d.defaultInput = now; await d.look(); await d.answer(); }
+      assert.deepEqual([d.errors, d.told.length], [[], 4]);
+      d.defaultInput = 'USB Headset'; await d.look(); await d.answer();
+      assert.deepEqual(d.errors, ['Default microphone changed to "USB Headset"'], 'another one is still followed');
+    });
+
+    test('it is opened again when it has gone silent, or when nobody can say which one is open', async () => {
+      for (const more of [{ silent: true }, { openOn: '' }]) {
+        const d = await watched(more);
+        for (const now of ['AirPods Pro', builtIn]) { d.defaultInput = now; await d.look(); await d.answer(); }
+        assert.deepEqual(d.errors, [`Default microphone changed to "${builtIn}"`], JSON.stringify(more));
+      }
+    });
+
+    test('the default one is unplugged: the next one is opened by the recovery, and not once more by this', async () => {
+      const d = meeting(platform, { defaultInput: 'USB Headset' });
+      await through(d, () => d.app.reconfigureAudio(null, null)); d.app.microphoneCapture.start(); d.opened.length = 0;
+      d.app.startDefaultInputWatcher(); await settle();
+      d.defaultInput = builtIn; d.app.microphoneCapture.emit('error', new Error('unplugged'));
+      for (let i = 0; i < 6; i++) { await settle(); mock.timers.tick(2000); await settle(); await d.answer(); }
+      assert.deepEqual(d.mics(), ['default']);
     });
 
     test('what changed while they were listed counts', async () => {

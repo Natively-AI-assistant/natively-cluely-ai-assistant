@@ -134,6 +134,21 @@ describe('the wrapper', () => {
     assert.deepEqual(mics[0].did, ['opening', 'open', 'stop']);
   });
 
+  test('it says which device is open, and nothing while none is', async () => {
+    NativeMic.prototype.getDeviceName = function name() { return this.did.includes('open') ? 'MacBook Air Microphone' : ''; };
+    try {
+      const { mic } = microphone(null);
+      const said = [mic.getOpenDeviceName()];
+      mic.start(); said.push(mic.getOpenDeviceName());
+      mics[0].opens(); await settle(); said.push(mic.getOpenDeviceName());
+      mics[0].cb(new Error('unplugged')); said.push(mic.getOpenDeviceName());
+      assert.deepEqual(said, ['', '', 'MacBook Air Microphone', '']);
+    } finally { delete NativeMic.prototype.getDeviceName; }
+    const { mic } = microphone(null);
+    mic.start(); mics[1].opens(); await settle();
+    assert.equal(mic.getOpenDeviceName(), '', 'an older native module cannot say');
+  });
+
   test('an older native module opens in start() and has only stop()', async () => {
     Native = OldNativeMic;
     const { mic, told } = microphone();
@@ -353,7 +368,7 @@ for (const platform of ['darwin', 'win32']) {
     async function watched() {
       const asked = []; const errors = [];
       const d = rig({ picked: null, defaultName: () => new Promise((r) => asked.push(r)) });
-      d.app.microphoneCapture = Object.assign(new EventEmitter(), { isSilent: () => false });
+      d.app.microphoneCapture = Object.assign(new EventEmitter(), { isSilent: () => false, getOpenDeviceName: () => '' });
       d.app.microphoneCapture.on('error', (e) => errors.push(e.message));
       d.app.startDefaultInputWatcher(); await settle();
       return Object.assign(d, { asked, errors, says: async (name) => { asked.at(-1)(name); await settle(); } });
@@ -397,6 +412,13 @@ describe('lib.rs', () => {
       assert.equal(rust.split(call).length, 2, `${call} once`);
       assert.ok(mic.indexOf(call) > spawned, call);
     }
+  });
+
+  test('the name of the device is there as soon as the microphone counts as open', () => {
+    const mic = part('MicrophoneCapture');
+    const named = mic.indexOf('*name = input.device_name().to_string();');
+    assert.ok(named > mic.indexOf('MicrophoneStream::new(') && named < mic.indexOf('opened.resolve(|_| Ok(()));', named));
+    assert.match(readSource('native-module/index.d.ts'), /export declare class MicrophoneCapture \{[^}]*getDeviceName\(\): string/);
   });
 
   test('system audio opens after the microphone: claimed before start() returns, waited for on its own thread', () => {

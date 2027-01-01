@@ -217,6 +217,15 @@ export class MicrophoneCapture extends EventEmitter {
     }
 
     /**
+     * The device that is open, also when the default one was asked for, named as the
+     * system names its default. '' while none is open, or when the monitor cannot say
+     * (an older native build, the Chromium fallback).
+     */
+    public getOpenDeviceName(): string {
+        return this.monitor?.getDeviceName?.() ?? '';
+    }
+
+    /**
      * Re-point this wrapper at a different input device.
      *
      * Exists for the "saved device is gone" retry: because init is LAZY, a bad

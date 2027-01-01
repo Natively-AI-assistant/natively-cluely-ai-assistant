@@ -19,6 +19,11 @@ export declare class MicrophoneCapture {
    */
   getChannelCount(): number
   /**
+   * The device that was opened, also when the default one was asked for: by the
+   * name getDefaultInputDeviceId() gives it. Empty until the microphone is open.
+   */
+  getDeviceName(): string
+  /**
    * Returns at once; the promise settles when the microphone is open, or could not be
    * opened. The run's own thread opens it, reads it and closes it: a device that is
    * slow to answer held the whole app when that was done here (2027-01-01).

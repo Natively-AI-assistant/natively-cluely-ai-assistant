@@ -906,6 +906,8 @@ pub struct MicrophoneCapture {
     native_sample_rate: Arc<AtomicU32>,
     /// Channels the device delivers (one is kept) — diagnostics only.
     channel_count: Arc<AtomicU32>,
+    /// The device that is open; empty until the microphone is open.
+    device_name: Arc<Mutex<String>>,
     device_id: Option<String>,
     /// start() calls on this instance.
     runs: u32,
@@ -928,6 +930,7 @@ impl MicrophoneCapture {
             sample_rate: Arc::new(AtomicU32::new(CANONICAL_STT_RATE)),
             native_sample_rate: Arc::new(AtomicU32::new(0)),
             channel_count: Arc::new(AtomicU32::new(0)),
+            device_name: Arc::new(Mutex::new(String::new())),
             device_id,
             runs: 0,
         }
@@ -952,6 +955,13 @@ impl MicrophoneCapture {
     #[napi]
     pub fn get_channel_count(&self) -> u32 {
         self.channel_count.load(Ordering::Acquire)
+    }
+
+    /// The device that was opened, also when the default one was asked for: by the
+    /// name getDefaultInputDeviceId() gives it. Empty until the microphone is open.
+    #[napi]
+    pub fn get_device_name(&self) -> String {
+        self.device_name.lock().map(|name| name.clone()).unwrap_or_default()
     }
 
     /// Returns at once; the promise settles when the microphone is open, or could not be
@@ -985,12 +995,14 @@ impl MicrophoneCapture {
         self.sample_rate = Arc::new(AtomicU32::new(CANONICAL_STT_RATE));
         self.native_sample_rate = Arc::new(AtomicU32::new(0));
         self.channel_count = Arc::new(AtomicU32::new(0));
+        self.device_name = Arc::new(Mutex::new(String::new()));
         let stop_signal = self.stop_signal.clone();
         let capturing = self.capturing.clone();
         let opening = self.opening.clone();
         let sample_rate_shared = self.sample_rate.clone();
         let native_rate_shared = self.native_sample_rate.clone();
         let channel_count_shared = self.channel_count.clone();
+        let device_name_shared = self.device_name.clone();
         let device_id = self.device_id.clone();
 
         self.capture_thread.spawn(move |ending| {
@@ -1024,6 +1036,9 @@ impl MicrophoneCapture {
             let native_rate = input.sample_rate();
             native_rate_shared.store(native_rate, Ordering::Release);
             channel_count_shared.store(input.channels() as u32, Ordering::Release);
+            if let Ok(mut name) = device_name_shared.lock() {
+                *name = input.device_name().to_string();
+            }
             // Surfaces CPAL callback-thread errors (USB unplug, device reset,
             // exclusive-mode steal) to the JS layer.
             let err_signal = input.err_signal();

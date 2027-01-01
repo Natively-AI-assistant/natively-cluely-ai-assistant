@@ -254,6 +254,7 @@ pub struct MicrophoneStream {
     sample_rate: u32,
     /// Channels the device delivers (one is kept; see ChannelChooser).
     channels: u16,
+    device_name: String,
     is_running: Arc<AtomicBool>,
     /// Condvar for DSP thread to wait on audio data
     data_ready: Arc<(Mutex<bool>, Condvar)>,
@@ -353,10 +354,11 @@ impl MicrophoneStream {
 
         let sample_rate = config.sample_rate().0;
         let channels = config.channels() as usize;
+        let device_name = device.name().unwrap_or_default();
 
         crate::capture_log::record(format!(
             "[Microphone] Device: {}, Rate: {}Hz, Channels: {}, Format: {:?}",
-            device.name().unwrap_or_default(),
+            device_name,
             sample_rate,
             channels,
             config.sample_format()
@@ -393,6 +395,7 @@ impl MicrophoneStream {
             consumer: Some(consumer),
             sample_rate,
             channels: channels.min(u16::MAX as usize) as u16,
+            device_name,
             is_running,
             data_ready,
             err_signal,
@@ -431,6 +434,11 @@ impl MicrophoneStream {
     /// Channels the device delivers before one is kept (diagnostics).
     pub fn channels(&self) -> u16 {
         self.channels
+    }
+
+    /// The device that was opened, by the name default_input_device_name() gives it.
+    pub fn device_name(&self) -> &str {
+        &self.device_name
     }
 
     /// Take ownership of the consumer for the DSP thread
