@@ -3306,9 +3306,8 @@ export class IntelligenceEngine extends EventEmitter {
                     console.log('[IntelligenceEngine] the user asked after the other party — answering the user\'s own question', { chars: userText.length });
                 }
             }
-            const questionHasItsAnswer = !isSpeculative && !question?.trim()
-                && spokenQuestionWasAnswered(transcriptTurns, { question: extractedQuestion.latestQuestion || lastInterviewerTurn || '', before: options?.answeredBefore ?? now });
-            if (pressWatch) pressWatch.takesUserQuestion = questionSpokenByUser || questionHasItsAnswer;
+            const questionOfPress = { question: extractedQuestion.latestQuestion || lastInterviewerTurn || '', before: options?.answeredBefore ?? now };
+            if (pressWatch) pressWatch.takesUserQuestion = questionSpokenByUser || spokenQuestionWasAnswered(transcriptTurns, questionOfPress);
             // A SPOKEN QUESTION THAT ALREADY HAS ITS ANSWER GIVES WAY TO A NEW
             // SCREENSHOT (owner, 2026-12-02): "what is an api" was asked aloud
             // and answered, and a press on a screenshot of an email answered it
@@ -3320,7 +3319,8 @@ export class IntelligenceEngine extends EventEmitter {
             // the user attached, and only an answer from before this press: see
             // screenPressQuestion.ts.
             let questionGaveWayToScreenshot = false;
-            if ((options?.attachedByUser ?? hasImages) && questionHasItsAnswer) {
+            if ((options?.attachedByUser ?? hasImages) && !isSpeculative && !question?.trim()
+                && spokenQuestionWasAnswered(transcriptTurns, questionOfPress)) {
                 Object.assign(extractedQuestion, { latestQuestion: '', detectedSpeaker: 'unknown', questionType: 'general', isFollowUp: false, followUpTarget: '', confidence: 0 });
                 lastInterviewerTurn = null;
                 questionSpokenByUser = false;
