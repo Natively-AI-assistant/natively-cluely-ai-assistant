@@ -1,6 +1,7 @@
 import type { DirectAssistErrorCode, DirectAssistErrorPayload, DirectAssistFailureInfo } from './types';
 import { redactSecretsOnly } from '../utils/redactForLog';
 import { isGeminiStreamCut } from '../llm/geminiStreamCut';
+import { ON_DEVICE_SCREEN_REFUSED_MESSAGE } from '../context-intelligence/question/on-device-screen';
 
 export class DirectAssistError extends Error {
   public readonly code: DirectAssistErrorCode;
@@ -34,6 +35,31 @@ function safeMessage(error: unknown): string {
 }
 
 /**
+ * A screenshot held back by "Keep screenshots on this device" (visionPolicy.ts).
+ * No provider was asked, so it must not read as "<provider> failed", and the
+ * setting is named because only changing it, or the model, can help. The
+ * message is the overlay's headline and the detail goes under it.
+ *
+ * Not the error's own PRIVATE_VISION_NO_LOCAL_MESSAGE: that says no local
+ * vision model is available, which Direct Assist never checks. It only knows
+ * that the selected model is not a local one. The same error type also refuses
+ * TEXT read off an earlier screenshot; that has a different way out, and its
+ * own sentence is used whole.
+ *
+ * Matched by name: every bundle has its own copy of the class.
+ */
+function privacyRefusal(error: unknown): { message: string; detail?: string } | null {
+  const candidate = error as any;
+  if (candidate?.name !== 'VisionPolicyError') return null;
+  if (candidate.userMessage === ON_DEVICE_SCREEN_REFUSED_MESSAGE) return { message: ON_DEVICE_SCREEN_REFUSED_MESSAGE };
+  return {
+    message: 'Your screenshot was not sent',
+    detail: '"Keep screenshots on this device" is on, and the selected model runs in the cloud. '
+      + 'Turn it off in Settings > AI Providers > Privacy, or select a local model that can read images.',
+  };
+}
+
+/**
  * Convert provider failures to a stable IPC error contract. The `code` and
  * `message` it produces are content-free: fixed sentences, never provider
  * text. What the provider itself said travels separately, through
@@ -61,6 +87,9 @@ export function normalizeDirectAssistError(error: unknown): DirectAssistError {
   // not recursing removes an unbounded-recursion vector on a cyclic `.cause`.
   const wrapped = (error as any)?.firstProviderError;
   if (wrapped && wrapped !== error) return normalizeDirectAssistError(wrapped);
+
+  const refusal = privacyRefusal(error);
+  if (refusal) return new DirectAssistError('SCREENSHOT_BLOCKED_BY_PRIVACY', refusal.message);
 
   const candidate = error as any;
   if (candidate?.name === 'AntigravityError') {
@@ -341,6 +370,8 @@ export function describeDirectAssistFailure(
   const candidate = error as any;
   if (candidate == null) return NOTHING_TO_ADD;
   if (candidate.name === 'AbortError' || candidate.code === 'ABORT_ERR') return NOTHING_TO_ADD;
+  const refusal = privacyRefusal(error);
+  if (refusal) return refusal.detail ? Object.freeze({ detail: refusal.detail }) : NOTHING_TO_ADD;
   // Our own sentence for a cut Gemini stream says nothing the headline does not.
   if (isGeminiStreamCut(candidate)) return NOTHING_TO_ADD;
 
