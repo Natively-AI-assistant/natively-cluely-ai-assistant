@@ -12,7 +12,7 @@ import { XMAS_THEME_EN, XMAS_THEME_ES, XMAS_THEME_JA, XMAS_THEME_PT, XMAS_THEME_
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TABLES = { ru: XMAS_THEME_RU, zh: XMAS_THEME_ZH, ja: XMAS_THEME_JA, es: XMAS_THEME_ES, pt: XMAS_THEME_PT };
 const settings = fs.readFileSync(path.join(SRC, 'components/SettingsOverlay.tsx'), 'utf8');
-const block = settings.slice(settings.indexOf('{xmas.inSeason && ('), settings.indexOf('{/* Language */}'));
+const block = settings.slice(settings.indexOf('{xmas.inSeason && ('), settings.indexOf('{/* Theme */}'));
 const used = [...new Set([...block.matchAll(/\bt\('((?:[^'\\]|\\.)*)'\)/g)].map((m) => m[1]))];
 
 test('every string in the row is translated in every language', () => {

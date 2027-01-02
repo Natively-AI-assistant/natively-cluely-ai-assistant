@@ -2995,6 +2995,27 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     />
                                                 </div>
 
+                                                {/* Christmas theme: the launcher's, and only while it runs (xmasTheme.mjs) */}
+                                                {xmas.inSeason && (
+                                                    <div className="flex items-center justify-between px-4 py-3">
+                                                        <div className="flex items-center gap-4">
+                                                            <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                                <TreePine size={20} />
+                                                            </div>
+                                                            <div>
+                                                                <h3 className="settings-title text-text-primary">{t('Christmas theme')}</h3>
+                                                                <p className="text-xs text-text-secondary mt-0.5">{t('Snow, a tree and bells on the home screen until 6 January')}</p>
+                                                            </div>
+                                                        </div>
+                                                        <SettingsToggle
+                                                            checked={xmas.on}
+                                                            label={t('Christmas theme')}
+                                                            onChange={() => xmas.setOn(!xmas.on)}
+                                                            className={xmas.on ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
+                                                        />
+                                                    </div>
+                                                )}
+
                                                 {/* Theme */}
                                                 <div className="flex items-center justify-between px-4 py-3">
                                                     <div className="flex items-center gap-4">
@@ -3056,27 +3077,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         </SettingsMenu>
                                                     </div>
                                                 </div>
-
-                                                {/* Christmas theme: the launcher's, and only while it runs (xmasTheme.mjs) */}
-                                                {xmas.inSeason && (
-                                                    <div className="flex items-center justify-between px-4 py-3">
-                                                        <div className="flex items-center gap-4">
-                                                            <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
-                                                                <TreePine size={20} />
-                                                            </div>
-                                                            <div>
-                                                                <h3 className="settings-title text-text-primary">{t('Christmas theme')}</h3>
-                                                                <p className="text-xs text-text-secondary mt-0.5">{t('Snow, a tree and bells on the home screen until 6 January')}</p>
-                                                            </div>
-                                                        </div>
-                                                        <SettingsToggle
-                                                            checked={xmas.on}
-                                                            label={t('Christmas theme')}
-                                                            onChange={() => xmas.setOn(!xmas.on)}
-                                                            className={xmas.on ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
-                                                        />
-                                                    </div>
-                                                )}
 
                                                 {/* Language */}
                                                 <div className="flex items-center justify-between px-4 py-3">

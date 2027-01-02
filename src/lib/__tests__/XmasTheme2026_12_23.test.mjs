@@ -54,12 +54,13 @@ test('the hook looks again on focus (the last night) and on storage (the switch)
   assert.ok(hook.includes("dispatchEvent(new Event('storage'))"), 'setOn tells the launcher in the same window');
 });
 
-test('the Settings row sits between Theme and Language, and only in season', () => {
+test('the Settings row sits just above Theme, and only in season', () => {
   const s = read('components/SettingsOverlay.tsx');
-  const theme = s.indexOf("{t('Theme')}");
+  const season = s.indexOf('{xmas.inSeason && (');
   const row = s.indexOf("{t('Christmas theme')}");
+  const theme = s.indexOf("{t('Theme')}");
   const language = s.indexOf("{t('Interface language for Natively')}");
-  assert.ok(theme > 0 && theme < row && row < language, `${theme} ${row} ${language}`);
-  assert.match(s.slice(theme, row), /\{xmas\.inSeason && \(/);
-  assert.match(s.slice(row, language), /onChange=\{\(\) => xmas\.setOn\(!xmas\.on\)\}/);
+  assert.ok(season > 0 && season < row && row < theme && theme < language, `${season} ${row} ${theme} ${language}`);
+  assert.equal((s.slice(season, row).match(/settings-title/g) || []).length, 1, 'the season check wraps this row, no other');
+  assert.match(s.slice(row, theme), /onChange=\{\(\) => xmas\.setOn\(!xmas\.on\)\}/);
 });
