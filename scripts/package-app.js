@@ -273,6 +273,20 @@ if (builderCode !== 0) {
   console.error(`[package-app] electron-builder exited with code ${builderCode}`);
 }
 
+// A Mac build that went through: latest-mac.yml must describe the zips beside it,
+// or every auto-update fails after its download. Checked here and not in the
+// afterAllArtifactBuild hook, because electron-builder writes the manifest only
+// after that hook (see scripts/lib/mac-update-manifest.cjs).
+if (builderCode === 0 && targetPlatform === 'darwin') {
+  const { checkMacUpdateManifest } = require('./lib/mac-update-manifest.cjs');
+  const outputDir = path.resolve(
+    __dirname,
+    '..',
+    (require('../package.json').build.directories || {}).output || 'dist'
+  );
+  if (!checkMacUpdateManifest(outputDir)) builderCode = 1;
+}
+
 console.log('[package-app] Restoring native addons to the Electron ABI...');
 const rebuildCode = run(path.join(__dirname, 'rebuild-native-electron.js'), []);
 

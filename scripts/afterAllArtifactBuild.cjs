@@ -34,8 +34,11 @@
  *   2. xcrun notarytool submit --wait  (bounded retry — see (3))
  *   3. xcrun stapler staple            (retried through CDN ticket-propagation lag)
  *
- * Then re-patch each dmg's sha512/size in latest*.yml (the dmg is brand-new bytes),
- * and assert the updater ZIP manifest still matches (the updater consumes the ZIP).
+ * Then re-patch each dmg's sha512/size in latest*.yml (the dmg is brand-new bytes).
+ * The updater ZIP manifest is NOT checked here: electron-builder writes
+ * latest-mac.yml after this hook returns, so the file on disk now is the one of
+ * the build before. scripts/package-app.js checks it once electron-builder has
+ * exited (scripts/lib/mac-update-manifest.cjs).
  *
  * Credentials (no plaintext secrets in source): prefers App Store Connect API key
  * (CI), then Apple ID + app-specific password, then the local keychain profile
@@ -264,34 +267,6 @@ function isDmgAlreadyValid(dmgPath) {
 }
 
 /**
- * Assert the updater ZIP entries in latest*.yml match the on-disk zips. The updater
- * downloads the ZIP, so a stale ZIP hash here is a real, shipping-breaking bug — fail
- * the build loudly rather than ship a broken auto-update.
- */
-function verifyZipManifest(outDir) {
-  const ymls = fs.readdirSync(outDir).filter((f) => /^latest.*\.yml$/.test(f));
-  for (const yml of ymls) {
-    const txt = fs.readFileSync(path.join(outDir, yml), 'utf8');
-    const re = /- url: (\S+\.zip)\s*\n\s*sha512: ([^\n]+)\s*\n\s*size: (\d+)/g;
-    let m;
-    while ((m = re.exec(txt)) !== null) {
-      const [, name, sha, size] = m;
-      const zipPath = path.join(outDir, name);
-      if (!fs.existsSync(zipPath)) continue;
-      const actualSha = sha512base64(zipPath);
-      const actualSize = String(fs.statSync(zipPath).size);
-      if (actualSha !== sha.trim() || actualSize !== size) {
-        throw new Error(
-          `[dmg-notarize] FATAL: ${yml} ZIP manifest mismatch for ${name} — the auto-updater would reject this build. ` +
-          `yml(sha512=${sha.trim().slice(0, 12)}…,size=${size}) vs disk(sha512=${actualSha.slice(0, 12)}…,size=${actualSize}).`
-        );
-      }
-      console.log(`[dmg-notarize] verified ZIP manifest: ${name} ✅`);
-    }
-  }
-}
-
-/**
  * Where the DMG stage goes: the external build storage's tmp/ when it is set up
  * (a staged Natively.app is large), else os.tmpdir().
  */
@@ -501,10 +476,11 @@ module.exports = async function afterAllArtifactBuild(buildResult) {
     return [];
   }
 
-  // Brand-new dmg bytes — refresh the manifest hashes, then assert the updater ZIPs.
+  // Brand-new dmg bytes — refresh the manifest hashes. The updater ZIPs are
+  // checked against the manifest by scripts/package-app.js, after electron-builder
+  // has written this build's latest-mac.yml (it does so after this hook).
   patchYmlDmgHashes(outDir, rebuiltDmgs);
-  verifyZipManifest(outDir);
-  console.log('[dmg] All DMGs rebuilt (create-dmg) + signed + notarized + stapled + verified; ZIP manifest verified.');
+  console.log('[dmg] All DMGs rebuilt (create-dmg) + signed + notarized + stapled + verified.');
   return [];
 };
 

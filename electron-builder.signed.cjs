@@ -125,7 +125,8 @@ module.exports = {
     startEarlyArm64Dmg(context);
   },
   // Rebuild styled DMGs from the pristine signed .app (create-dmg), then notarize +
-  // staple them, then patch latest*.yml dmg hashes and assert the updater ZIP manifest.
+  // staple them, then patch latest*.yml dmg hashes. (scripts/package-app.js checks the
+  // updater ZIP manifest afterwards, once electron-builder has written it.)
   // (electron-builder's own DMG creation corrupts the embedded app signature — see header.)
   afterAllArtifactBuild: require('./scripts/afterAllArtifactBuild.cjs'),
   mac: {
