@@ -187,6 +187,7 @@ test('the composite afterPack hook runs it between the helper build and signing'
   const events = [];
   const context = { arch: 1, electronPlatformName: 'win32' };
   await runAfterPack(context, {
+    checkDependencies: async () => {},
     buildHelper: async () => { events.push('build'); },
     buildParakeetAne: async () => { events.push('parakeet-ane'); },
     bundleVcRuntime: async (received) => { assert.equal(received, context); events.push('vc-runtime'); },

@@ -675,7 +675,7 @@ While Natively is **free for personal, educational, research, and non-commercial
   </a>
 </p>
 
-### What's New in v4.0.0 (Latest Release)
+### What's New in v4.0.1 (Latest Release)
 
 **TinyASR is here, and Natively got a lot faster.** Small speech models for 45 languages run on your own computer. The app starts and answers sooner, answers go by what you really said, Auto Answer catches more of the questions meant for you, and it all takes less than half the space. Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen.
 
@@ -738,6 +738,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 #### Fixed
 
+- **Word files on Intel Macs** can be added again. New in v4.0.1.
 - **Slow headsets and microphones** no longer stop the whole app when Settings opens, a meeting starts or the microphone changes. New in v4.0.0.
 - **Crash on macOS 13.** Natively no longer closes in a meeting when macOS stops the system audio without giving a reason. New in v4.0.0.
 - **Overlay crash.** The window no longer crashes when an answer appears while text is selected or the cursor is in the question box. New in v4.0.0.
@@ -831,7 +832,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 - [AI Coding Assistant](#free-ai-coding-interview-assistant--undetectable-on-leetcode-hackerrank--coderpad)
 - [Natively Plans (no API keys)](#natively-plans-ready-to-use-no-api-keys)
 - [Natively Pro](#natively-pro)
-- [What's New in v4.0.0](#whats-new-in-v400-latest-release)
+- [What's New in v4.0.1](#whats-new-in-v401-latest-release)
 - [Privacy & Security](#privacy--security-core-design-principle)
 - [Get started in a minute](#get-started-in-a-minute)
 - [Installation](#installation-developers--contributors)

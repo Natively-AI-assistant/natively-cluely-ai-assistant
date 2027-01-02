@@ -6,6 +6,9 @@
  * production config inherits this hook; ad-hoc-sign detects the Developer ID
  * build and leaves the actual signing to electron-builder.
  */
+// Both systems, and first: a package that lacks a library stops here, before
+// anything is compiled or signed.
+const { assertDependenciesForAfterPack } = require('./lib/packed-dependencies.cjs');
 const { buildForAfterPack } = require('./build-apple-speech.js');
 // Apple Silicon only (skips Windows and the Intel Mac package): the Neural
 // Engine Parakeet helper, compiled into Contents/Resources/parakeet-ane/.
@@ -24,6 +27,7 @@ const adHocSign = adHocSignModule.default || adHocSignModule;
 async function runAfterPack(
   context,
   {
+    checkDependencies = assertDependenciesForAfterPack,
     buildHelper = buildForAfterPack,
     buildParakeetAne = buildParakeetAneForAfterPack,
     signApp = adHocSign,
@@ -31,6 +35,7 @@ async function runAfterPack(
     flipFuses = flipFusesForAfterPack,
   } = {}
 ) {
+  await checkDependencies(context);
   await buildHelper(context);
   await buildParakeetAne(context);
   await bundleVcRuntime(context);

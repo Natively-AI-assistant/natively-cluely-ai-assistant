@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.0.1] - 2027-01-02
+
+Word files open again on Intel Macs
+
+### Fixed
+
+- **Word files on Intel Macs** — the Intel package of 4.0.0 had no `@xmldom/xmldom`, which mammoth needs, so a .docx could not be added. A link inside `node_modules` that led back to it made `npm list` lose libraries at random, and electron-builder only warns about that.
+- **Packaging** — stops before signing when a library in the package lacks one it needs, on macOS and Windows, and `verify-packaged-local-assets.mjs --app` looks for the same in a finished package.
+
 ## [4.0.0] - 2027-01-01
 
 Small speech models for 45 languages on the user's own computer, a much faster app, answers that stay true to the user, and a sharper Auto Answer: less than half the size on disk, less memory, live text that comes back sooner after a lost connection, and fixes for the crashes and freezes reported since 3.3.3. 3.3.4 was public for two days (29 to 31 December, macOS only) and 3.3.5 was never released; this entry holds both. Full notes: docs/releases/v4.0.0.md.

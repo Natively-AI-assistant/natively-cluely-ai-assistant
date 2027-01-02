@@ -209,10 +209,14 @@ test('afterPack destination is private to one target app', () => {
   });
 });
 
-test('composite afterPack builds the helpers before the existing signing hook', async () => {
+test('composite afterPack checks the libraries, then builds the helpers, before the existing signing hook', async () => {
   const events = [];
   const context = { arch: 3 };
   await runAfterPack(context, {
+    checkDependencies: async (received) => {
+      assert.equal(received, context);
+      events.push('dependencies');
+    },
     buildHelper: async (received) => {
       assert.equal(received, context);
       events.push('build');
@@ -231,13 +235,14 @@ test('composite afterPack builds the helpers before the existing signing hook', 
       events.push('sign');
     },
   });
-  assert.deepEqual(events, ['build', 'parakeet-ane', 'vc-runtime', 'fuses', 'sign']);
+  assert.deepEqual(events, ['dependencies', 'build', 'parakeet-ane', 'vc-runtime', 'fuses', 'sign']);
 });
 
 test('a helper build failure stops signing and therefore stops packaging', async () => {
   let signed = false;
   await assert.rejects(
     runAfterPack({}, {
+      checkDependencies: async () => {},
       buildHelper: async () => { throw new Error('SDK too old'); },
       signApp: async () => { signed = true; },
     }),

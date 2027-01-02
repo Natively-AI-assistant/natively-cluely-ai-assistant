@@ -97,18 +97,18 @@ const LIBRARIES = {
   ],
 };
 
-/** An app.asar whose header lists `files` (the gate reads nothing else of it). */
+/** An app.asar whose header lists `files`. Each holds the same two bytes, an empty JSON object: the gate reads the manifests. */
 function putAsar(unpacked, files) {
   const tree = { files: {} };
   for (const rel of files) {
     const parts = rel.split('/');
     const name = parts.pop();
-    parts.reduce((node, part) => (node.files[part] ??= { files: {} }), tree).files[name] = { size: 1, offset: '0' };
+    parts.reduce((node, part) => (node.files[part] ??= { files: {} }), tree).files[name] = { size: 2, offset: '0' };
   }
   const json = Buffer.from(JSON.stringify(tree));
   const head = Buffer.alloc(16);
   [4, json.length + 8, json.length + 4, json.length].forEach((n, i) => head.writeUInt32LE(n, i * 4));
-  fs.writeFileSync(path.join(path.dirname(unpacked), 'app.asar'), Buffer.concat([head, json]));
+  fs.writeFileSync(path.join(path.dirname(unpacked), 'app.asar'), Buffer.concat([head, json, Buffer.from('{}')]));
 }
 
 // The gate reads the main executable's Mach-O header to tell the arm64 .app from the Intel one.

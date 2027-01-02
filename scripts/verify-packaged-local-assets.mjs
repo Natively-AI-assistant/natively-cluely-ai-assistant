@@ -33,6 +33,7 @@ import { isEntryScript } from './lib/is-entry-script.mjs';
 import disguiseNames from './disguise-name.cjs';
 import runtimeFiles from './lib/runtime-files.cjs';
 import installedPatches from './lib/installed-patches.cjs';
+import packedDependencies from './lib/packed-dependencies.cjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -542,7 +543,12 @@ function verifyPackaged(appArg, platformArg) {
 
   const packed = asarEntry(path.join(resources, 'app.asar'));
   if (!packed) errors.push('app.asar is missing or cannot be read.');
-  else for (const rel of REQUIRED_PACKED_FILES) if (!packed(rel)) errors.push(`Missing in app.asar: ${rel}`);
+  else {
+    for (const rel of REQUIRED_PACKED_FILES) if (!packed(rel)) errors.push(`Missing in app.asar: ${rel}`);
+    const missing = packedDependencies.missingPackedDependencies(path.join(resources, 'app.asar'));
+    for (const miss of missing) errors.push(`Library missing in app.asar: ${miss}`);
+    if (missing.length > 0) errors.push(packedDependencies.HOW_TO_FIX);
+  }
 
   // Apple Speech helper (macOS only). Unlike every other asset above it is not
   // copied by electron-builder's `files`/`extraResources` — scripts/after-pack.cjs
