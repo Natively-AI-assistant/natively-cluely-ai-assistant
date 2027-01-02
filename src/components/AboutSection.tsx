@@ -125,13 +125,13 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // 722 MB on a Mac, 2,973 to 839 on Windows, 737 to 428 MB of memory at rest there.
 // TinyASR (2027-01-02, the owner's pick, #882) replaces "Live text that bounces back" to
 // keep five. Optimized for Natively: the two patches in native-module/vendor/tinyasr/NATIVELY.md,
-// and one copy for both channels.
+// and one copy for both channels. First in the list since the same day, also the owner's pick.
 const WHATS_NEW: AboutItem[] = [
+    { title: 'TinyASR is here, optimized for Natively', body: 'Small speech models for 45 languages that run on your own computer. In Audio.', Icon: AudioLines },
     { title: 'Natively got a lot faster', body: 'It starts and answers sooner, and long files or a slow headset no longer freeze it.', Icon: Zap },
     { title: 'Answers that stay true to you', body: 'They follow what you said aloud, and no longer make up experience for you.', Icon: MessageSquareQuote },
     { title: 'A sharper Auto Answer', body: 'It catches short questions it used to miss, and hears them in many more languages.', Icon: AutoAnswerIcon },
     { title: 'Featherlight', body: 'Less than half the size on your disk, and it gives memory back when unused.', Icon: Feather },
-    { title: 'TinyASR is here, optimized for Natively', body: 'Small speech models for 45 languages that run on your own computer. In Audio.', Icon: AudioLines },
 ];
 
 // Compressed 2026-09-25 at the owner's request. Not numbered: they are not a
