@@ -24,7 +24,7 @@
 
 **A free-for-personal-use alternative to Cluely, Final Round AI, LockedIn AI and Interview Coder, with the same overlay workflow as Cluely. $0 with your own keys, $5 for a one-time pack, or $8 a month hosted.**
 <br/>
-**The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, answers that know your GitHub projects, and, new in 4.0, a much faster app in less than half the space, with answers that stay true to what you said.**
+**The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, answers that know your GitHub projects, and, new in 4.0, TinyASR speech in 45 languages on your own computer and a much faster app in less than half the space, with answers that stay true to what you said.**
 <br/>
 
 <img src=".github/images/natively-demo.gif" width="900" alt="Natively in a coding interview: Command H takes a screenshot of the problem, Command Enter shows the approach, Python code and complexity in the overlay">
@@ -217,7 +217,8 @@ While other tools act as simple API wrappers, Natively is a complete, native int
 - **Ready in a Minute, No API Keys:** Install, start a meeting, and Natively answers. A 30-minute free trial starts on its own the first time, and a [Natively plan](#natively-plans-ready-to-use-no-api-keys) (from $8/month, or a one-time $5 pack) gives you AI, live transcription and web search on one key. Switch to your own keys or local models whenever you like.
 - **Fast and Featherlight:** Less than half the size of the version before (about 720 MB on a Mac, 840 MB on Windows), less memory at rest, and a quicker start. See [the numbers](#how-fast-and-how-big-is-natively).
 - **Native Audio Capture (<500ms):** Built with Rust and Zero-Copy ABI transfers, bypassing generic web-audio limitations for ultra-low latency.
-- **Local Whisper STT (On-Device):** 100% on-device speech-to-text using optimized ONNX models (Moonshine-tiny, Moonshine-base, Whisper-large-v3-turbo, distil-large-v3, Parakeet CTC 0.6B, Parakeet TDT 0.6B v3 for 25 languages, Cohere Transcribe 2 and Transcribe 2 Nano for 14 languages, and Telegram's TinyASR, about 35 MB per group of languages). Uses hardware acceleration (CoreML/Metal GPU on Apple Silicon, DirectML on Windows, quantized int8 on CPU; the Cohere and TinyASR models run on the CPU) with zero cloud fees or data exposure.
+- **Local Whisper STT (On-Device):** 100% on-device speech-to-text using optimized ONNX models (Moonshine-tiny, Moonshine-base, Whisper-large-v3-turbo, distil-large-v3, Parakeet CTC 0.6B, Parakeet TDT 0.6B v3 for 25 languages, Cohere Transcribe 2 and Transcribe 2 Nano for 14 languages, and TinyASR for 45). Uses hardware acceleration (CoreML/Metal GPU on Apple Silicon, DirectML on Windows, quantized int8 on CPU; the Cohere and TinyASR models run on the CPU) with zero cloud fees or data exposure.
+- **TinyASR, Optimized for Natively:** New in 4.0: 23 small speech models from Telegram for 45 languages, about 40 MB each. They run on one processor core with no graphics card, and the version in Natively needs about 40% less processor time than the original in our tests. In **Settings → Audio → Local Models**.
 - **Apple Speech STT (On-Device):** On macOS 26, Natively can transcribe through Apple's `SpeechAnalyzer` and `SpeechTranscriber` without an API key or sending audio to a speech provider.
 - **Dual-Channel Intelligence:** Distinct pipelines for system audio (what they say) and your microphone (what you dictate) ensuring perfect transcription without room noise.
 - **The Most Advanced Stealth We Compare:** Hidden from screen shares, the Dock and the taskbar, disguised in the process list, with tooltips, dialogs and notifications kept out of the share too. Hardened release after release, and best-effort like any stealth.
@@ -226,7 +227,7 @@ While other tools act as simple API wrappers, Natively is a complete, native int
 - **Text Size:** Answers, code and the transcript from 12 to 20 px, and an open overlay follows at once.
 - **Your Own AI First:** When your model is slow or fails, your other providers step in before Natively AI, and you can switch that last backup off.
 - **Visual Answers:** System designs, flows and charts, drawn live inside the answer, in any mode.
-- **Phone Mirror 2.0:** Follow the meeting from your phone, with the live transcript, every overlay answer (Auto Answer included) streaming in as it is written, and photos sent back to the desktop.
+- **Phone Mirror 2.0:** Follow the meeting from your phone, with the live transcript, every overlay answer (Auto Answer included) streaming in as it is written, and photos sent back to the desktop. New in 4.0: **Phone-only output** keeps the overlay hidden on your computer while the answers go to your phone.
 - **Notepad:** Type your own notes while Natively listens, run recipes like "What did I miss" or "List my todos", and Ask questions that read the whole meeting.
 - **Your Own Overlay Buttons:** Describe a button in plain sentences and Natively turns it into an overlay action beside the built-in ones.
 - **Connectors and Share Links:** Send notes to Gmail, Slack, Notion, Zapier, webhooks and your CRM, share a meeting as a link, and get a follow-up email written in your own style.
@@ -321,6 +322,7 @@ In our opinion it is the best-looking and smoothest app in the category. Try it 
 
 ### 4. New in 4.0: a lot faster, and true to you
 
+- **TinyASR is here, optimized for Natively.** Small speech models for 45 languages that run on your own computer, about 40 MB each.
 - **Natively got a lot faster.** It starts and answers sooner, and long files or a slow headset no longer freeze it.
 - **Answers that stay true to you.** When you say something other than what Natively suggested, the next answers go by your words.
 - **No made-up experience.** Without a résumé, interview answers say how you would go about it instead of claiming tools or projects for you.
@@ -328,6 +330,7 @@ In our opinion it is the best-looking and smoothest app in the category. Try it 
 - **Featherlight.** About 720 MB on a Mac instead of 1.9 GB, and about 840 MB on Windows instead of 3 GB, with less memory in use.
 - **Live text that bounces back.** After a lost connection it is back about a second after the network in our tests, with what was said meanwhile.
 - **Your own key, for less.** More of each prompt is reused, so the same question costs less.
+- **Phone-only output.** Answers go to your phone, and the overlay stays hidden on your computer.
 
 And from 3.3:
 
@@ -620,6 +623,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 | **Bring Your Own Key (BYOK) Models**                |      ✅       |      ✅      |
 | **Local AI Support (Ollama)**                       |      ✅       |      ✅      |
 | **Local Whisper STT (On-Device)**                   |      ✅       |      ✅      |
+| **TinyASR, 45 Languages (On-Device)**               |      ✅       |      ✅      |
 | **Real-Time Speech-to-Text (<500ms)**               |      ✅       |      ✅      |
 | **Multi-Key API Pools & Key Rotation**              |      ✅       |      ✅      |
 | **Profile Intelligence Router (v3)**                |      ✅       |      ✅      |
@@ -673,12 +677,13 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 ### What's New in v4.0.0 (Latest Release)
 
-**Natively got a lot faster.** It starts and answers sooner, answers go by what you really said, Auto Answer catches more of the questions meant for you, and the app takes less than half the space. Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen.
+**TinyASR is here, and Natively got a lot faster.** Small speech models for 45 languages run on your own computer. The app starts and answers sooner, answers go by what you really said, Auto Answer catches more of the questions meant for you, and it all takes less than half the space. Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen.
 
 #### New
 
 | Feature | What it does |
 | :------ | :----------- |
+| **TinyASR is here, optimized for Natively** | 23 small speech models from Telegram for 45 languages, in **Settings → Audio → Local Models**. About 40 MB each, no graphics card, and your audio stays on your computer. New in v4.0.0. |
 | **Natively got a lot faster** | Ready in 3.0 seconds instead of 3.7 on a Windows test computer, connections to the AI stay open between questions, and long files or a slow headset no longer freeze it. New in v4.0.0. |
 | **Answers that stay true to you** | When you say something other than what Natively suggested, the next answers go by your words. New in v4.0.0. |
 | **No made-up experience** | Without a résumé, **Looking for work** and **Technical Interview** say how you would go about it instead of claiming tools or projects for you. New in v4.0.0. |
@@ -690,6 +695,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 | **Your own key, for less** | More of each prompt is reused from one question to the next, so the same question costs less. New in v4.0.0. |
 | **Screenshots on Windows without a pause** | A screenshot takes 0.16 seconds instead of 1.2 on our Windows laptop, and Natively keeps running meanwhile. New in v4.0.0. |
 | **Smooth from the first start** | The home screen and the popups come in without standing still, also the first time they open on a new computer. New in v4.0.0. |
+| **Phone-only output** | Answers go to your phone, and the overlay stays hidden on your computer once the phone has connected. In **Settings → Companion → Phone Mirror**, or in the menu on the phone. New in v4.0.0. |
 | **Meetings without a window** | If all of Natively's windows are closed from the Task Manager or Activity Monitor during a meeting, it ends after 30 seconds and your notes are written. Open Natively in that time and it goes on. New in v4.0.0. |
 | **Default Speakers** | The first row under Output Device in **Settings → Audio**, to follow your system's output again after you picked a device. New in v4.0.0. |
 | **Antigravity models** | The model picker shows Google's own names, one row per effort level, and uses the effort you pick. New in v4.0.0. |
@@ -715,6 +721,11 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 - **Finished sooner.** A second AI check that read finished answers is gone: 0.5 to 1.4 seconds less before an answer is final. New in v4.0.0.
 - **Documents** are read in the background, so adding a long PDF or Word file no longer freezes Natively. New in v4.0.0.
+- **Personal questions.** Asked "Do you smoke?" in General mode, you get two options to choose from instead of an answer made up for you. New in v4.0.0.
+- **Japanese, Chinese and Thai.** Search finds what was said and written in them, and lines get the name of the person who spoke. New in v4.0.0.
+- **Job descriptions** upload quicker, and company research reads the best page of every search. New in v4.0.0.
+- **Cohere Transcribe 2 Nano** needs about half the processor time, and the microphone and system audio share one copy: about 0.6 GB of memory instead of 1.3. New in v4.0.0.
+- **Your own Ollama models** are held for the meeting and given back five minutes after it. New in v4.0.0.
 - **Auto Answer's model updates itself.** After an app update the new model downloads in the background, and the old one keeps deciding until it is ready.
 - **Technical Interview** asks first: a problem that is missing a detail, or an open design question, gets the clarifying questions to ask, then the full answer once the interviewer replies.
 - **Your own buttons** read everything you wrote under Describe it.
@@ -733,7 +744,13 @@ While Natively is **free for personal, educational, research, and non-commercial
 - **Starting on Windows** when other software had changed the permissions of the install folder: Natively repairs them and starts. New in v4.0.0.
 - **Long résumés**, from about four pages on, are read in full again. If yours looks wrong in Profile Intelligence, upload it again. New in v4.0.0.
 - **Capture Screen & Ask AI** always sends its screenshot, also when you press it during an answer. New in v4.0.0.
+- **Screenshots** no longer take the keyboard away from the window you are in, on macOS and Windows, and all pictures of a question are read. New in v4.0.0.
+- **Your own question**, asked aloud right before you press the answer button, is the one that gets answered. New in v4.0.0.
+- **Words lost in a meeting.** Speech is kept when a connection drops, an upload fails, the computer sleeps, or you change the key or the language. New in v4.0.0.
 - **Who said it.** With speakers, the other side's words no longer appear as yours after you have been silent for a while. New in v4.0.0.
+- **Meeting notes.** Pictures you attach reach the notes, and tasks nobody set are gone. New in v4.0.0.
+- **Deleted meetings**, and ones marked "do not save", leave nothing behind. New in v4.0.0.
+- **Saved keys and Pro.** A locked keychain no longer costs you your saved keys, and a licence file that could not be read for a moment no longer locks Pro. New in v4.0.0.
 - **Usage statistics.** Turning it off now stops Google Analytics as well. New in v4.0.0.
 - **Meetings** no longer end early when the browser tab that opened Zoom or Teams is closed. New in v4.0.0.
 - **macOS 14.4.1.** Natively no longer closes every time a meeting starts.
@@ -914,7 +931,7 @@ The steps below are only for building Natively from source.
 
 - **Natively** (No API Key) - _Included with the free trial and Natively plans_
 - **Apple Speech** (No API Key) - _On-device transcription on macOS 26+_
-- **Local models** (No API Key) - _Whisper, Moonshine, Parakeet, Cohere Transcribe 2 (with Nano, 14 languages) and TinyASR (small packs for 45 languages) on your device, including Parakeet TDT for 25 languages and Parakeet v2 for English, which runs on the Neural Engine on Apple Silicon Macs with macOS 14+_
+- **Local models** (No API Key) - _Whisper, Moonshine, Parakeet, Cohere Transcribe 2 (with Nano, 14 languages) and TinyASR (23 packs of about 40 MB for 45 languages) on your device, including Parakeet TDT for 25 languages and Parakeet v2 for English, which runs on the Neural Engine on Apple Silicon Macs with macOS 14+_
 - **Soniox** (API Key) - _Ultra-fast, highly accurate streaming STT on stt-rt-v6 (recommended)_
 - **NVIDIA Riva / NIM** (API Key) - _Nine streaming models, including multilingual Nemotron and Parakeet_
 - **Qwen** (API Key) - _Realtime streaming speech recognition_
@@ -1187,7 +1204,7 @@ Create local `SKILL.md` files to give the AI specialized instructions for any ta
 
 ### Seamless Integrations & Sync
 
-- **Phone Mirror 2.0:** Follow the meeting from your phone, with the live transcript, every overlay answer (Auto Answer, Direct Assist and your buttons included) streaming in word by word, and photos sent back to the desktop. Set it up in **Settings → Companion**.
+- **Phone Mirror 2.0:** Follow the meeting from your phone, with the live transcript, every overlay answer (Auto Answer, Direct Assist and your buttons included) streaming in word by word, and photos sent back to the desktop. With **Phone-only output** on, the overlay stays hidden on your computer once the phone has connected. Set it up in **Settings → Companion**.
 - **Calendar Sync:** Connect Google Calendar, Outlook, Apple Calendar on Mac or any calendar link, and each meeting is linked to its event, notes name the people who spoke, and a follow-up email is drafted when you ask.
 - **Connectors (Pro):** Send notes to Gmail, Slack, Notion, Zapier, webhooks, HubSpot, Salesforce, Attio, Affinity and Pipedrive, with browser sign-in and auto-send rules. A local MCP server and API let your own tools read your meetings. Notes go from your computer to the service, never through our servers. In **Settings → Connectors**. Connectors are part of Natively Pro (the free trial includes them). Their code lives in this repo, not the premium module, so you can read it, report issues and send pull requests for any connector.
 - **Share Notes as a Link:** Send anyone a link to a meeting's notes and transcript, from the meeting's Share menu.
@@ -1207,7 +1224,7 @@ Natively understands that _listening_ to a meeting and _talking_ to an AI are di
 - **Two-Stage Silence Processing**: Combines adaptive RMS thresholds with **WebRTC Machine Learning VAD** to reject typing and fan noise.
 - **Microphone Input (Your Voice):** A dedicated channel for your voice commands and dictation. Toggle it instantly to ask Natively a private question without muting your meeting software.
 - **Apple Speech (macOS 26+):** Processes both channels through Apple's on-device speech framework, with automatic sample-rate conversion and no speech API key.
-- **Local Speech in Its Own Process:** Whisper, Moonshine, Parakeet and Cohere Transcribe 2 run apart from the app, so a crash in one no longer closes Natively in the middle of a meeting. The microphone and system audio can share one loaded Cohere model to save memory.
+- **Local Speech in Its Own Process:** Whisper, Moonshine, Parakeet, Cohere Transcribe 2 and TinyASR run apart from the app, so a crash in one no longer closes Natively in the middle of a meeting. The microphone and system audio share one loaded TinyASR or Cohere Nano model to save memory.
 - **Only the Output You Chose (macOS):** System audio listens to one output, and Natively warns you when your call app plays on a different one, as it does on Windows.
 
 ### Spotlight Search & Customization
@@ -1282,7 +1299,7 @@ timeline
         Connectors : ✅ Connectors and MCP Server
         Sharing : ✅ Share Notes as a Link
         Projects : ✅ GitHub Projects in Answers
-        Local Speech : ✅ Cohere Transcribe 2
+        Local Speech : ✅ Cohere Transcribe 2 and TinyASR
         Overlay : ✅ Text Size
         Languages : ✅ Six Interface Languages
         Speed : ✅ Faster, Less Than Half the Size
@@ -1468,7 +1485,7 @@ Natively is a powerful assistant for any professional situation. However, users 
 
 #### How do I use local models?
 
-Simply install **Ollama**, run a model (e.g., `ollama run llama3`), and Natively will automatically detect it. Enable "Ollama" in the AI Providers settings to switch to offline mode.
+Simply install **Ollama**, run a model (e.g., `ollama run llama3`), and Natively will automatically detect it. Enable "Ollama" in the AI Providers settings to switch to offline mode. For speech, choose **Local Models** in **Settings → Audio** and download one, such as TinyASR, about 40 MB for a group of languages.
 
 #### What is Auto Answer, and is it on by default?
 

@@ -2,13 +2,13 @@
 
 ## [4.0.0] - 2027-01-01
 
-A much faster app, answers that stay true to the user, and a sharper Auto Answer: less than half the size on disk, less memory, live text that comes back sooner after a lost connection, and fixes for the crashes and freezes reported since 3.3.3. 3.3.4 was public for two days (29 to 31 December, macOS only) and 3.3.5 was never released; this entry holds both. Full notes: docs/releases/v4.0.0.md.
+Small speech models for 45 languages on the user's own computer, a much faster app, answers that stay true to the user, and a sharper Auto Answer: less than half the size on disk, less memory, live text that comes back sooner after a lost connection, and fixes for the crashes and freezes reported since 3.3.3. 3.3.4 was public for two days (29 to 31 December, macOS only) and 3.3.5 was never released; this entry holds both. Full notes: docs/releases/v4.0.0.md.
 
 ### Added
 
+- **TinyASR, optimized for Natively** — Telegram's small speech models, in Settings, Audio, Local Models: 23 language packs of 32 to 42 MB each for 45 of the app's languages, with automatic detection between the languages of a pack. They run on one processor core, never the graphics card. Two changes to the library take about 40% off the processor time of a finished sentence and stream the live text in one pass. Each downloaded file is checked against its published SHA-256. Both channels share one copy of about 95 MB, and nothing stays loaded between meetings (PR #882).
 - **"I have a key"** — on the Trial ended card, for a key that came later.
 - **Meetings without a window** — when all of the app's windows were ended from outside, the running meeting ends after 30 seconds through Stop, notes included. Opening the app in that time keeps it going.
-- **TinyASR on your computer** — Telegram's small speech models, in Settings, Audio, Local Models: 23 language packs of 32 to 42 MB each, with automatic detection between the languages of a pack. They run on one processor core, never the graphics card. Both channels share one copy of about 95 MB, and nothing stays loaded between meetings (PR #882 by @Brosski224).
 - **Phone-only output** — a switch in Settings, Companion, Phone Mirror and in the phone's menu, off by default. From the first phone that connects, answers no longer bring the overlay up and a meeting starts and ends hidden, also while that phone is away. A new pairing link waits for a phone again (PR #887 by @tszyuileung).
 - **Default Speakers** — the first row of Output Device in Settings, Audio. A saved device that is not connected counts as none, so the meeting follows the system output (PR #875 by @bestworld91).
 - **Set-up diagnostics** — while Usage statistics is on, reports carry the settings and models in use, how the last run ended, and the computer's system version, processor, memory and graphics. Never content, keys, device names or the computer's name.
@@ -70,6 +70,9 @@ A much faster app, answers that stay true to the user, and a sharper Auto Answer
 - **Wrong speaker** — on a new microphone connection the other side's words out of the speakers were taken for the user's (PR #881).
 - **ElevenLabs** — an endless loop while its session started froze the app.
 - **Capture Screen & Ask AI** — the question could leave without its screenshot, and one pressed during an answer was never asked (PR #874 by @bestworld91).
+- **Screenshots and the window in front** — a screenshot no longer takes the keyboard from the app the user is in. On macOS the area picker held it until the area was picked (1.6 to 3.1 s) and the first full-screen one after a start took it for about 15 ms; on Windows both could when the keyboard hook is blocked or a Chinese, Japanese or Korean keyboard is active (#853, PR #861).
+- **The user's own question** — when its text lands just after the press, it is answered instead of the question before it (PR #873 by @bestworld91).
+- **Microphone in Settings** — the level meter stops after the window has been hidden or minimized for 10 seconds, and starts again when it is back (#886, PR #889).
 - **Screenshots** — all pictures of a question are read and, on custom endpoints, sent. Removed and old ones are not sent again.
 - **Answers** — text after a pause flows on; a button press no longer cuts off another answer; Stop ends the answer and not only its card; dollar amounts and number ranges show as written; a heard question is not rewritten into another one; a remark after a question does not replace it; "Verify coding answers" judges only what it tested.
 - **Long résumés** — from about 12,500 characters the AI's reading was cut off after 8 seconds and a simple parser took over: one job with 120 lines instead of 15 jobs in one test.
