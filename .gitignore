@@ -510,43 +510,15 @@ fixtures/
 !tests/fixtures/**
 tools/
 
-# Vision benchmark source documentation + generated reports
+# Internal documents stay on the developer's computer. Only the ones named below are public.
 !docs/
 docs/*
-!docs/VISION_MODEL_BENCHMARK.md
-# The local embedding model benchmark (2026-09-21/22): code comments across
-# electron/rag cite its sections (bundled-model choice, catalog recipes, caps).
-!docs/local-embedding-benchmark.md
 # Outlook calendar's Azure app registration steps (2026-10-15): scripts/lib/microsoft-calendar-client.cjs,
 # build-electron.js and the release workflow point here for the client ID.
 !docs/microsoft-calendar-setup.md
 # Per-release notes are published artifacts (linked from the README), not scratch notes.
 !docs/releases/
 !docs/releases/**
-# Usage ledger — the progress file is the mandated handoff contract across three
-# campaigns (16 architectural decisions, 5 open findings, the full forensics
-# record), the architecture doc is the system's specification, and the privacy
-# diff is a release gate. Untracked, none of it survives a fresh clone or a
-# worktree — which is exactly where the next person picks this up.
-!docs/usage-ledger-architecture.md
-!docs/usage-ledger-progress.md
-!docs/usage-ledger-privacy-diff.md
-# TypeScript 7 upgrade — audit + report are deliverables, not scratch notes,
-# so they are allowlisted out of the blanket `docs/*` ignore above.
-# Auto Answer V3 campaign — the progress file is the resume contract for the
-# autopilot (a fresh session must be able to continue from it alone) and the
-# two specs govern every phase. Same reasoning as the usage-ledger entries.
-!docs/autopilot/
-!docs/autopilot/auto-answer-v3-progress.md
-!docs/specs/
-!docs/specs/auto-answer-v2-spec.md.md
-!docs/specs/auto-answer-v3-amendments.md
-# Reference-retrieval investigation + fix plan (2026-08-28 beta report). These
-# are the handover contract for the next agent — a fresh session must be able to
-# pick the work up from these four files alone, and a worktree agent cannot see
-# an ignored path at all. Same reasoning as the autopilot entries above.
-!docs/retrieval-handoff/
-!docs/retrieval-handoff/**
 # Homebrew cask — the distribution runbook for the tap (issue #577). It carries
 # the two steps that cannot be automated from this repo (creating the tap repo,
 # adding HOMEBREW_TAP_TOKEN) and the tag-case constraint the cask URL depends
@@ -655,24 +627,6 @@ resources/models/Xenova/all-MiniLM-L6-v2/
 resources/models/Xenova/multilingual-e5-small/*
 !resources/models/Xenova/multilingual-e5-small/manifest.json
 
-# 9Router provider — the design records endpoint behaviour verified against a
-# live instance (auth split by HTTP verb, capabilities carried on /v1/models)
-# that is not recoverable from the vendor's docs, plus the reasoning behind the
-# `ninerouter` internal id. A later session changing this provider needs it.
-!docs/ninerouter-provider-design-2026-09-20.md
-# Vision-capability design (2026-10-01). Only this plan is un-ignored; other
-# local docs/plans files stay ignored.
-!docs/plans/
-docs/plans/*
-!docs/plans/2026-10-01-vision-capability-design.md
-!docs/plans/2026-10-01-vision-capability-phase1-plan.md
-!docs/plans/2026-10-01-vision-capability-phase2-plan.md
-!docs/plans/2026-10-01-vision-capability-phase3a-plan.md
-!docs/plans/2026-10-01-vision-capability-phase3b-plan.md
-!docs/plans/2026-10-01-vision-capability-phase5a-plan.md
-!docs/plans/2026-10-01-vision-capability-phase5b-plan.md
-!docs/plans/2026-10-01-vision-capability-phase5c1-plan.md
-!docs/plans/2026-10-01-vision-capability-phase5c2-plan.md
 # System-design diagrams (2026-10-01): the flow map, the example-library format and
 # the usage note. Code comments across src/lib/diagram and electron/services/diagram
 # cite it, and it is a stated deliverable of the feature.
