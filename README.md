@@ -145,13 +145,13 @@ Looking for something narrower? See the [free AI interview assistant](https://he
 
 ### How fast and how big is Natively?
 
-**Natively 4.0 is a lot faster than the version before it, and less than half the size.** About 720 MB on a Mac and 840 MB on Windows hold the whole app: the interview copilot, the meeting note taker, and a search model that runs on your own computer. Nothing was taken out to get there.
+**Natively 4.0 is a lot faster than the version before it, and less than half the size.** The Mac download is about 325 MB. Once installed, about 720 MB on a Mac and 840 MB on Windows hold the whole app: the interview copilot, the meeting note taker, and a search model that runs on your own computer. Nothing was taken out to get there.
 
 | Measured | 3.3.3 | 4.0 |
 | :-- | :-- | :-- |
+| **Mac download** | about 690 MB | **about 325 MB** |
 | **Installed on a Mac** | 1.9 GB | **about 720 MB** |
 | **Installed on Windows** | 3 GB | **about 840 MB** |
-| **Mac update download** | 670 MB | **about 325 MB** |
 | **Memory at rest** (Windows) | 740 MB | **about 430 MB** |
 | **Home screen ready** (Windows) | 3.7 seconds | **3.0 seconds** |
 | **Taking a screenshot** (Windows) | 1.2 seconds | **0.16 seconds** |
@@ -215,7 +215,7 @@ Comparing note takers? See [AI note taker](https://heynatively.com/ai-note-taker
 While other tools act as simple API wrappers, Natively is a complete, native intelligence system designed specifically for high-stakes meetings and interviews.
 
 - **Ready in a Minute, No API Keys:** Install, start a meeting, and Natively answers. A 30-minute free trial starts on its own the first time, and a [Natively plan](#natively-plans-ready-to-use-no-api-keys) (from $8/month, or a one-time $5 pack) gives you AI, live transcription and web search on one key. Switch to your own keys or local models whenever you like.
-- **Fast and Featherlight:** Less than half the size of the version before (about 720 MB on a Mac, 840 MB on Windows), less memory at rest, and a quicker start. See [the numbers](#how-fast-and-how-big-is-natively).
+- **Fast and Featherlight:** Less than half the size of the version before (a Mac download of about 325 MB; about 720 MB installed on a Mac, 840 MB on Windows), less memory at rest, and a quicker start. See [the numbers](#how-fast-and-how-big-is-natively).
 - **Native Audio Capture (<500ms):** Built with Rust and Zero-Copy ABI transfers, bypassing generic web-audio limitations for ultra-low latency.
 - **Local Whisper STT (On-Device):** 100% on-device speech-to-text using optimized ONNX models (Moonshine-tiny, Moonshine-base, Whisper-large-v3-turbo, distil-large-v3, Parakeet CTC 0.6B, Parakeet TDT 0.6B v3 for 25 languages, Cohere Transcribe 2 and Transcribe 2 Nano for 14 languages, and TinyASR for 45). Uses hardware acceleration (CoreML/Metal GPU on Apple Silicon, DirectML on Windows, quantized int8 on CPU; the Cohere and TinyASR models run on the CPU) with zero cloud fees or data exposure.
 - **TinyASR, Optimized for Natively:** New in 4.0: 23 small speech models from Telegram for 45 languages, about 40 MB each. They run on one processor core with no graphics card, and the version in Natively needs about 40% less processor time than the original in our tests. In **Settings → Audio → Local Models**.
@@ -327,7 +327,7 @@ In our opinion it is the best-looking and smoothest app in the category. Try it 
 - **Answers that stay true to you.** When you say something other than what Natively suggested, the next answers go by your words.
 - **No made-up experience.** Without a résumé, interview answers say how you would go about it instead of claiming tools or projects for you.
 - **A sharper Auto Answer.** It catches short questions it used to miss, and hears them in many more languages.
-- **Featherlight.** About 720 MB on a Mac instead of 1.9 GB, and about 840 MB on Windows instead of 3 GB, with less memory in use.
+- **Featherlight.** About 325 MB to download on a Mac instead of 690. Installed, about 720 MB on a Mac instead of 1.9 GB, and about 840 MB on Windows instead of 3 GB, with less memory in use.
 - **Live text that bounces back.** After a lost connection it is back about a second after the network in our tests, with what was said meanwhile.
 - **Your own key, for less.** More of each prompt is reused, so the same question costs less.
 - **Phone-only output.** Answers go to your phone, and the overlay stays hidden on your computer.
@@ -435,7 +435,7 @@ LockedIn AI costs $49.99 a month billed quarterly, or $69.99 billed monthly. It 
 
 Natively supports every major model (Gemini, GPT, Claude, Groq) via bring-your-own-key, offers 100% offline mode through Ollama, and has its own ready-to-use plans from $8/month ($80/year) for anyone who doesn't want to manage keys. Use your own keys and pay only for the tokens you use, run Llama locally for nothing, or pick a plan. No lock-in either way.
 
-It is lighter on a Mac, too: Natively 4.0 takes about 720 MB installed, and LockedIn AI about 1 GB (version 2.0.8, measured on 2 January 2027).
+It is lighter on a Mac, too: Natively 4.0 is about 325 MB to download and 720 MB installed, and LockedIn AI about 345 MB and 1 GB (version 2.0.8, measured on 2 January 2027).
 
 ### vs Final Round AI — no free live help, and visible to proctors
 
@@ -689,7 +689,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 | **No made-up experience** | Without a résumé, **Looking for work** and **Technical Interview** say how you would go about it instead of claiming tools or projects for you. New in v4.0.0. |
 | **A clear yes** | "Can you start on Monday?" gets one plain yes. If you can't, say so, and the next answers follow. New in v4.0.0. |
 | **A sharper Auto Answer** | It catches short questions it used to miss, and hears them in many more languages: 39 of 45 first questions in our test of 15 languages, up from 18. New in v4.0.0. |
-| **Featherlight** | About 720 MB installed instead of 1.9 GB on a Mac, and about 840 MB instead of 3 GB on Windows. Mac updates are about 325 MB to download instead of 670. New in v4.0.0. |
+| **Featherlight** | About 720 MB installed instead of 1.9 GB on a Mac, and about 840 MB instead of 3 GB on Windows. The Mac download is about 325 MB instead of 690. New in v4.0.0. |
 | **Less memory** | About 430 MB at rest instead of 740 on a Windows test computer. Search and speech models leave the memory when nobody uses them, and windows you cannot see give theirs back. New in v4.0.0. |
 | **Live text that bounces back** | About a second after a lost connection returns in our tests, instead of up to 18, and what was said meanwhile is kept. New in v4.0.0. |
 | **Your own key, for less** | More of each prompt is reused from one question to the next, so the same question costs less. New in v4.0.0. |
@@ -1470,7 +1470,7 @@ No. Install Natively and start a meeting: with no AI set up, a 30-minute free tr
 
 #### Is Natively fast, and does it slow my computer down?
 
-Natively 4.0 is made to stay light during a live call. On our Windows test computer the home screen is ready in 3.0 seconds and the app takes about 430 MB of memory at rest, down from 740 MB. It is less than half the size of the version before: about 720 MB on a Mac and 840 MB on Windows. Long files are read in the background, so adding one does not freeze the app. [All the numbers](#how-fast-and-how-big-is-natively).
+Natively 4.0 is made to stay light during a live call. On our Windows test computer the home screen is ready in 3.0 seconds and the app takes about 430 MB of memory at rest, down from 740 MB. It is less than half the size of the version before: about 325 MB to download on a Mac, and about 720 MB on a Mac and 840 MB on Windows once installed. Long files are read in the background, so adding one does not freeze the app. [All the numbers](#how-fast-and-how-big-is-natively).
 
 #### Does Natively work with Zoom, Teams, and Google Meet?
 
