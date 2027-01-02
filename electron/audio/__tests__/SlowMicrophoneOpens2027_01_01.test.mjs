@@ -163,13 +163,13 @@ describe('the wrapper', () => {
 
 describe('the notice "No audio from your microphone" (#886)', () => {
   /** The watchdog of wireMicCapture, around a real wrapper. */
-  function watched() {
+  function watched(fields = {}) {
     const body = methodBody(main, 'wireMicCapture');
     const part = body.slice(body.indexOf('const STUCK_WATCHDOG_MS'), body.indexOf('let lastChunkAt'));
     assert.ok(part.includes("capture.on('start'"), 'the watchdog is still there');
     const { code } = transformSync(`function wire(capture, prefix, chunkCount) { ${part} }`, { loader: 'ts', target: 'es2022' });
     const { mic } = microphone(); const banners = [];
-    const app = { microphoneCapture: mic, isMeetingActive: true, sendAudioCaptureFailed: (b) => banners.push(b.message) };
+    const app = { microphoneCapture: mic, isMeetingActive: true, sendAudioCaptureFailed: (b) => banners.push(b.message), ...fields };
     new Function('console', `${code}; return wire;`)(quiet).call(app, mic, '', 0);
     return { mic, banners };
   }
@@ -192,6 +192,20 @@ describe('the notice "No audio from your microphone" (#886)', () => {
     const a = watched(); a.mic.start(); a.mic.stop(); mics[0].opens(); await settle(); await pass(60_000);
     const b = watched(); b.mic.start(); b.mic.__disarmStuckWatchdog(); mics[1].opens(); await settle(); await pass(60_000);
     assert.deepEqual([a.banners, b.banners], [[], []]);
+  });
+
+  // A microphone that broke in the meeting: its recovery says nothing before the third try
+  // has failed, 50 to 65 s later when each one hangs.
+  test('opened again by a recovery: one that hangs is told 12 s after its start, unless a warning is up', async () => {
+    const recovery = (warned) => ({ _micRecoveryInProgress: true, _captureRecovery: { isArmed: () => warned } });
+    const hangs = watched(recovery(false)); hangs.mic.start();
+    await pass(11_999); assert.deepEqual(hangs.banners, []);
+    await pass(60_000); assert.deepEqual(hangs.banners, [SILENT]);
+    const warned = watched(recovery(true)); warned.mic.start(); await pass(60_000);
+    const refused = watched(recovery(false)); refused.mic.start(); mics[2].fails(); await settle(); await pass(60_000);
+    const late = watched(recovery(false)); late.mic.start(); await pass(10_000); mics[3].opens(); await settle(); await pass(11_999);
+    assert.deepEqual([warned.banners, refused.banners, late.banners], [[], [], []]);
+    await pass(1); assert.deepEqual(late.banners, [SILENT]);
   });
 });
 

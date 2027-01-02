@@ -6023,7 +6023,13 @@ export class AppState {
     };
     const armStuckWatchdogOnceOpen = () => {
       const mine = ++opening;
-      capture.whenOpen().then(() => { if (mine === opening) armStuckWatchdog(); }, () => { /* 'error' told it */ });
+      // A recovery tells of one that does not open only after its third try, which takes
+      // a minute when each one hangs: there it counts from the start, unless a warning is up.
+      if (this._micRecoveryInProgress && !this._captureRecovery.isArmed('mic')) armStuckWatchdog();
+      capture.whenOpen().then(
+        () => { if (mine === opening) armStuckWatchdog(); },
+        () => { if (mine === opening) disarmStuckWatchdog(); }, // its own error tells it
+      );
     };
     (capture as any).__disarmStuckWatchdog = disarmStuckWatchdog;
     capture.on('start', armStuckWatchdogOnceOpen);
