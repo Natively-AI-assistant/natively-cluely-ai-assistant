@@ -39,6 +39,7 @@ import { SettingsToggle } from './settings/SettingsToggle';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { useXmasTheme } from '../hooks/useXmasTheme';
 import { useLauncherCover } from '../hooks/useLauncherCover';
+import { useWindowAway } from '../hooks/useWindowAway';
 import {
     clampOverlayOpacity,
     getOverlayAppearance,
@@ -2349,8 +2350,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     // selectedInput flipping to empty during a device-list refresh) tears the
     // native capture down — never leaving a dangling mic-test capture that
     // would keep the indicator lit after the user thinks they left the panel.
+    // A window that is hidden or minimized counts as leaving it, too (issue #886).
+    const windowAway = useWindowAway(isOpen && activeTab === 'audio');
     useEffect(() => {
-        const shouldRun = isOpen && activeTab === 'audio' && !!selectedInput;
+        const shouldRun = isOpen && activeTab === 'audio' && !!selectedInput && !windowAway;
 
         if (shouldRun) {
             let lastMic = 0;
@@ -2413,7 +2416,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         // stale level/error from a previous test survives a tab switch.
         setSystemAudioLevel(0);
         setSystemAudioError(null);
-    }, [isOpen, activeTab, selectedInput]);
+    }, [isOpen, activeTab, selectedInput, windowAway]);
 
     // Interface Opacity (Stealth Mode), shown on Settings › Overlay. Held, it
     // hides Settings and floats the overlay over the real desktop

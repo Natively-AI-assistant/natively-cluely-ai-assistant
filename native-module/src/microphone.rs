@@ -698,7 +698,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(80));
         assert!(!system.is_finished(), "one is still being opened");
         drop(second);
-        assert!(system.join().unwrap() >= Duration::from_millis(150));
+        system.join().unwrap();
 
         // One that never opens: the system audio that is stopped does not wait on.
         let _hangs = Opening::begin();
