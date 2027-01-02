@@ -12,7 +12,7 @@
 // Fix: keep every letter, combining mark and digit (\p{L}\p{M}\p{N}). Marks
 // matter: Devanagari vowel signs are \p{M}, and dropping them would split a
 // word mid-syllable. ASCII text tokenizes exactly as before, checked here
-// against the old expression over every ASCII paragraph of the repo's docs.
+// against the old expression over every ASCII paragraph of the repo's documents.
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -55,16 +55,17 @@ describe('non-Latin scripts produce tokens', () => {
 });
 
 describe('ASCII tokenization is byte-for-byte unchanged', () => {
-  // The repository's own docs: a large body of real English technical prose that
-  // ships with the repo (the benchmark corpus is gitignored, so CI lacks it).
-  const docsDir = path.resolve(root, 'docs');
-  const ascii = fs.readdirSync(docsDir).filter((f) => f.endsWith('.md'))
-    .flatMap((f) => fs.readFileSync(path.join(docsDir, f), 'utf8').split(/\n\s*\n/))
+  // The repository's own documents: a large body of real English technical prose
+  // that ships with the repo (README, changelog, policies, release notes). The
+  // benchmark corpus and the internal documents are gitignored, so CI lacks them.
+  const ascii = ['.', 'docs', 'docs/releases'].map((d) => path.resolve(root, d))
+    .flatMap((dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => path.join(dir, f)))
+    .flatMap((file) => fs.readFileSync(file, 'utf8').split(/\n\s*\n/))
     // eslint-disable-next-line no-control-regex
     .filter((t) => t.trim() && /^[\x00-\x7f]*$/.test(t));
 
   test('bm25 tokenize matches the old expression on every ASCII docs paragraph', () => {
-    assert.ok(ascii.length > 500, `expected the repo docs, got ${ascii.length} ASCII paragraphs`);
+    assert.ok(ascii.length > 500, `expected the repo documents, got ${ascii.length} ASCII paragraphs`);
     for (const t of ascii) assert.deepEqual(tokenize(t), oldTokenize(t));
   });
 

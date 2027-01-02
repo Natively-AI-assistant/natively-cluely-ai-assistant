@@ -7,6 +7,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -20,8 +21,11 @@ const {
 
 // The benchmark's own derivation, which labels the corpus. If these two
 // disagree, every voice figure in the benchmark describes a different function
-// from the one the router would run.
-const bench = await import(pathToFileURL(path.join(repoRoot, 'scripts/intent-benchmark/lib/deriveVoice.mjs')).href);
+// from the one the router would run. The benchmark is kept on the developer's
+// computer and not in the repository, so the comparison runs only where it is.
+const BENCH_PATH = path.join(repoRoot, 'scripts/intent-benchmark/lib/deriveVoice.mjs');
+const BENCH_MISSING = fs.existsSync(BENCH_PATH) ? false : 'skip: scripts/intent-benchmark is not in the repository';
+const bench = BENCH_MISSING ? null : await import(pathToFileURL(BENCH_PATH).href);
 
 const BUILTINS = ['general', 'technical-interview', 'looking-for-work', 'sales',
   'recruiting', 'team-meet', 'lecture', 'seminar', 'call-center'];
@@ -76,7 +80,7 @@ describe('per-mode routing config', () => {
 });
 
 describe('derived voice', () => {
-  test('AGREES with the benchmark derivation on every mode and intent', () => {
+  test('AGREES with the benchmark derivation on every mode and intent', { skip: BENCH_MISSING }, () => {
     // The invariant that keeps the benchmark meaningful. Checked exhaustively
     // rather than by sampling, because a divergence on one rare intent would be
     // invisible and would quietly invalidate that intent's score.

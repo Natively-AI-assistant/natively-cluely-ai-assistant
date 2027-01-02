@@ -142,7 +142,9 @@ test('no script decides "was I invoked directly" by comparing import.meta.url wi
     String.raw`===\s*path\.resolve\(process\.argv\[1\]\)`,
     'import\\.meta\\.url\\s*===\\s*`file:',
   ].join('|'));
-  const files = [path.join(REPO, 'benchmarks', 'reranker-eval', 'score.mjs')];
+  // The benchmarks are kept on the developer's computer, not in the repository.
+  const local = ['benchmarks/reranker-eval/score.mjs'].filter((rel) => fs.existsSync(path.join(REPO, rel)));
+  const files = local.map((rel) => path.join(REPO, rel));
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === 'node_modules' || entry.name === '__tests__') continue;
@@ -158,7 +160,7 @@ test('no script decides "was I invoked directly" by comparing import.meta.url wi
     .map((file) => path.relative(REPO, file));
   assert.deepEqual(offenders, [], 'use isEntryScript(import.meta.url) from scripts/lib/is-entry-script.mjs');
   for (const rel of [
-    'scripts/run-with-env.mjs', 'scripts/verify-packaged-local-assets.mjs', 'benchmarks/reranker-eval/score.mjs',
+    'scripts/run-with-env.mjs', 'scripts/verify-packaged-local-assets.mjs', ...local,
     'scripts/publish-github-release.mjs', 'scripts/write-mac-update-manifest.mjs', 'scripts/hindsight-llm-config.mjs',
   ]) {
     assert.match(fs.readFileSync(path.join(REPO, rel), 'utf8'), /isEntryScript\(import\.meta\.url\)/, `${rel} must use the shared guard`);

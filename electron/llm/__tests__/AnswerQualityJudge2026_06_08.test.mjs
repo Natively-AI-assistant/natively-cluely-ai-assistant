@@ -25,7 +25,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // again untouched.
 const JUDGE_PATH = path.resolve(__dirname, '../../../benchmarks/profile-intelligence/answer_quality_judge.ts');
 const JUDGE_MISSING = !fs.existsSync(JUDGE_PATH)
-  ? 'skip: benchmarks/profile-intelligence/answer_quality_judge.ts is not in the repo (removed by 6f8e3329); restore benchmarks/ to run the judge suite'
+  ? 'skip: benchmarks/profile-intelligence/answer_quality_judge.ts is kept on the developer\'s computer, not in the repository'
   : false;
 const { judgeAnswerDeterministic } = JUDGE_MISSING
   ? { judgeAnswerDeterministic: () => { throw new Error('judge unavailable'); } }

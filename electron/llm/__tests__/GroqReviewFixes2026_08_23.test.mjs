@@ -134,7 +134,10 @@ describe('FINDING (admission): discovery never admits a retired id', () => {
   });
 });
 
-describe('FINDING 4: the e2e harness no longer defaults to a retired model', () => {
+// The harness is kept on the developer's computer, not in the repository.
+const HARNESS_MISSING = fs.existsSync(path.resolve(root, 'tests/intelligence/e2e/groq-keypool.mjs'))
+  ? false : 'skip: tests/intelligence is not in the repository';
+describe('FINDING 4: the e2e harness no longer defaults to a retired model', { skip: HARNESS_MISSING }, () => {
   test('groq-keypool EVAL_MODEL default is the live primary', () => {
     assert.match(src('tests/intelligence/e2e/groq-keypool.mjs'), /GROQ_EVAL_MODEL \|\| 'qwen\/qwen3\.8-27b'/);
     assert.doesNotMatch(src('tests/intelligence/e2e/groq-keypool.mjs'), /\|\| 'qwen\/qwen3\.6-27b'/);
